@@ -8,15 +8,16 @@ import android.service.quicksettings.TileService;
 
 public class AspectTile extends TileService {
     static final String ACTION_TOGGLE = "app.root.hdmi169.TOGGLE";
-    static final String SETTING_ENABLED = "app_root_hdmi169_enabled";
+    static final String SETTING_OVERRIDE = "app_root_hdmi169_override";
+    static final String SETTING_RESTORE = "app_root_hdmi169_restore";
 
-    static boolean isEnabled(ContentResolver resolver) {
-        return Settings.Global.getInt(resolver, SETTING_ENABLED, 1) == 1;
+    static boolean isActive(ContentResolver resolver) {
+        return Settings.Global.getString(resolver, SETTING_RESTORE) != null;
     }
 
     @Override
     public void onStartListening() {
-        show(isEnabled(getContentResolver()));
+        show(isActive(getContentResolver()));
     }
 
     // SystemUI writes the setting a moment later; the tile flips its look now.

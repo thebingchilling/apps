@@ -16,16 +16,19 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 3. Restart System UI (a soft reboot does it), then add the **HDMI 16:9** tile
    to Quick Settings.
 
-The tile turns the automatic switch on or off; it's on by default.
+Switching is automatic. The tile shows whether 16:9 is on, and tapping it
+switches 16:9 on or off by hand, TV or not (with no TV, the phone's own width
+is used). The manual choice lasts until a display is plugged in or unplugged,
+or the phone restarts; then it's automatic again.
 
 ## What it changes
 
 | Change | Where | Why |
 | --- | --- | --- |
 | Once at start: a display listener and a receiver for the tile | SystemUI process | Notices displays being connected and tile taps; SystemUI is always running, so nothing extra stays running |
-| Forced screen size of the built-in screen: 16:9 at the TV's resolution | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while an external display is connected and the tile is on |
+| Forced screen size of the built-in screen: 16:9 at the TV's resolution | Window manager (`setForcedDisplaySize`, what `wm size` uses) | While an external display is connected, or switched on from the tile |
 | Forced screen density, scaled with the size | Window manager (`setForcedDisplayDensityForUser`, what `wm density` uses) | Keeps everything the same size on screen (same layout in dp), whatever the TV's resolution |
-| Global setting `app_root_hdmi169_enabled` (1 or 0) | Settings | Remembers the tile's state |
+| Global setting `app_root_hdmi169_override` (1 or 0) | Settings | A manual choice from the tile; deleted on plug, unplug or restart |
 | Global setting `app_root_hdmi169_restore` | Settings | The size and density before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose them |
 
 The only hook is on `Instrumentation.callApplicationOnCreate`, to start once
@@ -35,25 +38,27 @@ permissions and runs no command.
 
 ## TV resolution
 
-The 16:9 size matches the resolution the phone is sending the TV:
+The 16:9 size matches the resolution the phone sends the TV, but never draws
+more pixels than the phone did before; above that, the TV upscales:
 
-| Phone sends | Phone screen becomes |
+| Phone sends | Phone screen becomes (on a 1080 x 2340 phone) |
 | --- | --- |
 | 720p (1280x720) | 720x1280 |
-| 1080p (1920x1080) | 1080x1920 |
-| 4K (3840x2160) | 2160x3840 |
+| 1366x768 | 768x1365 |
+| 1080p, 1440p or 4K | 1080x1920 |
 
 The density is scaled by the same amount, so apps lay out exactly as they did
-before; only the number of pixels changes. On a 720p TV the phone draws fewer
-pixels; on a 4K TV it draws more, which works the GPU harder and uses more
-battery while connected. The phone decides what it sends: many phones send
-1080p even to a 4K TV. If the resolution changes while connected, the size
-follows it.
+before; only the number of pixels changes. So a lower-resolution TV gets a
+picture made for it rather than one shrunk down, and a 4K TV costs no extra
+battery or heat. The phone decides what it sends; if that changes while
+connected, the size follows.
 
-Android 12 and 13 won't make a side more than twice the phone's own, so a
-small phone on a 4K TV gets the largest 16:9 size allowed (still 16:9). If the
-TV doesn't report a resolution, the phone's own width is kept. A TV that isn't
-16:9 (an old 4:3 projector, say) still gets a 16:9 picture, with bars.
+It doesn't size things by how big the TV is. TVs often report their size
+wrongly or not at all, and a bigger TV is usually watched from further away,
+so what the phone shows already looks about the same size.
+
+If the TV doesn't report a resolution, the phone's own width is kept. A TV that
+isn't 16:9 (an old 4:3 projector, say) still gets a 16:9 picture, with bars.
 
 ## Restoring
 
