@@ -26,9 +26,11 @@ public class HdmiAspect extends XposedModule {
     private static final int TYPE_EXTERNAL = 2;
     private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
     private static final String RESET = "reset";
+    private static final int USER_CURRENT = -2;
 
     private HookHandle startHook;
     private DisplayManager displays;
+    private Point requested;
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
@@ -64,6 +66,7 @@ public class HdmiAspect extends XposedModule {
 
                 @Override
                 public void onDisplayChanged(int displayId) {
+                    if (displayId != Display.DEFAULT_DISPLAY) update(context);
                 }
             }, main);
             BroadcastReceiver toggle = new BroadcastReceiver() {
@@ -101,36 +104,63 @@ public class HdmiAspect extends XposedModule {
         }
     }
 
-    // The size before 16:9 is saved first, so it's restored exactly (including a
-    // resolution the phone's own settings chose) and a crash can't lose it.
+    // Restore record: size before, density before, size set, density set ("reset" = not forced).
     private void update(Context context) {
         try {
             ContentResolver settings = context.getContentResolver();
             Object wm = Class.forName("android.view.WindowManagerGlobal")
                     .getMethod("getWindowManagerService").invoke(null);
             Point initial = displaySize(wm, "getInitialDisplaySize");
+            int initialDensity = density(wm, "getInitialDisplayDensity");
             Point base = displaySize(wm, "getBaseDisplaySize");
-            String saved = Settings.Global.getString(settings, SETTING_RESTORE);
-            boolean want = AspectTile.isEnabled(settings) && externalDisplayConnected();
+            int baseDensity = density(wm, "getBaseDisplayDensity");
+            String stored = Settings.Global.getString(settings, SETTING_RESTORE);
+            String[] saved = stored == null ? null : stored.split(",");
+            if (saved != null && saved.length != 4) {
+                Settings.Global.putString(settings, SETTING_RESTORE, null);
+                return;
+            }
+            Point tv = AspectTile.isEnabled(settings) ? externalDisplaySize() : null;
 
-            if (want && saved == null) {
-                Point target = sixteenByNine(base);
-                if (target == null) return;
-                Settings.Global.putString(settings, SETTING_RESTORE, base.equals(initial) ? RESET : base.x + "x" + base.y);
+            if (tv != null) {
+                if (saved != null && (!base.equals(parse(saved[2])) || baseDensity != Integer.parseInt(saved[3]))) return;
+                String sizeBefore = saved != null ? saved[0] : base.equals(initial) ? RESET : base.x + "x" + base.y;
+                String densityBefore = saved != null ? saved[1] : baseDensity == initialDensity ? RESET : String.valueOf(baseDensity);
+                Point from = RESET.equals(sizeBefore) ? initial : parse(sizeBefore);
+                int fromDensity = RESET.equals(densityBefore) ? initialDensity : Integer.parseInt(densityBefore);
+
+                Point target = sixteenByNine(tv, from, initial);
+                if (saved != null && target.equals(requested)) return;
+                requested = target;
+                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
+                        + target.x + "x" + target.y + "," + baseDensity);
                 setSize(wm, target);
-                log(Log.INFO, TAG, "screen set to " + target.x + "x" + target.y);
-            } else if (!want && saved != null) {
-                Point original = RESET.equals(saved) ? null : parse(saved);
-                Point target = sixteenByNine(original != null ? original : initial);
-                if (target != null && base.equals(target)) {
-                    if (original == null) {
+                // config_maxUiWidth can shrink the size further; density must match what was applied.
+                Point applied = displaySize(wm, "getBaseDisplaySize");
+                int density = Math.round(fromDensity * (float) Math.min(applied.x, applied.y) / Math.min(from.x, from.y));
+                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
+                        + applied.x + "x" + applied.y + "," + density);
+                setDensity(wm, density);
+                log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y + " at " + density + " dpi");
+            } else if (saved != null) {
+                if (base.equals(parse(saved[2]))) {
+                    if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
-                        setSize(wm, original);
+                        setSize(wm, parse(saved[0]));
                     }
-                    log(Log.INFO, TAG, "screen size restored");
+                }
+                if (baseDensity == Integer.parseInt(saved[3])) {
+                    if (RESET.equals(saved[1])) {
+                        wm.getClass().getMethod("clearForcedDisplayDensityForUser", int.class, int.class)
+                                .invoke(wm, Display.DEFAULT_DISPLAY, USER_CURRENT);
+                    } else {
+                        setDensity(wm, Integer.parseInt(saved[1]));
+                    }
                 }
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
+                requested = null;
+                log(Log.INFO, TAG, "screen restored");
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not change the screen size", t);
@@ -143,9 +173,18 @@ public class HdmiAspect extends XposedModule {
         return size;
     }
 
+    private static int density(Object wm, String getter) throws Exception {
+        return (int) wm.getClass().getMethod(getter, int.class).invoke(wm, Display.DEFAULT_DISPLAY);
+    }
+
     private static void setSize(Object wm, Point size) throws Exception {
         wm.getClass().getMethod("setForcedDisplaySize", int.class, int.class, int.class)
                 .invoke(wm, Display.DEFAULT_DISPLAY, size.x, size.y);
+    }
+
+    private static void setDensity(Object wm, int density) throws Exception {
+        wm.getClass().getMethod("setForcedDisplayDensityForUser", int.class, int.class, int.class)
+                .invoke(wm, Display.DEFAULT_DISPLAY, density, USER_CURRENT);
     }
 
     private static Point parse(String size) {
@@ -153,19 +192,23 @@ public class HdmiAspect extends XposedModule {
         return new Point(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
     }
 
-    private boolean externalDisplayConnected() throws Exception {
+    private Point externalDisplaySize() throws Exception {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) return true;
+            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) {
+                Display.Mode mode = d.getMode();
+                return new Point(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+            }
         }
-        return false;
+        return null;
     }
 
-    // Keeps the short side and the screen's orientation; null when it's already 16:9 or wider.
-    private static Point sixteenByNine(Point size) {
-        int shortSide = Math.min(size.x, size.y);
+    // Android 12-13 cut each side to 2x the initial size, breaking the shape; capped here instead.
+    private static Point sixteenByNine(Point tv, Point from, Point initial) {
+        int shortSide = Math.min(tv.x, tv.y) >= 200 ? Math.min(tv.x, tv.y) : Math.min(from.x, from.y);
+        shortSide = Math.min(shortSide, 2 * Math.min(initial.x, initial.y));
+        shortSide = Math.min(shortSide, 2 * Math.max(initial.x, initial.y) * 9 / 16);
         int longSide = shortSide * 16 / 9;
-        if (longSide >= Math.max(size.x, size.y)) return null;
-        return size.x < size.y ? new Point(shortSide, longSide) : new Point(longSide, shortSide);
+        return initial.x < initial.y ? new Point(shortSide, longSide) : new Point(longSide, shortSide);
     }
 }

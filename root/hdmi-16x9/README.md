@@ -1,10 +1,11 @@
 # HDMI 16:9
 
 Vector (LSPosed) module with a Quick Settings tile. When an HDMI or USB-C
-display is connected, the phone's screen is switched to 16:9 so the mirrored
-picture fills the TV; when it's disconnected, the screen goes back to normal.
-It's the same as running `wm size 1080x1920` (on a 1080x2340 phone) and
-`wm size reset`, done for you.
+display is connected, the phone's screen is switched to 16:9 at the TV's own
+resolution, so the mirrored picture fills the TV and is sharp on it; when it's
+disconnected, the screen goes back to normal. It's the same as running
+`wm size` and `wm density` yourself, then `wm size reset` and `wm density reset`,
+done for you.
 
 Built for general Android 12+ (API 31+): it uses only standard Android code.
 
@@ -22,19 +23,44 @@ The tile turns the automatic switch on or off; it's on by default.
 | Change | Where | Why |
 | --- | --- | --- |
 | Once at start: a display listener and a receiver for the tile | SystemUI process | Notices displays being connected and tile taps; SystemUI is always running, so nothing extra stays running |
-| Forced screen size of the built-in screen: the short side kept, the long side cut to 16:9 | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while an external display is connected and the tile is on |
+| Forced screen size of the built-in screen: 16:9 at the TV's resolution | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while an external display is connected and the tile is on |
+| Forced screen density, scaled with the size | Window manager (`setForcedDisplayDensityForUser`, what `wm density` uses) | Keeps everything the same size on screen (same layout in dp), whatever the TV's resolution |
 | Global setting `app_root_hdmi169_enabled` (1 or 0) | Settings | Remembers the tile's state |
-| Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
+| Global setting `app_root_hdmi169_restore` | Settings | The size and density before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose them |
 
 The only hook is on `Instrumentation.callApplicationOnCreate`, to start once
 SystemUI has a context; it's removed straight after. Everything else uses
 SystemUI's own permission to set the screen size, so the module holds no
 permissions and runs no command.
 
-It restores exactly the size the screen had before, including a lower
-resolution chosen in the phone's own display settings (Samsung's FHD+, for
-example), and the 16:9 size is worked out from that size. If you change the
-size yourself while connected, it leaves your size alone. Wireless casting and
+## TV resolution
+
+The 16:9 size matches the resolution the phone is sending the TV:
+
+| Phone sends | Phone screen becomes |
+| --- | --- |
+| 720p (1280x720) | 720x1280 |
+| 1080p (1920x1080) | 1080x1920 |
+| 4K (3840x2160) | 2160x3840 |
+
+The density is scaled by the same amount, so apps lay out exactly as they did
+before; only the number of pixels changes. On a 720p TV the phone draws fewer
+pixels; on a 4K TV it draws more, which works the GPU harder and uses more
+battery while connected. The phone decides what it sends: many phones send
+1080p even to a 4K TV. If the resolution changes while connected, the size
+follows it.
+
+Android 12 and 13 won't make a side more than twice the phone's own, so a
+small phone on a 4K TV gets the largest 16:9 size allowed (still 16:9). If the
+TV doesn't report a resolution, the phone's own width is kept. A TV that isn't
+16:9 (an old 4:3 projector, say) still gets a 16:9 picture, with bars.
+
+## Restoring
+
+It restores exactly the size and density the screen had before, including a
+lower resolution chosen in the phone's own display settings (Samsung's FHD+,
+for example). If you change the size or density yourself while connected, it
+leaves yours alone. Wireless casting and
 virtual displays don't count as connected.
 
 ## Recovery
@@ -42,7 +68,7 @@ virtual displays don't count as connected.
 The window manager remembers a forced size across reboots. If the phone
 reboots while connected, the module puts the size back once root (and so the
 module) returns. If root doesn't come back, the screen stays 16:9 until
-`adb shell wm size reset` (no root needed).
+`adb shell wm size reset` and `adb shell wm density reset` (no root needed).
 
 ## Limits
 
