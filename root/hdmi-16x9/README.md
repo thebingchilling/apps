@@ -12,8 +12,8 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 ## Install
 
 1. Install `hdmi-16x9.apk` from this repository's releases.
-2. Enable it in Vector. Its scope is fixed: **System UI**.
-3. Restart System UI (a soft reboot does it), then add the **HDMI 16:9** tile
+2. Enable it in Vector. Its scope is fixed: **System Framework** and **System UI**.
+3. Soft reboot, then add the **HDMI 16:9** tile
    to Quick Settings.
 
 Switching is automatic when you plug a display in. The tile shows whether
@@ -36,10 +36,15 @@ is left alone: unplug and replug it, or tap the tile. Restarting always turns
 | Global setting `app_root_hdmi169_override` (1 or 0) | Settings | A manual choice from the tile; deleted on plug, unplug or restart |
 | Global setting `app_root_hdmi169_restore` | Settings | The size and density before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose them |
 
-The only hook is on `Instrumentation.callApplicationOnCreate`, to start once
-SystemUI has a context; it's removed straight after. Everything else uses
-SystemUI's own permission to set the screen size, so the module holds no
-permissions and runs no command.
+Hooks:
+
+| Hook | Process | Why |
+| --- | --- | --- |
+| `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
+| `DisplayWindowSettings.setForcedSize` and `setForcedDensity` skip saving while 16:9 is on | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
+
+Everything else uses SystemUI's own permission to set the screen size, so the
+module holds no permissions and runs no command.
 
 ## TV resolution
 
@@ -73,18 +78,31 @@ for example). If you change the size or density yourself while connected, it
 leaves yours alone. Wireless casting and
 virtual displays don't count as connected.
 
-## Recovery
+## Never sticks
 
-The window manager saves a forced size and puts it back as the phone starts,
-before any module loads; after a full restart temp root isn't back at all. So
-the module undoes 16:9 when Android announces a shutdown or restart, before
-anything is saved for the next boot.
+16:9 is only ever on while a display is plugged in, or after you switched it on
+from the tile since the phone last started. It never survives a restart:
 
-A restart that skips that announcement (a crash, a hard restart from the power
-button, or a soft restart that only restarts Android's system process) can
-still leave 16:9 saved. Then the module undoes it as soon as it loads, a few
-seconds into startup. If root doesn't come back, the screen stays 16:9 until
-`adb shell wm size reset` and `adb shell wm density reset` (no root needed).
+- **Not saved.** Android normally saves a forced size and density
+  (`/data/system/display_settings.xml` and two settings) and puts them back as
+  the phone starts, before any module loads; after a full restart temp root
+  isn't back at all. While 16:9 is on, the module's system_server hooks skip
+  that saving, so the saved values stay the ones from before, and any restart
+  (a crash, a forced restart, a soft restart) comes back without 16:9. The
+  module writes nothing to that file itself.
+- **Undone at shutdown.** When Android announces a shutdown or restart, the
+  module switches 16:9 off.
+- **Undone at start.** If 16:9 is still on when the module loads, it's
+  switched off at once, and starting up never switches it on.
+
+A side effect: a size or density you change yourself while 16:9 is on isn't
+saved either, so it's lost at the next restart.
+
+If the system_server hooks can't load (the phone's Android changed those
+methods), the module logs it and the last two still apply; only a crash or
+forced restart while 16:9 is on could then leave it saved. Then
+`adb shell wm size reset` and `adb shell wm density reset` fix it, no root
+needed.
 
 ## Limits
 

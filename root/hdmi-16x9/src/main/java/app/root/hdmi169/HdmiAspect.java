@@ -17,6 +17,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import io.github.libxposed.api.XposedModule;
@@ -35,6 +36,49 @@ public class HdmiAspect extends XposedModule {
     private boolean connected;
     private boolean plugged;
     private long startedAt;
+
+    // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
+    @Override
+    public void onSystemServerStarting(SystemServerStartingParam param) {
+        try {
+            Class<?> settings = param.getClassLoader().loadClass("com.android.server.wm.DisplayWindowSettings");
+            Field service = settings.getDeclaredField("mService");
+            service.setAccessible(true);
+            int hooked = 0;
+            for (Method m : settings.getDeclaredMethods()) {
+                if (m.getReturnType() != void.class
+                        || !(m.getName().equals("setForcedSize") || m.getName().equals("setForcedDensity"))) continue;
+                hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    if (displayId(chain.getArg(0)) != Display.DEFAULT_DISPLAY) return chain.proceed();
+                    Object wm = service.get(chain.getThisObject());
+                    Context context = (Context) contextField(wm).get(wm);
+                    if (Settings.Global.getString(context.getContentResolver(), AspectTile.SETTING_RESTORE) != null) return null;
+                    return chain.proceed();
+                });
+                hooked++;
+            }
+            if (hooked < 2) log(Log.WARN, TAG, "only " + hooked + " save hooks; a crash could keep 16:9");
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "save hooks skipped; a crash could keep 16:9", t);
+        }
+    }
+
+    // DisplayContent (Android 12-13 and size) or DisplayInfo (density on 14+).
+    private static int displayId(Object display) throws Exception {
+        try {
+            return display.getClass().getField("displayId").getInt(display);
+        } catch (NoSuchFieldException e) {
+            Field id = display.getClass().getDeclaredField("mDisplayId");
+            id.setAccessible(true);
+            return id.getInt(display);
+        }
+    }
+
+    private static Field contextField(Object wm) throws NoSuchFieldException {
+        Field f = wm.getClass().getDeclaredField("mContext");
+        f.setAccessible(true);
+        return f;
+    }
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
