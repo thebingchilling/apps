@@ -1,0 +1,54 @@
+# YouTube Adblock
+
+Vector (LSPosed) module. Removes YouTube's ads by having YouTube's requests
+describe the client as **Android Automotive**: YouTube's servers send no ads to
+cars, so there are no ads to block.
+
+Built for general Android 12+ (API 31+); nothing in it depends on the phone's
+brand. The trick comes from [Morphe](https://github.com/MorpheApp/morphe-patches)
+and [NexAlloy](https://github.com/NexAlloy/NexAlloy) (both GPL-3.0), which
+ship it today.
+
+## Install
+
+1. Install `youtube-adblock.apk` from this repository's releases.
+2. Enable it in Vector. Its scope is fixed: **YouTube** and **YouTube Music**.
+3. Force-stop YouTube (or YouTube Music) and open it again.
+
+## How it works
+
+YouTube's code is obfuscated: class and method names change with every
+YouTube version. So on the first launch of each YouTube version the module
+reads YouTube's own dex files and finds the constructor that builds each
+request's client details: the one that picks between `"Android Wear"`,
+`"Android Automotive"` and `"Android"`, and the small `boolean (Context)`
+check it calls just before `"Android Automotive"`. The names it finds are
+saved in YouTube's cache folder (`cache/youtube-adblock`), so later launches
+skip the scan; a YouTube update or clearing YouTube's cache makes it scan again.
+
+## What it changes
+
+| Hook | Where | Why |
+| --- | --- | --- |
+| The `boolean (Context)` "is this a car" check returns `true`, **only** when called from the client-details constructor | YouTube / YouTube Music process | The requests' OS name becomes `Android Automotive`; everywhere else the app still sees a phone |
+
+That client-details constructor is deoptimized so the check isn't inlined past
+the hook. The hook runs in `PROTECTIVE` mode: if it throws, YouTube gets the
+original answer. If the constructor isn't found (for example after a big
+YouTube change), nothing is hooked and YouTube runs as normal, with ads. It
+holds no permissions and writes only the one small cache file above.
+
+## Limits
+
+- It depends on YouTube's servers sending no ads to car clients. If Google
+  changes that, ads come back; nothing on the phone can prevent it.
+- Every request says "car", which may change a few screens (Morphe keeps the
+  navigation menu's request as a phone for that reason). Report anything odd.
+- YouTube Music: Morphe and NexAlloy don't use this trick for Music, so it's
+  untested there. If Music lacks the same constructor, the module does nothing
+  in Music.
+
+## Tested on
+
+Not yet tested on a device. The dex scanner is tested against a dex built by
+Google's `d8`.

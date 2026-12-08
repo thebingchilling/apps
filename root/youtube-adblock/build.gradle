@@ -1,0 +1,42 @@
+plugins {
+    id 'com.android.application' version '9.3.1'
+}
+
+android {
+    namespace 'app.root.youtubeadblock'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.root.youtubeadblock'
+        minSdk 31
+        targetSdk 36
+        versionCode 1
+        versionName '1.0'
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            signingConfig signingConfigs.debug
+            vcsInfo.include false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+    }
+
+    dependenciesInfo.includeInApk false
+    enableKotlin = false
+}
+
+dependencies {
+    compileOnly 'io.github.libxposed:api:102.0.0'
+}

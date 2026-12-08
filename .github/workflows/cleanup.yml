@@ -10,7 +10,7 @@ name: Clean up Actions storage
 # its newest successful run (workflows that never succeeded lose all their runs).
 on:
   workflow_run:
-    workflows: ["Build allow-screenshots"]
+    workflows: ["Build allow-screenshots", "Build youtube-adblock"]
     types: [completed]
   workflow_dispatch:
 
