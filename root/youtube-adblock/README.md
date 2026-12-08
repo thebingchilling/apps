@@ -23,8 +23,8 @@ reads YouTube's own dex files and finds the constructor that builds each
 request's client details: the one that picks between `"Android Wear"`,
 `"Android Automotive"` and `"Android"`, and the small `boolean (Context)`
 check it calls just before `"Android Automotive"`. The names it finds are
-saved in YouTube's cache folder (`cache/youtube-adblock`), so later launches
-skip the scan; a YouTube update or clearing YouTube's cache makes it scan again.
+saved in YouTube's cache folder (`cache/youtube-adblock`), whether found or
+not, so later launches skip the scan; a YouTube update or clearing YouTube's cache makes it scan again.
 
 ## What it changes
 

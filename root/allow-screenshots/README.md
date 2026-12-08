@@ -38,6 +38,9 @@ Vector runs the original method instead.
 It also deoptimizes the few system_server methods that could have
 `isSecureLocked` inlined, so the hook isn't skipped.
 
+Side effect: secure apps also show in the recent-apps thumbnails, since those
+are screen captures too.
+
 ## Not covered
 
 - Screen recording of secure content, and screen-recording detection (Android 15+).

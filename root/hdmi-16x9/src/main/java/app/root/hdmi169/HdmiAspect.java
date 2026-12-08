@@ -3,6 +3,7 @@ package app.root.hdmi169;
 import android.app.Application;
 import android.app.Instrumentation;
 import android.content.BroadcastReceiver;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
@@ -23,6 +24,8 @@ public class HdmiAspect extends XposedModule {
     private static final String TAG = "HdmiAspect";
     private static final String MODULE_PACKAGE = "app.root.hdmi169";
     private static final int TYPE_EXTERNAL = 2;
+    private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
+    private static final String RESET = "reset";
 
     private HookHandle startHook;
     private DisplayManager displays;
@@ -66,10 +69,14 @@ public class HdmiAspect extends XposedModule {
             BroadcastReceiver toggle = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent intent) {
-                    if (!fromModule(c, this)) return;
-                    boolean enabled = !AspectTile.isEnabled(c.getContentResolver());
-                    Settings.Global.putInt(c.getContentResolver(), AspectTile.SETTING_ENABLED, enabled ? 1 : 0);
-                    update(c);
+                    try {
+                        if (!fromModule(c, this)) return;
+                        boolean enabled = !AspectTile.isEnabled(c.getContentResolver());
+                        Settings.Global.putInt(c.getContentResolver(), AspectTile.SETTING_ENABLED, enabled ? 1 : 0);
+                        update(c);
+                    } catch (Throwable t) {
+                        log(Log.ERROR, TAG, "toggle failed", t);
+                    }
                 }
             };
             IntentFilter filter = new IntentFilter(AspectTile.ACTION_TOGGLE);
@@ -94,29 +101,56 @@ public class HdmiAspect extends XposedModule {
         }
     }
 
+    // The size before 16:9 is saved first, so it's restored exactly (including a
+    // resolution the phone's own settings chose) and a crash can't lose it.
     private void update(Context context) {
         try {
+            ContentResolver settings = context.getContentResolver();
             Object wm = Class.forName("android.view.WindowManagerGlobal")
                     .getMethod("getWindowManagerService").invoke(null);
-            Point initial = new Point();
-            Point base = new Point();
-            wm.getClass().getMethod("getInitialDisplaySize", int.class, Point.class).invoke(wm, Display.DEFAULT_DISPLAY, initial);
-            wm.getClass().getMethod("getBaseDisplaySize", int.class, Point.class).invoke(wm, Display.DEFAULT_DISPLAY, base);
-            Point target = sixteenByNine(initial);
-            if (target == null) return;
+            Point initial = displaySize(wm, "getInitialDisplaySize");
+            Point base = displaySize(wm, "getBaseDisplaySize");
+            String saved = Settings.Global.getString(settings, SETTING_RESTORE);
+            boolean want = AspectTile.isEnabled(settings) && externalDisplayConnected();
 
-            boolean want = AspectTile.isEnabled(context.getContentResolver()) && externalDisplayConnected();
-            if (want && base.equals(initial)) {
-                wm.getClass().getMethod("setForcedDisplaySize", int.class, int.class, int.class)
-                        .invoke(wm, Display.DEFAULT_DISPLAY, target.x, target.y);
+            if (want && saved == null) {
+                Point target = sixteenByNine(base);
+                if (target == null) return;
+                Settings.Global.putString(settings, SETTING_RESTORE, base.equals(initial) ? RESET : base.x + "x" + base.y);
+                setSize(wm, target);
                 log(Log.INFO, TAG, "screen set to " + target.x + "x" + target.y);
-            } else if (!want && base.equals(target)) {
-                wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
-                log(Log.INFO, TAG, "screen size reset");
+            } else if (!want && saved != null) {
+                Point original = RESET.equals(saved) ? null : parse(saved);
+                Point target = sixteenByNine(original != null ? original : initial);
+                if (target != null && base.equals(target)) {
+                    if (original == null) {
+                        wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
+                    } else {
+                        setSize(wm, original);
+                    }
+                    log(Log.INFO, TAG, "screen size restored");
+                }
+                Settings.Global.putString(settings, SETTING_RESTORE, null);
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not change the screen size", t);
         }
+    }
+
+    private static Point displaySize(Object wm, String getter) throws Exception {
+        Point size = new Point();
+        wm.getClass().getMethod(getter, int.class, Point.class).invoke(wm, Display.DEFAULT_DISPLAY, size);
+        return size;
+    }
+
+    private static void setSize(Object wm, Point size) throws Exception {
+        wm.getClass().getMethod("setForcedDisplaySize", int.class, int.class, int.class)
+                .invoke(wm, Display.DEFAULT_DISPLAY, size.x, size.y);
+    }
+
+    private static Point parse(String size) {
+        String[] parts = size.split("x");
+        return new Point(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
     }
 
     private boolean externalDisplayConnected() throws Exception {

@@ -153,7 +153,9 @@ public class AllowScreenshots extends XposedModule {
 
     private void hookAll(ClassLoader cl, String className, String method, boolean result) throws ClassNotFoundException {
         for (Method m : cl.loadClass(className).getDeclaredMethods()) {
-            if (m.getName().equals(method)) protect(m).intercept(chain -> result);
+            if (m.getName().equals(method) && m.getReturnType() == boolean.class) {
+                protect(m).intercept(chain -> result);
+            }
         }
     }
 
