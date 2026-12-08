@@ -8,6 +8,7 @@ set -euo pipefail
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 
 max_density="${COMMENT_DENSITY_MAX:-5}"
+root_sh_max_density="${COMMENT_DENSITY_MAX_ROOT_SH:-15}"
 min_lines="${COMMENT_DENSITY_MIN_LINES:-20}"
 
 is_checkable() {
@@ -59,8 +60,17 @@ changed_files() {
   }
 }
 
+# Root module scripts often have to say why a step is safe on a locked bootloader
+# (see root/README.md), so they get a higher ceiling.
+limit_for() {
+  case "$1" in
+    */root/*.sh) echo "$root_sh_max_density" ;;
+    *) echo "$max_density" ;;
+  esac
+}
+
 evaluate() {
-  local file="$1" added total hits count density
+  local file="$1" added total hits count density limit
   added="$(added_for "$file")"
   [ -n "$added" ] || return 0
 
@@ -72,10 +82,11 @@ evaluate() {
   [ "$count" -gt 0 ] || return 0
 
   density="$(awk -v c="$count" -v t="$total" 'BEGIN { printf "%.1f", c * 100 / t }')"
-  [ "$(awk -v d="$density" -v m="$max_density" 'BEGIN { print (d > m) ? 1 : 0 }')" -eq 1 ] || return 0
+  limit="$(limit_for "$file")"
+  [ "$(awk -v d="$density" -v m="$limit" 'BEGIN { print (d > m) ? 1 : 0 }')" -eq 1 ] || return 0
 
-  printf '%s: %s of %s added lines are standalone comments (%s%%)\n\n' \
-    "$(printf '%s\n' "$added" | head -1 | cut -f1)" "$count" "$total" "$density"
+  printf '%s: %s of %s added lines are standalone comments (%s%%, limit %s%%)\n\n' \
+    "$(printf '%s\n' "$added" | head -1 | cut -f1)" "$count" "$total" "$density" "$limit"
   printf '%s\n\n' "$(printf '%s\n' "$hits" | sed 's/\t/: /')"
 }
 
@@ -117,7 +128,8 @@ fi
 [ -n "$findings" ] || exit 0
 
 cat >&2 <<REPORT
-These files are over the ${max_density}% comment cap this repository holds to.
+These files are over the comment cap this repository holds to (${max_density}%, or
+${root_sh_max_density}% for root module scripts).
 
 $findings
 Comments are welcome when they carry something the code cannot say. Trim the ones that
