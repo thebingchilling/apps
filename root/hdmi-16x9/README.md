@@ -16,10 +16,15 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 3. Restart System UI (a soft reboot does it), then add the **HDMI 16:9** tile
    to Quick Settings.
 
-Switching is automatic. The tile shows whether 16:9 is on, and tapping it
-switches 16:9 on or off by hand, TV or not (with no TV, the phone's own width
-is used). The manual choice lasts until a display is plugged in or unplugged,
-or the phone restarts; then it's automatic again.
+Switching is automatic when you plug a display in. The tile shows whether
+16:9 is on, and tapping it switches 16:9 on or off by hand, TV or not (with no
+TV, the phone's own width is used). The manual choice lasts until a display is
+plugged in or unplugged, or the phone restarts; then it's automatic again.
+
+Starting up never switches 16:9 on. A display that's already connected when
+the phone (or System UI) starts, or that shows up in the first minute after,
+is left alone: unplug and replug it, or tap the tile. Restarting always turns
+16:9 off.
 
 ## What it changes
 
@@ -70,9 +75,15 @@ virtual displays don't count as connected.
 
 ## Recovery
 
-The window manager remembers a forced size across reboots. If the phone
-reboots while connected, the module puts the size back once root (and so the
-module) returns. If root doesn't come back, the screen stays 16:9 until
+The window manager saves a forced size and puts it back as the phone starts,
+before any module loads; after a full restart temp root isn't back at all. So
+the module undoes 16:9 when Android announces a shutdown or restart, before
+anything is saved for the next boot.
+
+A restart that skips that announcement (a crash, a hard restart from the power
+button, or a soft restart that only restarts Android's system process) can
+still leave 16:9 saved. Then the module undoes it as soon as it loads, a few
+seconds into startup. If root doesn't come back, the screen stays 16:9 until
 `adb shell wm size reset` and `adb shell wm density reset` (no root needed).
 
 ## Limits

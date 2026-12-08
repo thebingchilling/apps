@@ -12,6 +12,7 @@ import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
@@ -26,11 +27,14 @@ public class HdmiAspect extends XposedModule {
     private static final int TYPE_EXTERNAL = 2;
     private static final String RESET = "reset";
     private static final int USER_CURRENT = -2;
+    private static final long BOOT_GRACE_MS = 60_000;
 
     private HookHandle startHook;
     private DisplayManager displays;
     private Point requested;
     private boolean connected;
+    private boolean plugged;
+    private long startedAt;
 
     @Override
     public void onPackageReady(PackageReadyParam param) {
@@ -52,6 +56,7 @@ public class HdmiAspect extends XposedModule {
         startHook.unhook();
         try {
             displays = context.getSystemService(DisplayManager.class);
+            startedAt = SystemClock.uptimeMillis();
             connected = externalDisplaySize() != null;
             Settings.Global.putString(context.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
             Handler main = new Handler(Looper.getMainLooper());
@@ -84,11 +89,27 @@ public class HdmiAspect extends XposedModule {
                     }
                 }
             };
+            // A forced size is saved and reapplied at boot before any module loads: undo it first.
+            BroadcastReceiver shutdown = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    try {
+                        plugged = false;
+                        Settings.Global.putString(c.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
+                        update(c);
+                    } catch (Throwable t) {
+                        log(Log.ERROR, TAG, "shutdown restore failed", t);
+                    }
+                }
+            };
             IntentFilter filter = new IntentFilter(AspectTile.ACTION_TOGGLE);
+            IntentFilter shutdownFilter = new IntentFilter(Intent.ACTION_SHUTDOWN);
             if (Build.VERSION.SDK_INT >= 33) {
                 context.registerReceiver(toggle, filter, null, main, Context.RECEIVER_EXPORTED);
+                context.registerReceiver(shutdown, shutdownFilter, null, main, Context.RECEIVER_EXPORTED);
             } else {
                 context.registerReceiver(toggle, filter, null, main);
+                context.registerReceiver(shutdown, shutdownFilter, null, main);
             }
             update(context);
         } catch (Throwable t) {
@@ -101,6 +122,7 @@ public class HdmiAspect extends XposedModule {
             boolean now = externalDisplaySize() != null;
             if (now != connected) {
                 connected = now;
+                plugged = now && SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
                 Settings.Global.putString(context.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
             }
         } catch (Throwable t) {
@@ -137,7 +159,7 @@ public class HdmiAspect extends XposedModule {
             }
             Point tv = externalDisplaySize();
             String override = Settings.Global.getString(settings, AspectTile.SETTING_OVERRIDE);
-            boolean want = override != null ? override.equals("1") : tv != null;
+            boolean want = override != null ? override.equals("1") : plugged && tv != null;
 
             if (want) {
                 if (saved != null && (!base.equals(parse(saved[2])) || baseDensity != Integer.parseInt(saved[3]))) return;
