@@ -1,0 +1,18 @@
+# Android / Gradle (LSPosed modules)
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+.kotlin/
+captures/
+*.apk
+*.aab
+*.keystore
+!debug.keystore
+
+# Root module zips are built by CI
+*.zip
+out/
+
+.DS_Store
