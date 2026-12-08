@@ -13,14 +13,28 @@ Modules here must work across that whole group:
 
 | Varies by device | Examples |
 | --- | --- |
-| Temp-root tool | dfroot, other exploit-based loaders |
-| Root framework it starts | KernelSU (and forks), APatch, Magisk |
-| Zygisk provider | ZygiskNext, ReZygisk, Magisk's built-in Zygisk |
+| Temp-root tool | DFRoot, its forks (DirtyFrag), other exploit-based loaders |
+| Root framework it starts | KernelSU (and forks, often late-loaded), APatch, Magisk |
+| Zygisk provider | NeoZygisk, ZygiskNext, ReZygisk, Magisk's built-in Zygisk |
 | How root starts | automatically at boot, or run by hand after boot |
 | Brand / skin | Samsung One UI, Pixel, Xiaomi HyperOS, OnePlus, ... |
 
 **Reference device** (the one these get tested on first): Samsung, One UI 8.5,
-locked bootloader, dfroot → KernelSU → Zygisk → LSPosed, auto-rooted at boot.
+locked bootloader, auto-rooted at boot:
+
+- [DirtyFrag](https://github.com/mitschud/DirtyFrag), the Samsung fork of
+  [DFRoot](https://github.com/diabl0w/DFRoot), with Autorun on.
+- [diabl0w's Samsung KernelSU](https://github.com/diabl0w/KernelSU/releases),
+  late-loaded by DirtyFrag (so `post-fs-data.sh` never runs; see rule 2).
+- [NeoZygisk](https://github.com/JingMatrix/NeoZygisk) →
+  [Vector](https://github.com/JingMatrix/Vector) (LSPosed).
+
+Root, `su` and every loaded module are gone at each reboot until DirtyFrag runs
+again. DirtyFrag makes SELinux permissive and has its own **KernelSU Modules**
+switch, applied before `ksud` starts: setting it to Disabled and rerooting is
+the first way out of a broken module. The owner also uses DirtyFrag's Recovery
+Writer; that is the owner's choice, made in DirtyFrag, and no module goes near
+it (rule 1).
 
 ## Rules for modules in this folder
 
@@ -71,6 +85,10 @@ the fix is the same everywhere: don't cause it.
 - Don't touch brand security features (Samsung Knox / warranty bit, verified-
   boot `ro.boot.*` props, and the like) unless that's what the module is for
   and it has been tested on that brand.
+- Never touch the root tool's own device-level settings: Samsung's vault or
+  download-mode bytes (what DirtyFrag's Recovery Writer changes), the tool's
+  autorun, or its files. Those belong to the owner and the tool; no module
+  has a reason to change them.
 
 ### 2. Don't assume when root starts, or which framework is running
 
