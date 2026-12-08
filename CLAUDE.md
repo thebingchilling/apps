@@ -21,3 +21,13 @@ and LSPosed modules).
   `cleanup.yml` keeps one run per workflow after each successful build; don't work around
   it. Artifacts get `retention-days` of 7 or less, and nothing a release already holds is
   uploaded as an artifact.
+
+## Building
+
+GitHub Actions builds the apps; nothing is built locally for release.
+
+- Each app gets its own workflow (`.github/workflows/<app>.yml`, named `Build <app>`),
+  triggered only by pushes to `main` that change that app's folder, plus a manual start.
+  Never one shared workflow that builds everything.
+- Add each build workflow's name to the `workflows:` list in `cleanup.yml`.
+- When an app is finished, delete its workflow (its releases stay), so it no longer builds.
