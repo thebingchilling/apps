@@ -24,6 +24,35 @@ locked bootloader, dfroot → KernelSU → Zygisk → LSPosed, auto-rooted at bo
 
 ## Rules for modules in this folder
 
+### 0. Absolute minimum: the fewest changes, the smallest build
+
+Every module does one job with the least it can touch. Less code, fewer hooks
+and fewer files mean less that can go wrong on a device with no easy way back.
+
+- **One job per module.** Two unrelated tweaks are two modules.
+- **Fewest changes.** Change only the props, files or methods the job needs.
+  Prefer one `resetprop` over a `system/` overlay, and one file over a folder.
+- **Fewest stages.** Use one script stage (normally `service.sh`). Add another
+  only when the job can't work without it.
+- **No extras.** No icons (app icon, `actionIcon`, `webuiIcon`), no WebUI
+  (`webroot/`), no `action.sh`, no settings screen, no launcher activity, no
+  update checker (`updateJson`), no bundled binaries, unless that thing is the
+  module's job.
+- **Nothing left running.** No daemons, loops, watchers or background
+  services. Do the change once and exit.
+- **LSPosed modules:**
+  - The fewest hooks, on the narrowest methods, in the fewest apps. Scope only
+    the target apps; never `android` (system_server) or System UI unless the
+    job is there.
+  - Prefer an after-hook that adjusts a result over replacing a method.
+  - No permissions, no services, no receivers, no providers, no resources
+    beyond what the manifest needs.
+  - Plain Java with no dependencies (no Kotlin stdlib, no AndroidX); the
+    Xposed/libxposed API is `compileOnly`. Release builds use R8 with
+    `minifyEnabled` and `shrinkResources`.
+  - Don't opt in to Vector's hot reload.
+- Each module's README lists every change and hook it makes, and why.
+
 ### 1. Never touch what verified boot checks
 
 With a locked bootloader, changing a verified partition can leave the device
@@ -46,17 +75,29 @@ the fix is the same everywhere: don't cause it.
 ### 2. Don't assume when root starts, or which framework is running
 
 - Root may arrive late in boot, or only when the user runs the tool by hand.
-  Put startup work in `service.sh` / `boot-completed.sh`, not
-  `post-fs-data.sh`. Early stages may already have happened before root
-  exists.
+  When KernelSU is loaded late (`ksud late-load`, as DFRoot does),
+  **`post-fs-data.sh` does not run**: `late-load.sh` runs in its place. Put
+  startup work in `service.sh` / `boot-completed.sh`; if something truly must
+  run before mounting, ship it in both `post-fs-data.sh` and `late-load.sh`.
+- `service.sh` and `boot-completed.sh` may run after the phone has finished
+  booting. Check the state you need rather than waiting for a boot event.
 - Scripts must be safe to run more than once, and work whether the system is
   still booting or fully up.
+- `system/` is only mounted when a **metamodule** is installed (KernelSU 3.x
+  doesn't mount modules itself; `meta-overlayfs` is the official one). A
+  module that needs `system/` says so in its README. Scripts, `system.prop`
+  and `sepolicy.rule` work without one.
+- Never use `initrc/` or `preinit/`: they don't exist after a late load.
 - Stick to features KernelSU, APatch and Magisk all support (`module.prop`,
-  `service.sh`, `system/`, `uninstall.sh`, `action.sh`). If a module needs
-  something only one framework has, it must detect that framework
-  (`$KSU`, `$APATCH`, `$MAGISK_VER_CODE`) and fall back or fail cleanly.
+  `service.sh`, `system/`, `uninstall.sh`). If a module needs something only
+  one framework has, it must detect that framework and fall back or fail
+  cleanly. Detect KernelSU with `$KSU` (and a late load with
+  `$KSU_LATE_LOAD = 1`), APatch with `$APATCH`; never use `$MAGISK_VER_CODE`
+  to tell them apart, since KernelSU fakes it.
 - Use `/system/bin/sh`-compatible shell, and the framework's own `busybox` when
   it exists. Don't assume `bash` or a specific toolbox.
+- Don't rely on SELinux being permissive. Some loaders (DFRoot) make it
+  permissive, others don't; add the rules you need in `sepolicy.rule`.
 
 ### 3. LSPosed modules: plan for late hooking
 
@@ -66,6 +107,9 @@ the fix is the same everywhere: don't cause it.
 - Don't hardcode one brand's classes or methods without a fallback: look
   them up at runtime and skip the hook if they're missing, so the module
   doesn't crash apps on other brands' ROMs.
+- Use the modern libxposed API (Vector supports API 100-102) rather than the
+  legacy Xposed API. Vector needs a Zygisk provider; NeoZygisk is the one it
+  recommends.
 - Set `minSdk`/target versions to the range actually tested.
 
 ### 4. Be able to recover without root

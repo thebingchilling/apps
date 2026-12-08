@@ -1,0 +1,23 @@
+# apps
+
+A bundle of separate projects, one per top-level folder. Each folder's README holds the
+rules for that project; read it before changing anything there (`root/README.md` for root
+and LSPosed modules).
+
+## Working rules
+
+- Always commit and push to `main`. No feature branches, no pull requests unless asked. If
+  a session starts on another branch (its own `claude/...` branch included), move its
+  commits onto `main` straight away and keep working there.
+- The request sets the scope. A bug, cleanup or refactor nobody asked for is a follow-up in
+  the summary, not part of the change. Edit files surgically.
+- Comments must carry something the code can't say: a hidden constraint, a platform quirk
+  being worked around, a reason the next reader would get wrong. Never restate the code or
+  narrate the change. `tools/hooks/comment_density.sh` (run after every edit by
+  `.claude/settings.json`) flags files whose added lines are over 5% comments (15% for
+  root module scripts, which often have to explain why a step is safe).
+- Don't credit a coding agent in a `Co-authored-by` trailer.
+- GitHub Actions: nothing runs on a schedule, never add a `schedule:` trigger.
+  `cleanup.yml` keeps one run per workflow after each successful build; don't work around
+  it. Artifacts get `retention-days` of 7 or less, and nothing a release already holds is
+  uploaded as an artifact.
