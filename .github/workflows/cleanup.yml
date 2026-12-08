@@ -10,7 +10,7 @@ name: Clean up Actions storage
 # its newest successful run (workflows that never succeeded lose all their runs).
 on:
   workflow_run:
-    workflows: ["Build root modules"]
+    workflows: ["Build allow-screenshots"]
     types: [completed]
   workflow_dispatch:
 
