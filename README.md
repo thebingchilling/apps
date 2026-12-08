@@ -5,4 +5,4 @@ self-contained area.
 
 | Folder | What's in it |
 | ------ | ------------ |
-| [`root/`](root/) | LSPosed modules and root modules, built for **temp root** |
+| [`root/`](root/) | LSPosed and root modules for any temp-rooted Android device |
