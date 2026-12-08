@@ -19,6 +19,12 @@ Modules here must work across that whole group:
 | How root starts | automatically at boot, or run by hand after boot |
 | Brand / skin | Samsung One UI, Pixel, Xiaomi HyperOS, OnePlus, ... |
 
+**Build for general Android, never for one brand.** Every module works on any
+Android device the root stack runs on: it hooks the standard (AOSP) code first.
+A brand's own code path (One UI, HyperOS, ColorOS, ...) is only ever an extra
+hook, looked up at runtime and skipped when it isn't there. The reference
+device below is where modules get tested first, not what they're built for.
+
 **Reference device** (the one these get tested on first): Samsung, One UI 8.5,
 locked bootloader, auto-rooted at boot:
 
