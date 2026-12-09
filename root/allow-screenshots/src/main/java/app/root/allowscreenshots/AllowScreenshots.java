@@ -1,11 +1,15 @@
 package app.root.allowscreenshots;
 
+import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
+import android.os.Binder;
 import android.os.Build;
 import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Set;
+import java.util.Arrays;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -17,12 +21,6 @@ public class AllowScreenshots extends XposedModule {
             "android.window.ScreenCapture",
             "android.view.SurfaceControl",
     };
-    private static final Set<String> SYSTEM_RECORDERS = Set.of(
-            SYSTEMUI,
-            "com.samsung.android.app.smartcapture",
-            "com.miui.screenrecorder",
-            "com.oplus.screenrecorder",
-            "com.coloros.screenrecorder");
     private static final int VIRTUAL_DISPLAY_FLAG_SECURE = 1 << 2;
 
     @Override
@@ -121,11 +119,12 @@ public class AllowScreenshots extends XposedModule {
         throw new ClassNotFoundException("ScreenshotHardwareBuffer");
     }
 
-    // A secure virtual display shows secure layers; only the system's own recorders get one,
-    // so other apps' recordings and screen shares stay blocked.
+    // Preinstalled only: covers every brand's own recorder, keeps third-party screen shares blocked.
     private void hookScreenRecording(ClassLoader cl) throws Exception {
         Class<?> adapter = cl.loadClass("com.android.server.display.VirtualDisplayAdapter");
         Class<?> surface = cl.loadClass("android.view.Surface");
+        Method getContext = adapter.getSuperclass().getDeclaredMethod("getContext");
+        getContext.setAccessible(true);
         int hooked = 0;
         for (Method m : adapter.getDeclaredMethods()) {
             Class<?>[] types = m.getParameterTypes();
@@ -140,7 +139,8 @@ public class AllowScreenshots extends XposedModule {
             protect(m).intercept(chain -> {
                 Object projection = chain.getArg(1);
                 Object owner = chain.getArg(3);
-                if (projection == null || owner == null || !SYSTEM_RECORDERS.contains(owner)) {
+                if (projection == null || !(owner instanceof String)
+                        || !preinstalled((Context) getContext.invoke(chain.getThisObject()), (String) owner, (int) chain.getArg(2))) {
                     if (projection != null) log(Log.INFO, TAG, "recording by " + owner + " left as is");
                     return chain.proceed();
                 }
@@ -151,6 +151,20 @@ public class AllowScreenshots extends XposedModule {
             hooked++;
         }
         if (hooked == 0) throw new NoSuchMethodException("VirtualDisplayAdapter.createVirtualDisplayLocked");
+    }
+
+    private static boolean preinstalled(Context context, String pkg, int uid) {
+        long token = Binder.clearCallingIdentity();
+        try {
+            PackageManager pm = context.getPackageManager();
+            String[] owners = pm.getPackagesForUid(uid);
+            return owners != null && Arrays.asList(owners).contains(pkg)
+                    && (pm.getApplicationInfo(pkg, 0).flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
     }
 
     private void hookScreenshotDetection(ClassLoader cl) throws Exception {
