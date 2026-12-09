@@ -48,12 +48,19 @@ public class HdmiAspect extends XposedModule {
             for (Method m : settings.getDeclaredMethods()) {
                 if (m.getReturnType() != void.class
                         || !(m.getName().equals("setForcedSize") || m.getName().equals("setForcedDensity"))) continue;
+                boolean size = m.getName().equals("setForcedSize");
                 hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                     if (displayId(chain.getArg(0)) != Display.DEFAULT_DISPLAY) return chain.proceed();
                     Object wm = service.get(chain.getThisObject());
                     Context context = (Context) contextField(wm).get(wm);
-                    if (Settings.Global.getString(context.getContentResolver(), AspectTile.SETTING_RESTORE) != null) return null;
-                    return chain.proceed();
+                    String record = Settings.Global.getString(context.getContentResolver(), AspectTile.SETTING_RESTORE);
+                    String[] before = record == null ? null : record.split(",");
+                    if (before == null || before.length != 4) return chain.proceed();
+                    // Android stores "not forced" as 0; anything but the values from before stays unsaved.
+                    String value = size ? chain.getArg(1) + "x" + chain.getArg(2) : String.valueOf(chain.getArg(1));
+                    String unforced = size ? "0x0" : "0";
+                    String expected = RESET.equals(before[size ? 0 : 1]) ? unforced : before[size ? 0 : 1];
+                    return value.equals(expected) ? chain.proceed() : null;
                 });
                 hooked++;
             }
@@ -117,7 +124,7 @@ public class HdmiAspect extends XposedModule {
 
                 @Override
                 public void onDisplayChanged(int displayId) {
-                    if (displayId != Display.DEFAULT_DISPLAY) update(context);
+                    if (displayId != Display.DEFAULT_DISPLAY) connectionChanged(context);
                 }
             }, main);
             BroadcastReceiver toggle = new BroadcastReceiver() {
@@ -126,7 +133,8 @@ public class HdmiAspect extends XposedModule {
                     try {
                         if (!fromModule(c, this)) return;
                         ContentResolver settings = c.getContentResolver();
-                        Settings.Global.putString(settings, AspectTile.SETTING_OVERRIDE, AspectTile.isActive(settings) ? "0" : "1");
+                        if (!AspectTile.isActive(settings)) return;
+                        Settings.Global.putString(settings, AspectTile.SETTING_OVERRIDE, "0");
                         update(c);
                     } catch (Throwable t) {
                         log(Log.ERROR, TAG, "toggle failed", t);
@@ -203,7 +211,7 @@ public class HdmiAspect extends XposedModule {
             }
             Point tv = externalDisplaySize();
             String override = Settings.Global.getString(settings, AspectTile.SETTING_OVERRIDE);
-            boolean want = override != null ? override.equals("1") : plugged && tv != null;
+            boolean want = override == null && plugged && tv != null;
 
             if (want) {
                 if (saved != null && (!base.equals(parse(saved[2])) || baseDensity != Integer.parseInt(saved[3]))) return;
@@ -280,6 +288,7 @@ public class HdmiAspect extends XposedModule {
         for (Display d : displays.getDisplays()) {
             if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) {
                 Display.Mode mode = d.getMode();
+                if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
                 return new Point(mode.getPhysicalWidth(), mode.getPhysicalHeight());
             }
         }
@@ -288,8 +297,7 @@ public class HdmiAspect extends XposedModule {
 
     // The TV's resolution, but never more pixels than the phone drew before (the TV upscales).
     private static Point sixteenByNine(Point tv, Point from, Point initial) {
-        int shortSide = Math.min(from.x, from.y);
-        if (tv != null && Math.min(tv.x, tv.y) >= 200) shortSide = Math.min(shortSide, Math.min(tv.x, tv.y));
+        int shortSide = Math.min(Math.min(from.x, from.y), Math.min(tv.x, tv.y));
         int longSide = shortSide * 16 / 9;
         return initial.x < initial.y ? new Point(shortSide, longSide) : new Point(longSide, shortSide);
     }

@@ -20,12 +20,15 @@ public class AspectTile extends TileService {
         show(isActive(getContentResolver()));
     }
 
-    // SystemUI writes the setting a moment later; the tile flips its look now.
+    // The tile can only switch 16:9 off; only a connected display switches it on.
     @Override
     public void onClick() {
+        if (!isActive(getContentResolver())) {
+            show(false);
+            return;
+        }
         sendBroadcast(new Intent(ACTION_TOGGLE).setPackage("com.android.systemui"));
-        Tile tile = getQsTile();
-        if (tile != null) show(tile.getState() != Tile.STATE_ACTIVE);
+        show(false);
     }
 
     private void show(boolean enabled) {
