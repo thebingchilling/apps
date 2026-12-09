@@ -1,7 +1,9 @@
 package app.root.hdmi169;
 
+import android.app.BroadcastOptions;
 import android.content.ContentResolver;
 import android.content.Intent;
+import android.os.Build;
 import android.provider.Settings;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
@@ -27,7 +29,13 @@ public class AspectTile extends TileService {
             show(false);
             return;
         }
-        sendBroadcast(new Intent(ACTION_TOGGLE).setPackage("com.android.systemui"));
+        Intent toggle = new Intent(ACTION_TOGGLE).setPackage("com.android.systemui");
+        // Without shared identity the receiver's getSentFromUid() is INVALID_UID and the tap is dropped.
+        if (Build.VERSION.SDK_INT >= 34) {
+            sendBroadcast(toggle, null, BroadcastOptions.makeBasic().setShareIdentityEnabled(true).toBundle());
+        } else {
+            sendBroadcast(toggle);
+        }
         show(false);
     }
 

@@ -42,31 +42,32 @@ public class AllowScreenshots extends XposedModule {
         }
     }
 
-    // Surface creation keeps the real secure flag, so the window stays hidden from
-    // other displays; only the screenshot checks are told the window isn't secure.
+    // Callers that set the surface's secure flag get the real answer (screen sharing and Android 15+
+    // sensitive-content protection rely on it); only the screenshot checks are told false.
     private void hookWindowState(ClassLoader cl) throws Exception {
         Class<?> windowState = cl.loadClass("com.android.server.wm.WindowState");
         ClassLoader serverCl = windowState.getClassLoader();
         protect(windowState.getDeclaredMethod("isSecureLocked"))
-                .intercept(chain -> creatingSurface(serverCl) ? chain.proceed() : false);
+                .intercept(chain -> settingSurfaceSecure(serverCl) ? chain.proceed() : false);
     }
 
-    private static boolean creatingSurface(ClassLoader serverCl) {
+    private static boolean settingSurfaceSecure(ClassLoader serverCl) {
         if (Build.VERSION.SDK_INT >= 34) {
             return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
                     .walk(frames -> frames.anyMatch(f -> f.getDeclaringClass().getClassLoader() == serverCl
-                            && isSurfaceCreation(f.getMethodName())));
+                            && isSurfaceSecureCaller(f.getMethodName())));
         }
         for (StackTraceElement f : new Throwable().getStackTrace()) {
-            if (f.getClassName().startsWith("com.android.server.wm.") && isSurfaceCreation(f.getMethodName())) {
+            if (f.getClassName().startsWith("com.android.server.wm.") && isSurfaceSecureCaller(f.getMethodName())) {
                 return true;
             }
         }
         return false;
     }
 
-    private static boolean isSurfaceCreation(String method) {
-        return method.equals("setInitialSurfaceControlProperties") || method.equals("createSurfaceLocked");
+    private static boolean isSurfaceSecureCaller(String method) {
+        return method.equals("setInitialSurfaceControlProperties") || method.equals("createSurfaceLocked")
+                || method.equals("relayoutWindow") || method.equals("refreshSecureSurfaceState");
     }
 
     private void hookScreenCapture(ClassLoader cl) throws Exception {

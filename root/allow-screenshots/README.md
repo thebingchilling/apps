@@ -26,7 +26,7 @@ Vector runs the original method instead.
 
 | Hook | Where | Why |
 | --- | --- | --- |
-| `WindowState.isSecureLocked` returns `false`, except while the window's surface is being created | system_server | Screenshot checks stop treating secure windows as secure; the surface itself keeps its secure flag |
+| `WindowState.isSecureLocked` returns `false`, except when the window's surface secure flag is being set (surface creation, `relayoutWindow`, `refreshSecureSurfaceState`) | system_server | Screenshot checks stop treating secure windows as secure; the surface itself keeps its secure flag, so secure apps stay hidden from screen sharing and recording, and Android 15+'s sensitive-content protection during screen sharing still works |
 | `ScreenCapture(Internal)` / `SurfaceControl` `nativeCaptureDisplay` and `nativeCaptureLayers`: capture args set to include secure layers | system_server (and SystemUI on 12-13) | The screenshot includes the secure window instead of a black area |
 | `ScreenshotHardwareBuffer.containsSecureLayers` returns `false` | system_server | The screenshot isn't discarded for holding secure content |
 | `ActivityTaskManagerService.registerScreenCaptureObserver` does nothing | system_server, Android 14+ | Apps can't register for screenshot notifications |
