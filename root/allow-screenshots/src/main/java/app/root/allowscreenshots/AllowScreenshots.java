@@ -5,6 +5,7 @@ import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Set;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -16,6 +17,13 @@ public class AllowScreenshots extends XposedModule {
             "android.window.ScreenCapture",
             "android.view.SurfaceControl",
     };
+    private static final Set<String> SYSTEM_RECORDERS = Set.of(
+            SYSTEMUI,
+            "com.samsung.android.app.smartcapture",
+            "com.miui.screenrecorder",
+            "com.oplus.screenrecorder",
+            "com.coloros.screenrecorder");
+    private static final int VIRTUAL_DISPLAY_FLAG_SECURE = 1 << 2;
 
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
@@ -24,6 +32,7 @@ public class AllowScreenshots extends XposedModule {
         run("WindowState", () -> hookWindowState(cl));
         run("screen capture", () -> hookScreenCapture(cl));
         run("ScreenshotHardwareBuffer", () -> hookScreenshotHardwareBuffer(cl));
+        run("screen recording", () -> hookScreenRecording(cl));
         if (Build.VERSION.SDK_INT >= 34) {
             run("screenshot detection", () -> hookScreenshotDetection(cl));
         } else {
@@ -109,6 +118,38 @@ public class AllowScreenshots extends XposedModule {
             }
         }
         throw new ClassNotFoundException("ScreenshotHardwareBuffer");
+    }
+
+    // A secure virtual display shows secure layers; only the system's own recorders get one,
+    // so other apps' recordings and screen shares stay blocked.
+    private void hookScreenRecording(ClassLoader cl) throws Exception {
+        Class<?> adapter = cl.loadClass("com.android.server.display.VirtualDisplayAdapter");
+        Class<?> surface = cl.loadClass("android.view.Surface");
+        int hooked = 0;
+        for (Method m : adapter.getDeclaredMethods()) {
+            Class<?>[] types = m.getParameterTypes();
+            if (!m.getName().equals("createVirtualDisplayLocked") || types.length < 7
+                    || types[3] != String.class) continue;
+            int flagsAt = -1;
+            for (int i = 0; i + 1 < types.length; i++) {
+                if (types[i] == surface && types[i + 1] == int.class) flagsAt = i + 1;
+            }
+            if (flagsAt < 0) continue;
+            int flags = flagsAt;
+            protect(m).intercept(chain -> {
+                Object projection = chain.getArg(1);
+                Object owner = chain.getArg(3);
+                if (projection == null || owner == null || !SYSTEM_RECORDERS.contains(owner)) {
+                    if (projection != null) log(Log.INFO, TAG, "recording by " + owner + " left as is");
+                    return chain.proceed();
+                }
+                Object[] args = chain.getArgs().toArray();
+                args[flags] = (int) args[flags] | VIRTUAL_DISPLAY_FLAG_SECURE;
+                return chain.proceed(args);
+            });
+            hooked++;
+        }
+        if (hooked == 0) throw new NoSuchMethodException("VirtualDisplayAdapter.createVirtualDisplayLocked");
     }
 
     private void hookScreenshotDetection(ClassLoader cl) throws Exception {
