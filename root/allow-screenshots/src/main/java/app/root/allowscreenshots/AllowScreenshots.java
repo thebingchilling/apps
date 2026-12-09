@@ -76,7 +76,8 @@ public class AllowScreenshots extends XposedModule {
 
     private static boolean isSurfaceSecureCaller(String method) {
         return method.equals("setInitialSurfaceControlProperties") || method.equals("createSurfaceLocked")
-                || method.equals("relayoutWindow") || method.equals("refreshSecureSurfaceState");
+                || method.equals("relayoutWindow") || method.equals("refreshSecureSurfaceState")
+                || method.equals("refreshImeSecureFlag");
     }
 
     private void hookScreenCapture(ClassLoader cl) throws Exception {
