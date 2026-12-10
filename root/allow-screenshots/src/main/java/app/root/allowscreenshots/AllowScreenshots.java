@@ -137,13 +137,12 @@ public class AllowScreenshots extends XposedModule {
             if (flagsAt < 0) continue;
             int flags = flagsAt;
             protect(m).intercept(chain -> {
-                Object projection = chain.getArg(1);
                 Object owner = chain.getArg(3);
-                if (projection == null || !(owner instanceof String)
-                        || !preinstalled((Context) getContext.invoke(chain.getThisObject()), (String) owner, (int) chain.getArg(2))) {
-                    if (projection != null) log(Log.INFO, TAG, "recording by " + owner + " left as is");
-                    return chain.proceed();
-                }
+                boolean secure = owner instanceof String
+                        && preinstalled((Context) getContext.invoke(chain.getThisObject()), (String) owner, (int) chain.getArg(2));
+                log(Log.INFO, TAG, "virtual display by " + owner + " (projection " + (chain.getArg(1) != null)
+                        + ", flags " + chain.getArg(flags) + "): " + (secure ? "made secure" : "left as is"));
+                if (!secure) return chain.proceed();
                 Object[] args = chain.getArgs().toArray();
                 args[flags] = (int) args[flags] | VIRTUAL_DISPLAY_FLAG_SECURE;
                 return chain.proceed(args);
