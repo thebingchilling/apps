@@ -1,6 +1,6 @@
 # HDMI 16:9
 
-Vector (LSPosed) module with a Quick Settings tile. When an HDMI or USB-C
+Vector (LSPosed) module. When an HDMI or USB-C
 display is connected, the phone's screen is switched to 16:9 at the TV's own
 resolution, so the mirrored picture fills the TV and is sharp on it; when it's
 disconnected, the screen goes back to normal. It's the same as running
@@ -13,18 +13,13 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 
 1. Install `hdmi-16x9.apk` from this repository's releases.
 2. Enable it in Vector. Its scope is fixed: **System Framework** and **System UI**.
-3. Soft reboot, then add the **HDMI 16:9** tile
-   to Quick Settings.
+3. Soft reboot.
 
 ## When 16:9 is on
 
 - **On:** only when you plug in an HDMI or USB-C display and it's confirmed
   connected (it reports a real resolution). Nothing else switches 16:9 on.
 - **Off:** the moment the display is unplugged.
-- **Tile:** shows whether 16:9 is on. Tapping it only switches 16:9 **off**,
-  for when you want the normal screen while still connected; it stays off
-  until you unplug and plug in again. Tapping it while 16:9 is off does
-  nothing: the tile can never switch 16:9 on.
 - **Starting up never switches it on.** A display that's already connected when
   the phone (or System UI) starts, or that shows up in the first minute after,
   is left alone: unplug and plug it in again. Restarting always turns 16:9 off.
@@ -33,10 +28,9 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 
 | Change | Where | Why |
 | --- | --- | --- |
-| Once at start: a display listener and a receiver for the tile | SystemUI process | Notices displays being connected and tile taps; SystemUI is always running, so nothing extra stays running |
+| Once at start: a display listener and a shutdown receiver | SystemUI process | Notices displays being connected and the phone shutting down; SystemUI is always running, so nothing extra stays running |
 | Forced screen size of the built-in screen: 16:9 at the TV's resolution | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected |
 | Forced screen density, scaled with the size | Window manager (`setForcedDisplayDensityForUser`, what `wm density` uses) | Keeps everything the same size on screen (same layout in dp), whatever the TV's resolution |
-| Global setting `app_root_hdmi169_override` (0) | Settings | Switched off from the tile; deleted on plug, unplug or restart |
 | Global setting `app_root_hdmi169_restore` | Settings | The size and density before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose them |
 
 Hooks:
@@ -110,8 +104,6 @@ needed.
 
 ## Limits
 
-- On Android 12 and 13 any app could send the tile's broadcast and switch
-  16:9 off (never on); Android 14+ checks that it came from this module.
 - Samsung DeX, or a phone set to open its own desktop on HDMI, replaces
   mirroring; the module only helps with mirroring.
 

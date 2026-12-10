@@ -24,7 +24,7 @@ import io.github.libxposed.api.XposedModule;
 
 public class HdmiAspect extends XposedModule {
     private static final String TAG = "HdmiAspect";
-    private static final String MODULE_PACKAGE = "app.root.hdmi169";
+    private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
     private static final int TYPE_EXTERNAL = 2;
     private static final String RESET = "reset";
     private static final int USER_CURRENT = -2;
@@ -53,7 +53,7 @@ public class HdmiAspect extends XposedModule {
                     if (displayId(chain.getArg(0)) != Display.DEFAULT_DISPLAY) return chain.proceed();
                     Object wm = service.get(chain.getThisObject());
                     Context context = (Context) contextField(wm).get(wm);
-                    String record = Settings.Global.getString(context.getContentResolver(), AspectTile.SETTING_RESTORE);
+                    String record = Settings.Global.getString(context.getContentResolver(), SETTING_RESTORE);
                     String[] before = record == null ? null : record.split(",");
                     if (before == null || before.length != 4) return chain.proceed();
                     // Android stores "not forced" as 0; anything but the values from before stays unsaved.
@@ -109,7 +109,6 @@ public class HdmiAspect extends XposedModule {
             displays = context.getSystemService(DisplayManager.class);
             startedAt = SystemClock.uptimeMillis();
             connected = externalDisplaySize() != null;
-            Settings.Global.putString(context.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
             Handler main = new Handler(Looper.getMainLooper());
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -127,40 +126,22 @@ public class HdmiAspect extends XposedModule {
                     if (displayId != Display.DEFAULT_DISPLAY) connectionChanged(context);
                 }
             }, main);
-            BroadcastReceiver toggle = new BroadcastReceiver() {
-                @Override
-                public void onReceive(Context c, Intent intent) {
-                    try {
-                        if (!fromModule(c, this)) return;
-                        ContentResolver settings = c.getContentResolver();
-                        if (!AspectTile.isActive(settings)) return;
-                        Settings.Global.putString(settings, AspectTile.SETTING_OVERRIDE, "0");
-                        update(c);
-                    } catch (Throwable t) {
-                        log(Log.ERROR, TAG, "toggle failed", t);
-                    }
-                }
-            };
             // A forced size is saved and reapplied at boot before any module loads: undo it first.
             BroadcastReceiver shutdown = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent intent) {
                     try {
                         plugged = false;
-                        Settings.Global.putString(c.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
                         update(c);
                     } catch (Throwable t) {
                         log(Log.ERROR, TAG, "shutdown restore failed", t);
                     }
                 }
             };
-            IntentFilter filter = new IntentFilter(AspectTile.ACTION_TOGGLE);
             IntentFilter shutdownFilter = new IntentFilter(Intent.ACTION_SHUTDOWN);
             if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(toggle, filter, null, main, Context.RECEIVER_EXPORTED);
                 context.registerReceiver(shutdown, shutdownFilter, null, main, Context.RECEIVER_EXPORTED);
             } else {
-                context.registerReceiver(toggle, filter, null, main);
                 context.registerReceiver(shutdown, shutdownFilter, null, main);
             }
             update(context);
@@ -175,22 +156,11 @@ public class HdmiAspect extends XposedModule {
             if (now != connected) {
                 connected = now;
                 plugged = now && SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
-                Settings.Global.putString(context.getContentResolver(), AspectTile.SETTING_OVERRIDE, null);
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
         update(context);
-    }
-
-    // Before Android 14 a receiver can't see who sent the broadcast; then any app may toggle.
-    private static boolean fromModule(Context c, BroadcastReceiver receiver) {
-        if (Build.VERSION.SDK_INT < 34) return true;
-        try {
-            return receiver.getSentFromUid() == c.getPackageManager().getPackageUid(MODULE_PACKAGE, 0);
-        } catch (Exception e) {
-            return false;
-        }
     }
 
     // Restore record: size before, density before, size set, density set ("reset" = not forced).
@@ -203,15 +173,14 @@ public class HdmiAspect extends XposedModule {
             int initialDensity = density(wm, "getInitialDisplayDensity");
             Point base = displaySize(wm, "getBaseDisplaySize");
             int baseDensity = density(wm, "getBaseDisplayDensity");
-            String stored = Settings.Global.getString(settings, AspectTile.SETTING_RESTORE);
+            String stored = Settings.Global.getString(settings, SETTING_RESTORE);
             String[] saved = stored == null ? null : stored.split(",");
             if (saved != null && saved.length != 4) {
-                Settings.Global.putString(settings, AspectTile.SETTING_RESTORE, null);
+                Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
             Point tv = externalDisplaySize();
-            String override = Settings.Global.getString(settings, AspectTile.SETTING_OVERRIDE);
-            boolean want = override == null && plugged && tv != null;
+            boolean want = plugged && tv != null;
 
             if (want) {
                 if (saved != null && (!base.equals(parse(saved[2])) || baseDensity != Integer.parseInt(saved[3]))) return;
@@ -223,13 +192,13 @@ public class HdmiAspect extends XposedModule {
                 Point target = sixteenByNine(tv, from, initial);
                 if (saved != null && target.equals(requested)) return;
                 requested = target;
-                Settings.Global.putString(settings, AspectTile.SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
+                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
                         + target.x + "x" + target.y + "," + baseDensity);
                 setSize(wm, target);
                 // config_maxUiWidth can shrink the size further; density must match what was applied.
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 int density = Math.round(fromDensity * (float) Math.min(applied.x, applied.y) / Math.min(from.x, from.y));
-                Settings.Global.putString(settings, AspectTile.SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
+                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
                         + applied.x + "x" + applied.y + "," + density);
                 setDensity(wm, density);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y + " at " + density + " dpi");
@@ -249,7 +218,7 @@ public class HdmiAspect extends XposedModule {
                         setDensity(wm, Integer.parseInt(saved[1]));
                     }
                 }
-                Settings.Global.putString(settings, AspectTile.SETTING_RESTORE, null);
+                Settings.Global.putString(settings, SETTING_RESTORE, null);
                 requested = null;
                 log(Log.INFO, TAG, "screen restored");
             }
