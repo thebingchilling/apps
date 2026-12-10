@@ -1,10 +1,10 @@
 # HDMI 16:9
 
-Vector (LSPosed) module. When an HDMI or USB-C
-display is connected, the phone's screen is switched to 16:9 at the TV's own
-resolution, so the mirrored picture fills the TV and is sharp on it; when it's
-disconnected, the screen goes back to normal. It's the same as running
-`wm size` and `wm density` yourself, then `wm size reset` and `wm density reset`,
+Vector (LSPosed) module. When an HDMI or USB-C display is connected, the
+phone's screen is cut to 16:9, so the mirrored picture fills the TV; when it's
+disconnected, the screen goes back to normal. Only the shape changes: the
+screen keeps its own width, resolution and density, so everything stays the
+same size. It's the same as running `wm size` yourself, then `wm size reset`,
 done for you.
 
 Built for general Android 12+ (API 31+): it uses only standard Android code.
@@ -29,50 +29,36 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 | Change | Where | Why |
 | --- | --- | --- |
 | Once at start: a display listener and a shutdown receiver | SystemUI process | Notices displays being connected and the phone shutting down; SystemUI is always running, so nothing extra stays running |
-| Forced screen size of the built-in screen: 16:9 at the TV's resolution | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected |
-| Forced screen density, scaled with the size | Window manager (`setForcedDisplayDensityForUser`, what `wm density` uses) | Keeps everything the same size on screen (same layout in dp), whatever the TV's resolution |
-| Global setting `app_root_hdmi169_restore` | Settings | The size and density before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose them |
+| Forced screen size of the built-in screen: the largest 16:9 that fits it (1080x2340 becomes 1080x1920) | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected. Density is never changed |
+| Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
 
 | Hook | Process | Why |
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
-| `DisplayWindowSettings.setForcedSize` and `setForcedDensity`: while 16:9 is on, only the values from before are saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
+| `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
+| `DisplayContent.loadDisplayCutout` returns no cutout for the 16:9 size | system_server | The camera cutout is outside the 16:9 picture, but Android would still report it at the top edge, and full-screen video in browsers would leave a black strip for it. Only a 16:9 size is checked, so startup is never touched |
 
 Everything else uses SystemUI's own permission to set the screen size, so the
 module holds no permissions and runs no command.
 
-## TV resolution
+## Size
 
-The 16:9 size matches the resolution the phone sends the TV, but never draws
-more pixels than the phone did before; above that, the TV upscales:
-
-| Phone sends | Phone screen becomes (on a 1080 x 2340 phone) |
-| --- | --- |
-| 720p (1280x720) | 720x1280 |
-| 1366x768 | 768x1365 |
-| 1080p, 1440p or 4K | 1080x1920 |
-
-The density is scaled by the same amount, so apps lay out exactly as they did
-before; only the number of pixels changes. So a lower-resolution TV gets a
-picture made for it rather than one shrunk down, and a 4K TV costs no extra
-battery or heat. The phone decides what it sends; if that changes while
-connected, the size follows.
-
-It doesn't size things by how big the TV is. TVs often report their size
-wrongly or not at all, and a bigger TV is usually watched from further away,
-so what the phone shows already looks about the same size.
+The 16:9 size keeps the screen's short side (its width in portrait) and cuts
+the long side; on a screen that's already wider than 16:9 (some tablets) it
+cuts the short side instead, so it never draws past the panel. It starts from
+the size the screen has at the time, so a lower resolution chosen in the
+phone's own display settings (Samsung's FHD+, for example) stays.
 
 A display that doesn't report a resolution doesn't count as connected, so
-nothing changes. A TV that isn't 16:9 (an old 4:3 projector, say) still gets a 16:9 picture, with bars.
+nothing changes. A TV that isn't 16:9 (an old 4:3 projector, say) still gets a
+16:9 picture, with bars.
 
 ## Restoring
 
-It restores exactly the size and density the screen had before, including a
-lower resolution chosen in the phone's own display settings (Samsung's FHD+,
-for example). If you change the size or density yourself while connected, it
-leaves yours alone. Wireless casting and
+It restores exactly the size the screen had before. If you change the size
+yourself while connected, it leaves yours alone. Wireless casting and
 virtual displays don't count as connected.
 
 ## Never sticks
@@ -80,12 +66,12 @@ virtual displays don't count as connected.
 16:9 is only ever on while a plugged-in display is connected. It never
 survives a restart:
 
-- **Not saved.** Android normally saves a forced size and density
-  (`/data/system/display_settings.xml` and two settings) and puts them back as
+- **Not saved.** Android normally saves a forced size
+  (`/data/system/display_settings.xml` and a setting) and puts it back as
   the phone starts, before any module loads; after a full restart temp root
-  isn't back at all. While 16:9 is on, the module's system_server hooks let
-  through only the size and density from before (so restoring them is saved
-  as normal), so the saved values stay the ones from before, and any restart
+  isn't back at all. While 16:9 is on, the module's system_server hook lets
+  through only the size from before (so restoring it is saved as normal), so
+  the saved value stays the one from before, and any restart
   (a crash, a forced restart, a soft restart) comes back without 16:9. The
   module writes nothing to that file itself.
 - **Undone at shutdown.** When Android announces a shutdown or restart, the
@@ -93,14 +79,13 @@ survives a restart:
 - **Undone at start.** If 16:9 is still on when the module loads, it's
   switched off at once, and starting up never switches it on.
 
-A side effect: a size or density you change yourself while 16:9 is on isn't
-saved either, so it's lost at the next restart.
+A side effect: a size you change yourself while 16:9 is on isn't saved either,
+so it's lost at the next restart.
 
-If the system_server hooks can't load (the phone's Android changed those
-methods), the module logs it and the last two still apply; only a crash or
-forced restart while 16:9 is on could then leave it saved. Then
-`adb shell wm size reset` and `adb shell wm density reset` fix it, no root
-needed.
+If the save hook can't load (the phone's Android changed that method), the
+module logs it and the last two still apply; only a crash or forced restart
+while 16:9 is on could then leave it saved. Then `adb shell wm size reset`
+fixes it, no root needed.
 
 ## Limits
 

@@ -27,12 +27,10 @@ public class HdmiAspect extends XposedModule {
     private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
     private static final int TYPE_EXTERNAL = 2;
     private static final String RESET = "reset";
-    private static final int USER_CURRENT = -2;
     private static final long BOOT_GRACE_MS = 60_000;
 
     private HookHandle startHook;
     private DisplayManager displays;
-    private Point requested;
     private boolean connected;
     private boolean plugged;
     private long startedAt;
@@ -40,51 +38,67 @@ public class HdmiAspect extends XposedModule {
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
+        ClassLoader cl = param.getClassLoader();
         try {
-            Class<?> settings = param.getClassLoader().loadClass("com.android.server.wm.DisplayWindowSettings");
+            Class<?> settings = cl.loadClass("com.android.server.wm.DisplayWindowSettings");
             Field service = settings.getDeclaredField("mService");
             service.setAccessible(true);
             int hooked = 0;
             for (Method m : settings.getDeclaredMethods()) {
-                if (m.getReturnType() != void.class
-                        || !(m.getName().equals("setForcedSize") || m.getName().equals("setForcedDensity"))) continue;
-                boolean size = m.getName().equals("setForcedSize");
+                if (m.getReturnType() != void.class || !m.getName().equals("setForcedSize")) continue;
                 hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
                     if (displayId(chain.getArg(0)) != Display.DEFAULT_DISPLAY) return chain.proceed();
-                    Object wm = service.get(chain.getThisObject());
-                    Context context = (Context) contextField(wm).get(wm);
-                    String record = Settings.Global.getString(context.getContentResolver(), SETTING_RESTORE);
-                    String[] before = record == null ? null : record.split(",");
-                    if (before == null || before.length != 4) return chain.proceed();
-                    // Android stores "not forced" as 0; anything but the values from before stays unsaved.
-                    String value = size ? chain.getArg(1) + "x" + chain.getArg(2) : String.valueOf(chain.getArg(1));
-                    String unforced = size ? "0x0" : "0";
-                    String expected = RESET.equals(before[size ? 0 : 1]) ? unforced : before[size ? 0 : 1];
-                    return value.equals(expected) ? chain.proceed() : null;
+                    String before = sizeBefore(service.get(chain.getThisObject()));
+                    if (before == null) return chain.proceed();
+                    String value = chain.getArg(1) + "x" + chain.getArg(2);
+                    return value.equals(RESET.equals(before) ? "0x0" : before) ? chain.proceed() : null;
                 });
                 hooked++;
             }
-            if (hooked < 2) log(Log.WARN, TAG, "only " + hooked + " save hooks; a crash could keep 16:9");
+            if (hooked == 0) log(Log.WARN, TAG, "no save hook; a crash could keep 16:9");
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "save hooks skipped; a crash could keep 16:9", t);
+            log(Log.ERROR, TAG, "save hook skipped; a crash could keep 16:9", t);
         }
-    }
-
-    // DisplayContent (Android 12-13 and size) or DisplayInfo (density on 14+).
-    private static int displayId(Object display) throws Exception {
+        // The cutout lies outside the letterboxed 16:9 picture but would still be reported at its top edge.
         try {
-            return display.getClass().getField("displayId").getInt(display);
-        } catch (NoSuchFieldException e) {
-            Field id = display.getClass().getDeclaredField("mDisplayId");
-            id.setAccessible(true);
-            return id.getInt(display);
+            Class<?> displayContent = cl.loadClass("com.android.server.wm.DisplayContent");
+            Field wmService = findField(displayContent, "mWmService");
+            Method load = displayContent.getDeclaredMethod("loadDisplayCutout", int.class, int.class);
+            hook(load).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                int w = (int) chain.getArg(0);
+                int h = (int) chain.getArg(1);
+                // Only a 16:9 size reads the setting, so boot (never 16:9) never touches the settings provider.
+                if (Math.abs(Math.max(w, h) * 9 - Math.min(w, h) * 16) > 16
+                        || displayId(chain.getThisObject()) != Display.DEFAULT_DISPLAY) return chain.proceed();
+                String before = sizeBefore(wmService.get(chain.getThisObject()));
+                return before == null || (w + "x" + h).equals(before) ? chain.proceed() : null;
+            });
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "cutout hook skipped", t);
         }
     }
 
-    private static Field contextField(Object wm) throws NoSuchFieldException {
-        Field f = wm.getClass().getDeclaredField("mContext");
-        f.setAccessible(true);
-        return f;
+    private static String sizeBefore(Object wm) throws Exception {
+        Context context = (Context) findField(wm.getClass(), "mContext").get(wm);
+        String record = Settings.Global.getString(context.getContentResolver(), SETTING_RESTORE);
+        String[] fields = record == null ? null : record.split(",");
+        return fields != null && fields.length == 2 ? fields[0] : null;
+    }
+
+    private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            try {
+                Field f = c.getDeclaredField(name);
+                f.setAccessible(true);
+                return f;
+            } catch (NoSuchFieldException ignored) {
+            }
+        }
+        throw new NoSuchFieldException(name);
+    }
+
+    private static int displayId(Object displayContent) throws Exception {
+        return findField(displayContent.getClass(), "mDisplayId").getInt(displayContent);
     }
 
     @Override
@@ -163,63 +177,39 @@ public class HdmiAspect extends XposedModule {
         update(context);
     }
 
-    // Restore record: size before, density before, size set, density set ("reset" = not forced).
     private void update(Context context) {
         try {
             ContentResolver settings = context.getContentResolver();
             Object wm = Class.forName("android.view.WindowManagerGlobal")
                     .getMethod("getWindowManagerService").invoke(null);
             Point initial = displaySize(wm, "getInitialDisplaySize");
-            int initialDensity = density(wm, "getInitialDisplayDensity");
             Point base = displaySize(wm, "getBaseDisplaySize");
-            int baseDensity = density(wm, "getBaseDisplayDensity");
             String stored = Settings.Global.getString(settings, SETTING_RESTORE);
             String[] saved = stored == null ? null : stored.split(",");
-            if (saved != null && saved.length != 4) {
+            if (saved != null && saved.length != 2) {
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
-            Point tv = externalDisplaySize();
-            boolean want = plugged && tv != null;
+            boolean want = plugged && externalDisplaySize() != null;
 
             if (want) {
-                if (saved != null && (!base.equals(parse(saved[2])) || baseDensity != Integer.parseInt(saved[3]))) return;
-                String sizeBefore = saved != null ? saved[0] : base.equals(initial) ? RESET : base.x + "x" + base.y;
-                String densityBefore = saved != null ? saved[1] : baseDensity == initialDensity ? RESET : String.valueOf(baseDensity);
-                Point from = RESET.equals(sizeBefore) ? initial : parse(sizeBefore);
-                int fromDensity = RESET.equals(densityBefore) ? initialDensity : Integer.parseInt(densityBefore);
-
-                Point target = sixteenByNine(tv, from, initial);
-                if (saved != null && target.equals(requested)) return;
-                requested = target;
-                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
-                        + target.x + "x" + target.y + "," + baseDensity);
+                if (saved != null) return;
+                String before = base.equals(initial) ? RESET : base.x + "x" + base.y;
+                Point target = sixteenByNine(base, initial);
+                Settings.Global.putString(settings, SETTING_RESTORE, before + "," + target.x + "x" + target.y);
                 setSize(wm, target);
-                // config_maxUiWidth can shrink the size further; density must match what was applied.
                 Point applied = displaySize(wm, "getBaseDisplaySize");
-                int density = Math.round(fromDensity * (float) Math.min(applied.x, applied.y) / Math.min(from.x, from.y));
-                Settings.Global.putString(settings, SETTING_RESTORE, sizeBefore + "," + densityBefore + ","
-                        + applied.x + "x" + applied.y + "," + density);
-                setDensity(wm, density);
-                log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y + " at " + density + " dpi");
+                Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
+                log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
             } else if (saved != null) {
-                if (base.equals(parse(saved[2]))) {
+                if (base.equals(parse(saved[1]))) {
                     if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
                         setSize(wm, parse(saved[0]));
                     }
                 }
-                if (baseDensity == Integer.parseInt(saved[3])) {
-                    if (RESET.equals(saved[1])) {
-                        wm.getClass().getMethod("clearForcedDisplayDensityForUser", int.class, int.class)
-                                .invoke(wm, Display.DEFAULT_DISPLAY, USER_CURRENT);
-                    } else {
-                        setDensity(wm, Integer.parseInt(saved[1]));
-                    }
-                }
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
-                requested = null;
                 log(Log.INFO, TAG, "screen restored");
             }
         } catch (Throwable t) {
@@ -233,18 +223,9 @@ public class HdmiAspect extends XposedModule {
         return size;
     }
 
-    private static int density(Object wm, String getter) throws Exception {
-        return (int) wm.getClass().getMethod(getter, int.class).invoke(wm, Display.DEFAULT_DISPLAY);
-    }
-
     private static void setSize(Object wm, Point size) throws Exception {
         wm.getClass().getMethod("setForcedDisplaySize", int.class, int.class, int.class)
                 .invoke(wm, Display.DEFAULT_DISPLAY, size.x, size.y);
-    }
-
-    private static void setDensity(Object wm, int density) throws Exception {
-        wm.getClass().getMethod("setForcedDisplayDensityForUser", int.class, int.class, int.class)
-                .invoke(wm, Display.DEFAULT_DISPLAY, density, USER_CURRENT);
     }
 
     private static Point parse(String size) {
@@ -264,10 +245,11 @@ public class HdmiAspect extends XposedModule {
         return null;
     }
 
-    // The TV's resolution, but never more pixels than the phone drew before (the TV upscales).
-    private static Point sixteenByNine(Point tv, Point from, Point initial) {
-        int shortSide = Math.min(Math.min(from.x, from.y), Math.min(tv.x, tv.y));
-        int longSide = shortSide * 16 / 9;
+    private static Point sixteenByNine(Point from, Point initial) {
+        int shortSide = Math.min(from.x, from.y);
+        int longSide = Math.max(from.x, from.y);
+        if (shortSide * 16 / 9 <= longSide) longSide = shortSide * 16 / 9;
+        else shortSide = longSide * 9 / 16;
         return initial.x < initial.y ? new Point(shortSide, longSide) : new Point(longSide, shortSide);
     }
 }
