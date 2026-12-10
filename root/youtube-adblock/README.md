@@ -20,7 +20,7 @@ ship it today.
 
 YouTube's code is obfuscated: class and method names change with every
 YouTube version. So on the first launch of each YouTube version the module
-reads YouTube's own dex files and finds the constructor that builds each
+reads YouTube's own dex files once and, in a single pass, finds the constructor that builds each
 request's client details: the one that picks between `"Android Wear"`,
 `"Android Automotive"` and `"Android"`, and the small `boolean (Context)`
 check it calls just before `"Android Automotive"`. It also finds the two methods
@@ -60,4 +60,5 @@ holds no permissions and writes only the one small cache file above.
 
 Not yet tested on a device. The dex scanner finds all three targets in
 YouTube's own APK (base APK from APKMirror, tested December 2026) in about
-150 ms on a desktop JVM, and in a dex built by Google's `d8`.
+250 ms on a desktop JVM (about 500 ms when a target is missing and every dex
+is read), and in a dex built by Google's `d8`.
