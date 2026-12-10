@@ -6,7 +6,7 @@ Vector (LSPosed) module. Lets you take screenshots and screen recordings of apps
 Built for general Android 12+ (API 31+): it hooks the standard AOSP code, with
 One UI, HyperOS and ColorOS extras that are skipped where they don't exist.
 Based on LSPosed's [Enable Screenshot](https://github.com/LSPosed/DisableFlagSecure)
-(GPL-3.0), cut down to screenshots and screenshot detection.
+(GPL-3.0), cut down to screenshots, screen recording and screenshot detection.
 
 ## Install
 
@@ -26,8 +26,7 @@ Vector runs the original method instead.
 
 | Hook | Where | Why |
 | --- | --- | --- |
-| `WindowState.isSecureLocked` returns `false`, except when the window's surface secure flag is being set (surface creation, `relayoutWindow`, `refreshSecureSurfaceState`, and `refreshImeSecureFlag` for the keyboard) | system_server | Screenshot checks stop treating secure windows as secure; the surface itself keeps its secure flag, so secure apps stay hidden from other apps' screen sharing and recording, and Android 15+'s sensitive-content protection during screen sharing still works |
-| `VirtualDisplayAdapter.createVirtualDisplayLocked`: any virtual display a preinstalled (system) app creates is made secure, whether or not it uses a media projection, so the phone's own recorder works on any brand | system_server | Your recordings include secure apps; a third-party app's recording or screen share (a remote-support or scam app, say) still shows them black. Each virtual display is logged as `virtual display by <package> ...: made secure` or `left as is` |
+| `WindowState.isSecureLocked` always returns `false` | system_server | No window counts as secure, so secure apps show in screenshots and in every screen recording, screen share and cast. This also turns off Android 15+'s hiding of one-time codes and passwords during screen sharing |
 | `ScreenCapture(Internal)` / `SurfaceControl` `nativeCaptureDisplay` and `nativeCaptureLayers`: capture args set to include secure layers | system_server (and SystemUI on 12-13) | The screenshot includes the secure window instead of a black area |
 | `ScreenshotHardwareBuffer.containsSecureLayers` returns `false` | system_server | The screenshot isn't discarded for holding secure content |
 | `ActivityTaskManagerService.registerScreenCaptureObserver` does nothing | system_server, Android 14+ | Apps can't register for screenshot notifications |
@@ -39,12 +38,12 @@ Vector runs the original method instead.
 It also deoptimizes the few system_server methods that could have
 `isSecureLocked` inlined, so the hook isn't skipped.
 
-Side effect: secure apps also show in the recent-apps thumbnails, since those
-are screen captures too.
+Side effects: secure apps also show in the recent-apps thumbnails, and in any
+app's screen recording or screen share, including one a scammer asks you to
+start. Only share your screen with someone you trust.
 
 ## Not covered
 
-- Screen recording of secure content by apps you installed yourself (third-party recorders, screen sharing). Any preinstalled app that records, casts or shares the screen can see secure apps too: Smart View, Google Cast, Google Meet's screen sharing, and WhatsApp's where it came with the phone. Don't share your screen with someone you don't trust.
 - Screen-recording detection (Android 15+): apps can still tell they're being recorded.
 - Apps that detect screenshots the old way, by watching the screenshots folder.
 - DRM video (Netflix and the like) stays black: that's protected in hardware.

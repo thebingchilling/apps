@@ -1,15 +1,10 @@
 package app.root.allowscreenshots;
 
-import android.content.Context;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
-import android.os.Binder;
 import android.os.Build;
 import android.util.Log;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -21,7 +16,6 @@ public class AllowScreenshots extends XposedModule {
             "android.window.ScreenCapture",
             "android.view.SurfaceControl",
     };
-    private static final int VIRTUAL_DISPLAY_FLAG_SECURE = 1 << 2;
 
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
@@ -30,7 +24,6 @@ public class AllowScreenshots extends XposedModule {
         run("WindowState", () -> hookWindowState(cl));
         run("screen capture", () -> hookScreenCapture(cl));
         run("ScreenshotHardwareBuffer", () -> hookScreenshotHardwareBuffer(cl));
-        run("screen recording", () -> hookScreenRecording(cl));
         if (Build.VERSION.SDK_INT >= 34) {
             run("screenshot detection", () -> hookScreenshotDetection(cl));
         } else {
@@ -49,33 +42,9 @@ public class AllowScreenshots extends XposedModule {
         }
     }
 
-    // Callers that set the surface's secure flag get the real answer (screen sharing and Android 15+
-    // sensitive-content protection rely on it); only the screenshot checks are told false.
     private void hookWindowState(ClassLoader cl) throws Exception {
-        Class<?> windowState = cl.loadClass("com.android.server.wm.WindowState");
-        ClassLoader serverCl = windowState.getClassLoader();
-        protect(windowState.getDeclaredMethod("isSecureLocked"))
-                .intercept(chain -> settingSurfaceSecure(serverCl) ? chain.proceed() : false);
-    }
-
-    private static boolean settingSurfaceSecure(ClassLoader serverCl) {
-        if (Build.VERSION.SDK_INT >= 34) {
-            return StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE)
-                    .walk(frames -> frames.anyMatch(f -> f.getDeclaringClass().getClassLoader() == serverCl
-                            && isSurfaceSecureCaller(f.getMethodName())));
-        }
-        for (StackTraceElement f : new Throwable().getStackTrace()) {
-            if (f.getClassName().startsWith("com.android.server.wm.") && isSurfaceSecureCaller(f.getMethodName())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isSurfaceSecureCaller(String method) {
-        return method.equals("setInitialSurfaceControlProperties") || method.equals("createSurfaceLocked")
-                || method.equals("relayoutWindow") || method.equals("refreshSecureSurfaceState")
-                || method.equals("refreshImeSecureFlag");
+        protect(cl.loadClass("com.android.server.wm.WindowState").getDeclaredMethod("isSecureLocked"))
+                .intercept(chain -> false);
     }
 
     private void hookScreenCapture(ClassLoader cl) throws Exception {
@@ -117,53 +86,6 @@ public class AllowScreenshots extends XposedModule {
             }
         }
         throw new ClassNotFoundException("ScreenshotHardwareBuffer");
-    }
-
-    // Preinstalled only: covers every brand's own recorder, keeps third-party screen shares blocked.
-    private void hookScreenRecording(ClassLoader cl) throws Exception {
-        Class<?> adapter = cl.loadClass("com.android.server.display.VirtualDisplayAdapter");
-        Class<?> surface = cl.loadClass("android.view.Surface");
-        Method getContext = adapter.getSuperclass().getDeclaredMethod("getContext");
-        getContext.setAccessible(true);
-        int hooked = 0;
-        for (Method m : adapter.getDeclaredMethods()) {
-            Class<?>[] types = m.getParameterTypes();
-            if (!m.getName().equals("createVirtualDisplayLocked") || types.length < 7
-                    || types[3] != String.class) continue;
-            int flagsAt = -1;
-            for (int i = 0; i + 1 < types.length; i++) {
-                if (types[i] == surface && types[i + 1] == int.class) flagsAt = i + 1;
-            }
-            if (flagsAt < 0) continue;
-            int flags = flagsAt;
-            protect(m).intercept(chain -> {
-                Object owner = chain.getArg(3);
-                boolean secure = owner instanceof String
-                        && preinstalled((Context) getContext.invoke(chain.getThisObject()), (String) owner, (int) chain.getArg(2));
-                log(Log.INFO, TAG, "virtual display by " + owner + " (projection " + (chain.getArg(1) != null)
-                        + ", flags " + chain.getArg(flags) + "): " + (secure ? "made secure" : "left as is"));
-                if (!secure) return chain.proceed();
-                Object[] args = chain.getArgs().toArray();
-                args[flags] = (int) args[flags] | VIRTUAL_DISPLAY_FLAG_SECURE;
-                return chain.proceed(args);
-            });
-            hooked++;
-        }
-        if (hooked == 0) throw new NoSuchMethodException("VirtualDisplayAdapter.createVirtualDisplayLocked");
-    }
-
-    private static boolean preinstalled(Context context, String pkg, int uid) {
-        long token = Binder.clearCallingIdentity();
-        try {
-            PackageManager pm = context.getPackageManager();
-            String[] owners = pm.getPackagesForUid(uid);
-            return owners != null && Arrays.asList(owners).contains(pkg)
-                    && (pm.getApplicationInfo(pkg, 0).flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-        } catch (Exception e) {
-            return false;
-        } finally {
-            Binder.restoreCallingIdentity(token);
-        }
     }
 
     private void hookScreenshotDetection(ClassLoader cl) throws Exception {
