@@ -131,6 +131,8 @@ final class DexSearch {
         int trigger = findString(marker);
         if (trigger < 0) return null;
 
+        // The unit scan isn't instruction-aligned, so a second match means a false hit: hook nothing.
+        AdTriggers found = null;
         int classDefsSize = dex.getInt(0x60);
         int classDefsOff = dex.getInt(0x64);
         for (int c = 0; c < classDefsSize; c++) {
@@ -149,15 +151,19 @@ final class DexSearch {
                 uleb();
                 int codeOff = uleb();
                 if (codeOff == 0 || !loadsString(codeOff, trigger)) continue;
+                if (found != null) return null;
                 int saved = pos;
                 int proto = protoOf(methodIdx);
-                if ("V".equals(typeName(dex.getInt(proto + 4)))) {
-                    return new AdTriggers(className(methodClass(methodIdx)), methodName(methodIdx), paramNames(proto));
+                String[] params = paramNames(proto);
+                if (!"V".equals(typeName(dex.getInt(proto + 4))) || params.length != 1
+                        || !params[0].equals("java.util.List")) {
+                    return null;
                 }
+                found = new AdTriggers(className(methodClass(methodIdx)), methodName(methodIdx), params);
                 pos = saved;
             }
         }
-        return null;
+        return found;
     }
 
     private boolean loadsString(int codeOff, int stringIdx) {

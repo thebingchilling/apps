@@ -95,7 +95,7 @@ public class YouTubeAdblock extends XposedModule {
     // Scanning takes a moment, so the result (found or not) is cached per APK in YouTube's cache folder.
     private static DexSearch.Result findTargets(ApplicationInfo app) throws Exception {
         File apk = new File(app.sourceDir);
-        String key = "v2|" + apk.getPath() + "|" + apk.length() + "|" + apk.lastModified();
+        String key = "v3|" + apk.getPath() + "|" + apk.length() + "|" + apk.lastModified();
         File cache = new File(app.dataDir, "cache/youtube-adblock");
         try {
             String[] lines = new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8).split("\n", -1);

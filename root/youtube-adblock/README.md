@@ -26,7 +26,9 @@ request's client details: the one that picks between `"Android Wear"`,
 check it calls just before `"Android Automotive"`. It also finds the two methods
 that turn fired ad triggers into ad slots: the ones that log
 `"TriggerBundle doesn't have the required metadata specified by the trigger "`
-and `"Server trigger activated when slot is not registered"`. The names it finds are
+and `"Server trigger activated when slot is not registered"`. Each must match
+exactly one method, taking one `List` and returning nothing; anything else is
+treated as not found and left alone. The names it finds are
 saved in YouTube's cache folder (`cache/youtube-adblock`), whether found or
 not, so later launches skip the scan; a YouTube update or clearing YouTube's cache makes it scan again.
 
