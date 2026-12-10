@@ -9,17 +9,46 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 // Finds the constructor that loads "Android Wear" and "Android Automotive", where the
-// latter follows a static boolean (Context) check and if-eqz. Layout: source.android.com/docs/core/runtime/dex-format
+// latter follows a static boolean (Context) check and if-eqz, and the void methods that enter
+// ad slots for fired client and server ad triggers. Layout: source.android.com/docs/core/runtime/dex-format
 final class DexSearch {
-    static final class Target {
+    static final class Client {
         final String constructorClass;
         final String checkClass;
         final String checkMethod;
 
-        Target(String constructorClass, String checkClass, String checkMethod) {
+        Client(String constructorClass, String checkClass, String checkMethod) {
             this.constructorClass = constructorClass;
             this.checkClass = checkClass;
             this.checkMethod = checkMethod;
+        }
+    }
+
+    static final class AdTriggers {
+        final String className;
+        final String method;
+        final String[] params;
+
+        AdTriggers(String className, String method, String[] params) {
+            this.className = className;
+            this.method = method;
+            this.params = params;
+        }
+    }
+
+    static final String[] AD_TRIGGER_MARKERS = {
+            "TriggerBundle doesn't have the required metadata specified by the trigger ",
+            "Server trigger activated when slot is not registered",
+    };
+
+    static final class Result {
+        Client client;
+        final AdTriggers[] adTriggers = new AdTriggers[AD_TRIGGER_MARKERS.length];
+
+        boolean complete() {
+            if (client == null) return false;
+            for (AdTriggers a : adTriggers) if (a == null) return false;
+            return true;
         }
     }
 
@@ -38,15 +67,20 @@ final class DexSearch {
         dex = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN);
     }
 
-    static Target find(String apkPath) throws IOException {
+    static Result find(String apkPath) throws IOException {
+        Result result = new Result();
         try (ZipFile apk = new ZipFile(apkPath)) {
-            for (int i = 1; ; i++) {
+            for (int i = 1; !result.complete(); i++) {
                 ZipEntry entry = apk.getEntry(i == 1 ? "classes.dex" : "classes" + i + ".dex");
-                if (entry == null) return null;
-                Target target = new DexSearch(read(apk, entry)).search();
-                if (target != null) return target;
+                if (entry == null) break;
+                DexSearch dex = new DexSearch(read(apk, entry));
+                if (result.client == null) result.client = dex.searchClient();
+                for (int m = 0; m < AD_TRIGGER_MARKERS.length; m++) {
+                    if (result.adTriggers[m] == null) result.adTriggers[m] = dex.searchVoidMethod(AD_TRIGGER_MARKERS[m]);
+                }
             }
         }
+        return result;
     }
 
     private static byte[] read(ZipFile apk, ZipEntry entry) throws IOException {
@@ -62,7 +96,7 @@ final class DexSearch {
         return bytes;
     }
 
-    private Target search() {
+    private Client searchClient() {
         int automotive = findString("Android Automotive");
         int wear = findString("Android Wear");
         if (automotive < 0 || wear < 0) return null;
@@ -85,15 +119,87 @@ final class DexSearch {
                 int codeOff = uleb();
                 if (codeOff == 0 || (flags & ACC_CONSTRUCTOR) == 0 || (flags & ACC_STATIC) != 0) continue;
                 int saved = pos;
-                Target target = checkConstructor(methodIdx, codeOff, automotive, wear);
+                Client client = checkConstructor(methodIdx, codeOff, automotive, wear);
                 pos = saved;
-                if (target != null) return target;
+                if (client != null) return client;
             }
         }
         return null;
     }
 
-    private Target checkConstructor(int methodIdx, int codeOff, int automotive, int wear) {
+    private AdTriggers searchVoidMethod(String marker) {
+        int trigger = findString(marker);
+        if (trigger < 0) return null;
+
+        int classDefsSize = dex.getInt(0x60);
+        int classDefsOff = dex.getInt(0x64);
+        for (int c = 0; c < classDefsSize; c++) {
+            int classDataOff = dex.getInt(classDefsOff + c * 32 + 24);
+            if (classDataOff == 0) continue;
+            pos = classDataOff;
+            int staticFields = uleb();
+            int instanceFields = uleb();
+            int directMethods = uleb();
+            int methods = directMethods + uleb();
+            for (int f = 0; f < (staticFields + instanceFields) * 2; f++) uleb();
+            int methodIdx = 0;
+            for (int m = 0; m < methods; m++) {
+                if (m == directMethods) methodIdx = 0;
+                methodIdx += uleb();
+                uleb();
+                int codeOff = uleb();
+                if (codeOff == 0 || !loadsString(codeOff, trigger)) continue;
+                int saved = pos;
+                int proto = protoOf(methodIdx);
+                if ("V".equals(typeName(dex.getInt(proto + 4)))) {
+                    return new AdTriggers(className(methodClass(methodIdx)), methodName(methodIdx), paramNames(proto));
+                }
+                pos = saved;
+            }
+        }
+        return null;
+    }
+
+    private boolean loadsString(int codeOff, int stringIdx) {
+        int insns = codeOff + 16;
+        int units = dex.getInt(codeOff + 12);
+        for (int i = 0; i + 1 < units; i++) {
+            if (constString(insns, i, units) == stringIdx) return true;
+        }
+        return false;
+    }
+
+    private int protoOf(int methodIdx) {
+        return dex.getInt(0x4c) + 12 * (dex.getShort(dex.getInt(0x5c) + methodIdx * 8 + 2) & 0xffff);
+    }
+
+    private String[] paramNames(int proto) {
+        int params = dex.getInt(proto + 8);
+        if (params == 0) return new String[0];
+        String[] names = new String[dex.getInt(params)];
+        for (int i = 0; i < names.length; i++) {
+            names[i] = javaName(typeName(dex.getShort(params + 4 + i * 2) & 0xffff));
+        }
+        return names;
+    }
+
+    // Class.getName() form: arrays keep their descriptor with dots, objects drop L and ;.
+    private static String javaName(String descriptor) {
+        switch (descriptor) {
+            case "Z": return "boolean";
+            case "B": return "byte";
+            case "S": return "short";
+            case "C": return "char";
+            case "I": return "int";
+            case "J": return "long";
+            case "F": return "float";
+            case "D": return "double";
+        }
+        if (descriptor.startsWith("[")) return descriptor.replace('/', '.');
+        return descriptor.substring(1, descriptor.length() - 1).replace('/', '.');
+    }
+
+    private Client checkConstructor(int methodIdx, int codeOff, int automotive, int wear) {
         int insns = codeOff + 16;
         int units = dex.getInt(codeOff + 12);
         int automotiveAt = -1;
@@ -112,7 +218,7 @@ final class DexSearch {
             if (!oneArg) continue;
             int called = unit(insns, q + 1);
             if (!isBooleanContextCheck(called)) continue;
-            return new Target(className(methodClass(methodIdx)), className(methodClass(called)), methodName(called));
+            return new Client(className(methodClass(methodIdx)), className(methodClass(called)), methodName(called));
         }
         return null;
     }
@@ -127,7 +233,7 @@ final class DexSearch {
     }
 
     private boolean isBooleanContextCheck(int methodIdx) {
-        int proto = dex.getInt(0x4c) + 12 * (dex.getShort(dex.getInt(0x5c) + methodIdx * 8 + 2) & 0xffff);
+        int proto = protoOf(methodIdx);
         if (!"Z".equals(typeName(dex.getInt(proto + 4)))) return false;
         int params = dex.getInt(proto + 8);
         return params != 0 && dex.getInt(params) == 1
