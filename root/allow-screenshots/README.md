@@ -44,7 +44,7 @@ are screen captures too.
 
 ## Not covered
 
-- Screen recording of secure content by apps you installed yourself (third-party recorders, screen sharing). Other preinstalled apps that record or cast the screen (Smart View, Google Cast) can see secure apps too.
+- Screen recording of secure content by apps you installed yourself (third-party recorders, screen sharing). Any preinstalled app that records, casts or shares the screen can see secure apps too: Smart View, Google Cast, Google Meet's screen sharing, and WhatsApp's where it came with the phone. Don't share your screen with someone you don't trust.
 - Screen-recording detection (Android 15+): apps can still tell they're being recorded.
 - Apps that detect screenshots the old way, by watching the screenshots folder.
 - DRM video (Netflix and the like) stays black: that's protected in hardware.
