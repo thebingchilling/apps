@@ -140,7 +140,7 @@ final class ServerSide {
             }
             try {
                 context.sendBroadcastAsUser(new Intent(ACTION).setPackage("com.android.systemui").putExtra("why", why)
-                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), UserHandle.SYSTEM);
+                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), UserHandle.getUserHandleForUid(0));
             } catch (Throwable t) {
                 module.log(Log.ERROR, TAG, "could not reach System UI", t);
             }

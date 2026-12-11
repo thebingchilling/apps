@@ -131,7 +131,7 @@ final class TvMode {
     private boolean busy() {
         try {
             TelecomManager telecom = context.getSystemService(TelecomManager.class);
-            if (telecom != null && (telecom.isInCall() || telecom.isRinging())) return true;
+            if (telecom != null && (telecom.isInCall())) return true;
         } catch (Throwable t) {
             return true;
         }
