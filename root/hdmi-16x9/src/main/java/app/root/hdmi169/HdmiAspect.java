@@ -7,6 +7,7 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Resources;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -14,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
 
@@ -173,18 +175,20 @@ public class HdmiAspect extends XposedModule {
                 return;
             }
             boolean want = plugged && externalDisplaySize() != null;
+            Object sem = samsungWindowManager();
 
             if (want) {
                 if (saved != null) return;
                 String before = base.equals(initial) ? RESET : base.x + "x" + base.y;
                 Point target = sixteenByNine(base, initial);
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + target.x + "x" + target.y);
-                setSize(wm, target);
+                if (sem == null || !samsungFit(context, sem, target)) setSize(wm, target);
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
             } else if (saved != null) {
-                if (base.equals(parse(saved[1]))) {
+                if (sem != null) samsungUnfit();
+                if (base.equals(parse(saved[1])) && (sem == null || !samsungRestore(sem, saved[0]))) {
                     if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
@@ -197,6 +201,68 @@ public class HdmiAspect extends XposedModule {
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not change the screen size", t);
         }
+    }
+
+    // Smart View's "Full screen on connected device": the size set in its cutout mode, so apps stop
+    // leaving a bar for a camera that is now outside the 16:9 picture. Plain wm size can't do that.
+    private static Object samsungWindowManager() {
+        try {
+            return Class.forName("com.samsung.android.view.SemWindowManager").getMethod("getInstance").invoke(null);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private boolean samsungFit(Context context, Object sem, Point size) {
+        try {
+            int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
+            if (hasCutout(context)) {
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class, boolean.class, boolean.class)
+                        .invoke(sem, size.x, size.y, density, false, true);
+            } else {
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
+                        .invoke(sem, size.x, size.y, density);
+            }
+            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, true);
+            return true;
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung fit mode failed; using wm size", t);
+            return false;
+        }
+    }
+
+    private void samsungUnfit() {
+        try {
+            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, false);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung fit mode not cleared", t);
+        }
+    }
+
+    private boolean samsungRestore(Object sem, String before) {
+        try {
+            if (RESET.equals(before)) {
+                sem.getClass().getMethod("clearForcedDisplaySizeDensity").invoke(sem);
+            } else {
+                Point size = parse(before);
+                int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
+                        .invoke(sem, size.x, size.y, density);
+            }
+            return true;
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung restore failed; using wm size", t);
+            return false;
+        }
+    }
+
+    private static boolean hasCutout(Context context) {
+        Resources res = context.getResources();
+        for (String name : new String[] {"config_mainBuiltInDisplayCutout", "config_mainBuiltInDisplayCutoutForUDC"}) {
+            int id = res.getIdentifier(name, "string", "android");
+            if (id != 0 && !TextUtils.isEmpty(res.getString(id))) return true;
+        }
+        return false;
     }
 
     private static Point displaySize(Object wm, String getter) throws Exception {

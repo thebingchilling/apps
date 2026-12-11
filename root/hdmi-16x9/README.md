@@ -5,9 +5,12 @@ phone's screen is cut to 16:9, so the mirrored picture fills the TV; when it's
 disconnected, the screen goes back to normal. Only the shape changes: the
 screen keeps its own width, resolution and density, so everything stays the
 same size. It's the same as running `wm size` yourself, then `wm size reset`,
-done for you.
+done for you. On Samsung it does what Smart View's "Full screen on connected
+device" does instead, so apps don't leave a black bar for the camera cutout.
 
-Built for general Android 12+ (API 31+): it uses only standard Android code.
+Built for general Android 12+ (API 31+): it uses standard Android code, with
+Samsung's own calls as an extra, looked up at runtime and skipped when they
+aren't there.
 
 ## Install
 
@@ -30,6 +33,7 @@ Built for general Android 12+ (API 31+): it uses only standard Android code.
 | --- | --- | --- |
 | Once at start: a display listener and a shutdown receiver | SystemUI process | Notices displays being connected and the phone shutting down; SystemUI is always running, so nothing extra stays running |
 | Forced screen size of the built-in screen: the largest 16:9 that fits it (1080x2340 becomes 1080x1920) | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected. Density is never changed |
+| On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
