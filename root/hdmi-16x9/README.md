@@ -5,8 +5,15 @@ phone's screen is cut to 16:9, so the mirrored picture fills the TV; when it's
 disconnected, the screen goes back to normal. Only the shape changes: the
 screen keeps its own width, resolution and density, so everything stays the
 same size. It's the same as running `wm size` yourself, then `wm size reset`,
-done for you. On Samsung it does what Smart View's "Full screen on connected
-device" does instead, so apps don't leave a black bar for the camera cutout.
+done for you.
+
+**On Samsung, Smart View does the work instead.** Plugging in posts a "TV
+connected" notification that opens Smart View's settings; tap **Phone aspect
+ratio** there and pick **Full screen on connected device** (or back). Smart
+View's own mode handles the camera cutout, so apps don't leave a black bar for
+it, which plain `wm size` can't do. Unplugging switches Smart View's mode back
+off, since Smart View itself only does that when a wireless session ends. Smart
+View's floating controller doesn't appear: it only runs for wireless sessions.
 
 Built for general Android 12+ (API 31+): it uses standard Android code, with
 Samsung's own calls as an extra, looked up at runtime and skipped when they
@@ -18,7 +25,7 @@ aren't there.
 2. Enable it in Vector. Its scope is fixed: **System Framework** and **System UI**.
 3. Soft reboot.
 
-## When 16:9 is on
+## When 16:9 is on (phones without Smart View)
 
 - **On:** only when you plug in an HDMI or USB-C display and it's confirmed
   connected (it reports a real resolution). Nothing else switches 16:9 on.
@@ -36,8 +43,9 @@ aren't there.
 | Change | Where | Why |
 | --- | --- | --- |
 | Once at start: a display listener and a shutdown receiver | SystemUI process | Notices displays being connected and the phone shutting down; SystemUI is always running, so nothing extra stays running |
-| Forced screen size of the built-in screen: the largest 16:9 that fits it (1080x2340 becomes 1080x1920) | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected. Density is never changed |
-| On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
+| On Samsung: a "TV connected" notification (System UI, channel "HDMI 16:9") while the display is plugged in, opening Smart View's settings | SystemUI process | Smart View's aspect ratio page isn't exported, so its settings page is as close as an app can link |
+| On Samsung, on unplug or shutdown, only if Smart View's mode is on: `DisplayManager.semFitToActiveDisplay(false)` and `SemWindowManager.clearForcedDisplaySizeDensity()`; also at start if it's on with no display connected | Samsung display and window managers | Exactly what Smart View does when its session ends. A cable unplug isn't a Smart View session, so without this the phone would stay 16:9 |
+| Phones without Smart View: forced screen size of the built-in screen: the largest 16:9 that fits it (1080x2340 becomes 1080x1920) | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected. Density is never changed |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
