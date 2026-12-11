@@ -46,8 +46,8 @@ copied.
   the TV keeps showing everything. It's tagged with Samsung's "internal
   presentation only" flag, the one Smart View uses, so it stays off the TV.
   Touches on it are ignored. Press power again or swipe across it to bring the
-  phone back. It needs that Samsung flag: on other phones the power button and
-  timeout work as usual.
+  phone back. It needs that Samsung flag and Android 13 or later: elsewhere
+  the power button and timeout work as usual.
 - **Never locks while connected.** The screen-off that would lock the phone is
   held back and the black screen shows instead. Any other way of locking
   (lockdown mode, Find My Mobile, a device admin) still works, and the black
@@ -87,7 +87,7 @@ copied.
 | On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
 | A black window (Samsung type 2407, "internal presentation only", keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
 | Global setting `smart_view_show_notification_on` set to 0, your value kept in `app_root_hdmi169_notify` | Settings | Keeps notifications off the TV while connected |
-| Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count it was written in, so a value left from an earlier start is ignored, and it's ignored unless system_server itself sees a plugged-in display |
+| Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
@@ -96,7 +96,7 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
-| `PowerManagerService.dozePowerGroupLocked`, power button and timeout only | system_server | Where both a power press and the screen timeout start turning the screen off. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, the screen goes off after all. Vector's log notes every other screen-off reason while connected. A phone set to skip the doze step goes another way and locks as usual |
+| `PowerManagerService.dozePowerGroupLocked`, power button and timeout only | system_server | Where both a power press and the screen timeout start turning the screen off. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Android 12 doesn't have this method, so there the power button and timeout lock as usual. Vector's log notes every other screen-off reason while connected. A phone set to skip the doze step goes another way and locks as usual |
 | `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
 
 That's four hooks, one of them removed straight after start. The

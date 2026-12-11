@@ -1,6 +1,8 @@
 package app.root.hdmi169;
 
+import android.app.Activity;
 import android.app.Notification;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.database.ContentObserver;
@@ -8,6 +10,8 @@ import android.hardware.display.DisplayManager;
 import android.media.AudioAttributes;
 import android.os.Handler;
 import android.os.HandlerThread;
+import android.os.PowerManager;
+import android.os.Process;
 import android.os.SystemClock;
 import android.os.UserHandle;
 import android.provider.Settings;
@@ -94,14 +98,25 @@ final class ServerSide {
         rescan();
     }
 
-    // System UI writes the boot count it was armed in, so a value left from an earlier start never counts.
+    // A system_server restart keeps both the boot count and the uptime clock, so both are checked.
     private void readArmed() {
         String value = Settings.Global.getString(context.getContentResolver(), SETTING_ARMED);
-        armed = value != null && value.equals(bootCount(context));
-        if (value != null && !armed) note(Log.WARN, "armed value " + value + " is not from this boot " + bootCount(context));
+        String[] parts = value == null ? new String[0] : value.split(":");
+        boolean fresh = false;
+        try {
+            fresh = parts.length == 2 && parts[0].equals(bootCount(context))
+                    && Long.parseLong(parts[1]) >= Process.getStartElapsedRealtime();
+        } catch (NumberFormatException ignored) {
+        }
+        armed = fresh;
+        if (value != null && !armed) note(Log.WARN, "armed value " + value + " is from an earlier start");
     }
 
-    static String bootCount(Context c) {
+    static String armedStamp(Context c) {
+        return bootCount(c) + ":" + SystemClock.elapsedRealtime();
+    }
+
+    private static String bootCount(Context c) {
         return String.valueOf(Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1));
     }
 
@@ -170,12 +185,29 @@ final class ServerSide {
                 lastTimeout = now;
             }
             try {
-                context.sendBroadcastAsUser(new Intent(ACTION).setPackage("com.android.systemui").putExtra("why", why)
-                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), UserHandle.getUserHandleForUid(0));
+                context.sendOrderedBroadcastAsUser(new Intent(ACTION).setPackage("com.android.systemui").putExtra("why", why)
+                        .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), UserHandle.getUserHandleForUid(0), null,
+                        new BroadcastReceiver() {
+                            @Override
+                            public void onReceive(Context c, Intent intent) {
+                                if (getResultCode() != Activity.RESULT_OK) unanswered();
+                            }
+                        }, handler, Activity.RESULT_CANCELED, null, null);
             } catch (Throwable t) {
                 note(Log.ERROR, "could not reach System UI: " + t);
+                unanswered();
             }
         });
+    }
+
+    private void unanswered() {
+        note(Log.WARN, "System UI did not answer; screen off");
+        try {
+            PowerManager pm = context.getSystemService(PowerManager.class);
+            pm.getClass().getMethod("goToSleep", long.class).invoke(pm, SystemClock.uptimeMillis());
+        } catch (Throwable t) {
+            note(Log.ERROR, "could not turn the screen off: " + t);
+        }
     }
 
     private void hookNotifications(ClassLoader loader) throws Exception {

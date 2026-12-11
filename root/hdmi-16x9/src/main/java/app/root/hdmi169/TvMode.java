@@ -1,5 +1,6 @@
 package app.root.hdmi169;
 
+import android.app.Activity;
 import android.app.KeyguardManager;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
@@ -64,6 +65,7 @@ final class TvMode {
         BroadcastReceiver server = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
+                setResultCode(Activity.RESULT_OK);
                 String why = intent.getStringExtra("why");
                 note(Log.INFO, "asked for the black screen: " + why, null);
                 if ("power".equals(why) && black != null) {
@@ -205,7 +207,7 @@ final class TvMode {
         if (armed != null && armed == on) return;
         armed = on;
         note(Log.INFO, (on ? "armed" : "disarmed") + " (" + why + ")", null);
-        Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.bootCount(context) : null);
+        Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.armedStamp(context) : null);
     }
 
     private void show() {

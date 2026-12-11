@@ -202,7 +202,8 @@ public class HdmiAspect extends XposedModule {
             Point base = displaySize(wm, "getBaseDisplaySize");
             String stored = Settings.Global.getString(settings, SETTING_RESTORE);
             String[] saved = stored == null ? null : stored.split(",");
-            if (saved != null && saved.length != 2) {
+            if (saved != null && (saved.length != 2 || !isSize(saved[1]) || !(RESET.equals(saved[0]) || isSize(saved[0])))) {
+                log(Log.WARN, TAG, "unreadable saved size " + stored + " dropped");
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
@@ -327,6 +328,10 @@ public class HdmiAspect extends XposedModule {
     private static void setSize(Object wm, Point size) throws Exception {
         wm.getClass().getMethod("setForcedDisplaySize", int.class, int.class, int.class)
                 .invoke(wm, Display.DEFAULT_DISPLAY, size.x, size.y);
+    }
+
+    private static boolean isSize(String size) {
+        return size.matches("[1-9][0-9]{0,4}x[1-9][0-9]{0,4}");
     }
 
     private static Point parse(String size) {
