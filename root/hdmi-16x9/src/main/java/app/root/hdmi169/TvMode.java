@@ -34,6 +34,7 @@ final class TvMode {
     private static final String UNSET = "unset";
     private static final int TYPE_INTERNAL_PRESENTATION = 2407;
     private static final int TYPE_SECURE_SYSTEM_OVERLAY = 2015;
+    private static final int PLAYER_STATE_STARTED = 2;
     private static final int INTERNAL_PRESENTATION_ONLY = Integer.MIN_VALUE;
 
     private final XposedModule module;
@@ -116,6 +117,7 @@ final class TvMode {
     }
 
     void connected(boolean on) {
+        if (on != connected) note(Log.INFO, on ? "System UI sees the TV" : "System UI sees no TV", null);
         connected = on;
         notifications(on);
         if (!on) hide();
@@ -150,11 +152,21 @@ final class TvMode {
         if (audio == null) return false;
         if (audio.getMode() != AudioManager.MODE_NORMAL) return true;
         for (AudioPlaybackConfiguration c : audio.getActivePlaybackConfigurations()) {
+            if (!playing(c)) continue;
             int usage = c.getAudioAttributes().getUsage();
             if (usage == AudioAttributes.USAGE_ALARM || usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
                     || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION) return true;
         }
         return false;
+    }
+
+    // The list also holds idle and paused players, such as a phone app's ringtone player kept open.
+    private static boolean playing(AudioPlaybackConfiguration c) {
+        try {
+            return (int) c.getClass().getMethod("getPlayerState").invoke(c) == PLAYER_STATE_STARTED;
+        } catch (Throwable t) {
+            return true;
+        }
     }
 
     private boolean locked() {
@@ -173,10 +185,12 @@ final class TvMode {
                 show();
             }
             if (black != null && locked()) hide();
-            arm(connected && samsung && !busy && !locked());
+            boolean locked = locked();
+            arm(connected && samsung && !busy && !locked, "connected=" + connected + " samsung=" + samsung
+                    + " busy=" + busy + " locked=" + locked);
         } catch (Throwable t) {
             note(Log.ERROR, "could not check calls and the lock screen", t);
-            arm(false);
+            arm(false, "error");
         }
     }
 
@@ -187,10 +201,10 @@ final class TvMode {
         main.postDelayed(this::calls, 3_000);
     }
 
-    private void arm(boolean on) {
+    private void arm(boolean on, String why) {
         if (armed != null && armed == on) return;
         armed = on;
-        note(Log.INFO, on ? "armed" : "disarmed", null);
+        note(Log.INFO, (on ? "armed" : "disarmed") + " (" + why + ")", null);
         Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.bootCount(context) : null);
     }
 

@@ -98,6 +98,7 @@ final class ServerSide {
     private void readArmed() {
         String value = Settings.Global.getString(context.getContentResolver(), SETTING_ARMED);
         armed = value != null && value.equals(bootCount(context));
+        if (value != null && !armed) note(Log.WARN, "armed value " + value + " is not from this boot " + bootCount(context));
     }
 
     static String bootCount(Context c) {
@@ -153,8 +154,7 @@ final class ServerSide {
                     note(Log.INFO, "screen off held back, reason " + reason);
                     return false;
                 }
-                note(Log.INFO, "TV connected, screen off let through, reason " + reason
-                        + " armed=" + armed + " awake=" + awake);
+                if (awake) note(Log.INFO, "TV connected, screen off let through, reason " + reason + " armed=" + armed);
                 return chain.proceed();
             });
             return;
