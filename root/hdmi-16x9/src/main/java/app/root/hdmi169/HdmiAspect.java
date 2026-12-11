@@ -2,15 +2,12 @@ package app.root.hdmi169;
 
 import android.app.Application;
 import android.app.Instrumentation;
-import android.app.Notification;
-import android.app.NotificationChannel;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.res.Resources;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -18,6 +15,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
 
@@ -32,17 +30,13 @@ public class HdmiAspect extends XposedModule {
     private static final int TYPE_EXTERNAL = 2;
     private static final String RESET = "reset";
     private static final long BOOT_GRACE_MS = 60_000;
-    private static final long SETTLE_MS = 1_500;
-    private static final String SMART_VIEW = "com.samsung.android.smartmirroring";
-    private static final String CHANNEL = "hdmi169";
-    private static final int NOTIFICATION_ID = 1;
+    private static final long UNPLUG_MS = 1_500;
 
     private HookHandle startHook;
     private DisplayManager displays;
-    private boolean connected;
+    private int tv = Display.INVALID_DISPLAY;
     private boolean plugged;
     private long startedAt;
-    private boolean notified;
 
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
     @Override
@@ -113,25 +107,23 @@ public class HdmiAspect extends XposedModule {
         try {
             displays = context.getSystemService(DisplayManager.class);
             startedAt = SystemClock.uptimeMillis();
-            connected = externalDisplaySize() != null;
+            Display already = externalDisplay();
+            if (already != null) tv = already.getDisplayId();
             Handler main = new Handler(Looper.getMainLooper());
-            // The TV's display can drop out and come back while the phone reshapes (popup view, other
-            // modes); acting on each blip restores and resizes again and again, so the screen flashes.
-            Runnable settled = () -> connectionChanged(context);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
-                    settle(main, settled);
+                    if (displayId != Display.DEFAULT_DISPLAY) found(context);
                 }
 
                 @Override
                 public void onDisplayRemoved(int displayId) {
-                    settle(main, settled);
+                    if (displayId == tv) main.postDelayed(() -> lost(context), UNPLUG_MS);
                 }
 
                 @Override
                 public void onDisplayChanged(int displayId) {
-                    if (displayId != Display.DEFAULT_DISPLAY) settle(main, settled);
+                    if (displayId != Display.DEFAULT_DISPLAY) found(context);
                 }
             }, main);
             // A forced size is saved and reapplied at boot before any module loads: undo it first.
@@ -152,25 +144,38 @@ public class HdmiAspect extends XposedModule {
             } else {
                 context.registerReceiver(shutdown, shutdownFilter, null, main);
             }
-            if (!connected && displays.getDisplays().length == 1 && smartViewSettings(context) != null) smartViewOff();
             update(context);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not start", t);
         }
     }
 
-    private static void settle(Handler main, Runnable settled) {
-        main.removeCallbacks(settled);
-        main.postDelayed(settled, SETTLE_MS);
+    // Only removing the TV's display counts as unplugging: popup view briefly changes what it reports.
+    private void found(Context context) {
+        try {
+            if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) return;
+            Display d = externalDisplay();
+            if (d == null) return;
+            boolean fresh = tv == Display.INVALID_DISPLAY;
+            tv = d.getDisplayId();
+            if (!fresh) return;
+            plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "could not read displays", t);
+        }
+        update(context);
     }
 
-    private void connectionChanged(Context context) {
+    private void lost(Context context) {
         try {
-            boolean now = externalDisplaySize() != null;
-            if (now != connected) {
-                connected = now;
-                plugged = now && SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
+            if (tv == Display.INVALID_DISPLAY || displays.getDisplay(tv) != null) return;
+            Display d = externalDisplay();
+            if (d != null) {
+                tv = d.getDisplayId();
+                return;
             }
+            tv = Display.INVALID_DISPLAY;
+            plugged = false;
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
@@ -190,24 +195,21 @@ public class HdmiAspect extends XposedModule {
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
-            boolean want = plugged && externalDisplaySize() != null;
-            Intent smartView = smartViewSettings(context);
-            if (smartView != null) {
-                smartViewUpdate(context, smartView, want);
-                want = false;
-            }
+            boolean want = plugged;
+            Object sem = samsungWindowManager();
 
             if (want) {
                 if (saved != null) return;
                 String before = base.equals(initial) ? RESET : base.x + "x" + base.y;
                 Point target = sixteenByNine(base, initial);
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + target.x + "x" + target.y);
-                setSize(wm, target);
+                if (sem == null || !samsungFit(context, sem, target)) setSize(wm, target);
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
             } else if (saved != null) {
-                if (base.equals(parse(saved[1]))) {
+                if (sem != null) samsungUnfit();
+                if (base.equals(parse(saved[1])) && (sem == null || !samsungRestore(sem, saved[0]))) {
                     if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
@@ -222,44 +224,66 @@ public class HdmiAspect extends XposedModule {
         }
     }
 
-    // Smart View's aspect ratio page isn't exported, so the notification opens its settings, one tap away.
-    private static Intent smartViewSettings(Context context) {
-        Intent intent = new Intent("com.samsung.intent.action.SMARTMIRRORING_SETTINGS")
-                .setPackage(SMART_VIEW).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        return context.getPackageManager().resolveActivity(intent, 0) != null ? intent : null;
-    }
-
-    private void smartViewUpdate(Context context, Intent open, boolean want) {
-        NotificationManager notifications = context.getSystemService(NotificationManager.class);
-        if (want && !notified) {
-            notifications.createNotificationChannel(
-                    new NotificationChannel(CHANNEL, "HDMI 16:9", NotificationManager.IMPORTANCE_LOW));
-            notifications.notify(TAG, NOTIFICATION_ID, new Notification.Builder(context, CHANNEL)
-                    .setSmallIcon(android.R.drawable.ic_menu_crop)
-                    .setContentTitle("TV connected")
-                    .setContentText("Tap, then Phone aspect ratio, to fill the TV")
-                    .setContentIntent(PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_IMMUTABLE))
-                    .setOngoing(true)
-                    .build());
-            notified = true;
-        } else if (!want && notified) {
-            notifications.cancel(TAG, NOTIFICATION_ID);
-            notified = false;
-            smartViewOff();
-        }
-    }
-
-    // What Smart View does when its own session ends; a cable unplug isn't a session, so it never does.
-    private void smartViewOff() {
+    // Smart View's "Full screen on connected device": the size set in its cutout mode, so apps stop
+    // leaving a bar for a camera that is now outside the 16:9 picture. Plain wm size can't do that.
+    private static Object samsungWindowManager() {
         try {
-            if (!(boolean) displays.getClass().getMethod("semIsFitToActiveDisplay").invoke(displays)) return;
-            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, false);
-            Object sem = Class.forName("com.samsung.android.view.SemWindowManager").getMethod("getInstance").invoke(null);
-            sem.getClass().getMethod("clearForcedDisplaySizeDensity").invoke(sem);
-            log(Log.INFO, TAG, "Smart View aspect ratio switched back");
+            return Class.forName("com.samsung.android.view.SemWindowManager").getMethod("getInstance").invoke(null);
         } catch (Throwable t) {
-            log(Log.ERROR, TAG, "could not switch Smart View's aspect ratio back", t);
+            return null;
         }
+    }
+
+    private boolean samsungFit(Context context, Object sem, Point size) {
+        try {
+            int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
+            if (hasCutout(context)) {
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class, boolean.class, boolean.class)
+                        .invoke(sem, size.x, size.y, density, false, true);
+            } else {
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
+                        .invoke(sem, size.x, size.y, density);
+            }
+            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, true);
+            return true;
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung fit mode failed; using wm size", t);
+            return false;
+        }
+    }
+
+    private void samsungUnfit() {
+        try {
+            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, false);
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung fit mode not cleared", t);
+        }
+    }
+
+    private boolean samsungRestore(Object sem, String before) {
+        try {
+            if (RESET.equals(before)) {
+                sem.getClass().getMethod("clearForcedDisplaySizeDensity").invoke(sem);
+            } else {
+                Point size = parse(before);
+                int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
+                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
+                        .invoke(sem, size.x, size.y, density);
+            }
+            return true;
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "Samsung restore failed; using wm size", t);
+            return false;
+        }
+    }
+
+    private static boolean hasCutout(Context context) {
+        Resources res = context.getResources();
+        for (String name : new String[] {"config_mainBuiltInDisplayCutout", "config_mainBuiltInDisplayCutoutForUDC"}) {
+            int id = res.getIdentifier(name, "string", "android");
+            if (id != 0 && !TextUtils.isEmpty(res.getString(id))) return true;
+        }
+        return false;
     }
 
     private static Point displaySize(Object wm, String getter) throws Exception {
@@ -278,13 +302,13 @@ public class HdmiAspect extends XposedModule {
         return new Point(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
     }
 
-    private Point externalDisplaySize() throws Exception {
+    private Display externalDisplay() throws Exception {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
             if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) {
                 Display.Mode mode = d.getMode();
                 if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
-                return new Point(mode.getPhysicalWidth(), mode.getPhysicalHeight());
+                return d;
             }
         }
         return null;
