@@ -27,8 +27,18 @@ final class ServerSide {
     static final String ACTION = "app.root.hdmi169.BLACK_SCREEN";
     static final String SETTING_ARMED = "app_root_hdmi169_armed";
     private static final String TAG = "HdmiAspect";
-    private static final int REASON_TIMEOUT = 2;
+    private static final int REASON_DEVICE_ADMIN = 1;
+    private static final int REASON_LID_SWITCH = 3;
     private static final int REASON_POWER_BUTTON = 4;
+    private static final int REASON_HDMI = 5;
+    private static final int REASON_ACCESSIBILITY = 7;
+    private static final int REASON_FORCE_SUSPEND = 8;
+    private static final int REASON_QUIESCENT = 10;
+    private static final int REASON_DISPLAY_GROUP_REMOVED = 11;
+    private static final int REASON_DISPLAY_GROUPS_TURNED_OFF = 12;
+    private static final int REASON_DEVICE_FOLD = 13;
+    // PowerManager.GO_TO_SLEEP_FLAG_NO_DOZE: skips dozePowerGroupLocked, so a fallback is never held back.
+    static final int FLAG_NO_DOZE = 1;
     private static final int WAKEFULNESS_AWAKE = 1;
 
     private static final String SETTING_STATUS = "app_root_hdmi169_status";
@@ -38,7 +48,7 @@ final class ServerSide {
     private Context context;
     private Handler handler;
     private DisplayManager displays;
-    private long lastTimeout;
+    private long lastHeld;
 
     ServerSide(XposedModule module) {
         this.module = module;
@@ -49,6 +59,11 @@ final class ServerSide {
             hookDoze(loader);
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "black screen skipped", t);
+        }
+        try {
+            hookAccessibilityLock(loader);
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "accessibility lock skipped", t);
         }
         try {
             hookNotifications(loader);
@@ -164,8 +179,8 @@ final class ServerSide {
                 if (tv == Display.INVALID_DISPLAY) return chain.proceed();
                 Object powerGroup = chain.getArg(0);
                 boolean awake = HdmiAspect.findField(powerGroup.getClass(), "mWakefulness").getInt(powerGroup) == WAKEFULNESS_AWAKE;
-                if (armed && awake && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
-                    tell(reason == REASON_TIMEOUT ? "timeout" : "power");
+                if (armed && awake && holdsBack(reason)) {
+                    tell(reason == REASON_POWER_BUTTON ? "power" : "reason " + reason);
                     note(Log.INFO, "screen off held back, reason " + reason);
                     return false;
                 }
@@ -180,9 +195,9 @@ final class ServerSide {
     private void tell(String why) {
         handler.post(() -> {
             long now = SystemClock.uptimeMillis();
-            if (why.equals("timeout")) {
-                if (now - lastTimeout < 2_000) return;
-                lastTimeout = now;
+            if (!why.equals("power")) {
+                if (now - lastHeld < 2_000) return;
+                lastHeld = now;
             }
             try {
                 context.sendOrderedBroadcastAsUser(new Intent(ACTION).setPackage("com.android.systemui").putExtra("why", why)
@@ -204,10 +219,45 @@ final class ServerSide {
         note(Log.WARN, "System UI did not answer; screen off");
         try {
             PowerManager pm = context.getSystemService(PowerManager.class);
-            pm.getClass().getMethod("goToSleep", long.class).invoke(pm, SystemClock.uptimeMillis());
+            goToSleep(pm, 0, FLAG_NO_DOZE);
         } catch (Throwable t) {
             note(Log.ERROR, "could not turn the screen off: " + t);
         }
+    }
+
+    static void goToSleep(PowerManager pm, int reason, int flags) throws Exception {
+        pm.getClass().getMethod("goToSleep", long.class, int.class, int.class)
+                .invoke(pm, SystemClock.uptimeMillis(), reason, flags);
+    }
+
+    private static boolean holdsBack(int reason) {
+        switch (reason) {
+            case REASON_DEVICE_ADMIN:
+            case REASON_LID_SWITCH:
+            case REASON_HDMI:
+            case REASON_FORCE_SUSPEND:
+            case REASON_QUIESCENT:
+            case REASON_DISPLAY_GROUP_REMOVED:
+            case REASON_DISPLAY_GROUPS_TURNED_OFF:
+            case REASON_DEVICE_FOLD:
+                return false;
+            default:
+                return true;
+        }
+    }
+
+    // Its lockNow() would lock straight away even with the screen-off held back, so only the screen-off runs.
+    private void hookAccessibilityLock(ClassLoader loader) throws Exception {
+        Class<?> performer = loader.loadClass("com.android.server.accessibility.SystemActionPerformer");
+        Method lock = performer.getDeclaredMethod("lockScreen");
+        module.hook(lock).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+            start(chain.getThisObject());
+            PowerManager pm = context.getSystemService(PowerManager.class);
+            if (!armed || tv == Display.INVALID_DISPLAY || !pm.isInteractive()) return chain.proceed();
+            goToSleep(pm, REASON_ACCESSIBILITY, 0);
+            note(Log.INFO, "accessibility lock turned into a screen-off");
+            return true;
+        });
     }
 
     private void hookNotifications(ClassLoader loader) throws Exception {

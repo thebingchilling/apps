@@ -44,7 +44,6 @@ final class TvMode {
     private final ContentResolver settings;
     private final boolean samsung;
     private boolean connected;
-    private boolean hiddenByCall;
     private Boolean armed;
     private View black;
 
@@ -136,7 +135,7 @@ final class TvMode {
     private void sleep() {
         try {
             PowerManager pm = context.getSystemService(PowerManager.class);
-            pm.getClass().getMethod("goToSleep", long.class).invoke(pm, SystemClock.uptimeMillis());
+            ServerSide.goToSleep(pm, 0, ServerSide.FLAG_NO_DOZE);
             note(Log.INFO, "screen turned off", null);
         } catch (Throwable t) {
             note(Log.ERROR, "could not turn the screen off", t);
@@ -179,13 +178,7 @@ final class TvMode {
     private void calls() {
         try {
             boolean busy = busy();
-            if (busy && black != null) {
-                hide();
-                hiddenByCall = true;
-            } else if (!busy && hiddenByCall) {
-                hiddenByCall = false;
-                show();
-            }
+            if (busy && black != null) hide();
             if (black != null && locked()) hide();
             boolean locked = locked();
             arm(connected && samsung && !busy && !locked, "connected=" + connected + " samsung=" + samsung
@@ -218,19 +211,13 @@ final class TvMode {
                         + " busy=" + busy() + " locked=" + locked(), null);
                 return;
             }
+            // Gone when the finger lifts, so the rest of the touch can't reach the app underneath. A cancel
+            // means gesture navigation took the touch, which already acts behind the black screen.
             View view = new View(context) {
-                private float downX;
-                private float downY;
-
                 @Override
                 public boolean onTouchEvent(MotionEvent e) {
-                    if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
-                        downX = e.getRawX();
-                        downY = e.getRawY();
-                    } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE
-                            && Math.hypot(e.getRawX() - downX, e.getRawY() - downY) > 100 * getResources().getDisplayMetrics().density) {
-                        hide();
-                    }
+                    int action = e.getActionMasked();
+                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) hide();
                     return true;
                 }
             };
