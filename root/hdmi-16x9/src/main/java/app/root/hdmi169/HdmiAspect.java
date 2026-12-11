@@ -38,9 +38,8 @@ public class HdmiAspect extends XposedModule {
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
     @Override
     public void onSystemServerStarting(SystemServerStartingParam param) {
-        ClassLoader cl = param.getClassLoader();
         try {
-            Class<?> settings = cl.loadClass("com.android.server.wm.DisplayWindowSettings");
+            Class<?> settings = param.getClassLoader().loadClass("com.android.server.wm.DisplayWindowSettings");
             Field service = settings.getDeclaredField("mService");
             service.setAccessible(true);
             int hooked = 0;
@@ -58,31 +57,6 @@ public class HdmiAspect extends XposedModule {
             if (hooked == 0) log(Log.WARN, TAG, "no save hook; a crash could keep 16:9");
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "save hook skipped; a crash could keep 16:9", t);
-        }
-        // The cutout lies outside the letterboxed 16:9 picture but would still be reported at its top edge.
-        try {
-            Class<?> displayContent = cl.loadClass("com.android.server.wm.DisplayContent");
-            Field wmService = findField(displayContent, "mWmService");
-            Method load = displayContent.getDeclaredMethod("loadDisplayCutout", int.class, int.class);
-            hook(load).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                int w = (int) chain.getArg(0);
-                int h = (int) chain.getArg(1);
-                // Only a 16:9 size reads the setting, so boot (never 16:9) never touches the settings provider.
-                if (Math.abs(Math.max(w, h) * 9 - Math.min(w, h) * 16) > 16
-                        || displayId(chain.getThisObject()) != Display.DEFAULT_DISPLAY) return chain.proceed();
-                String before = sizeBefore(wmService.get(chain.getThisObject()));
-                if (before == null || (w + "x" + h).equals(before)) return chain.proceed();
-                log(Log.INFO, TAG, "no cutout at " + w + "x" + h);
-                return null;
-            });
-            // ART inlines this small method into its caller, where the hook alone never runs.
-            int deoptimized = 0;
-            for (Method m : displayContent.getDeclaredMethods()) {
-                if (m.getName().equals("updateBaseDisplayMetrics") && deoptimize(m)) deoptimized++;
-            }
-            if (deoptimized == 0) log(Log.WARN, TAG, "updateBaseDisplayMetrics not deoptimized; the cutout may stay");
-        } catch (Throwable t) {
-            log(Log.ERROR, TAG, "cutout hook skipped", t);
         }
     }
 
