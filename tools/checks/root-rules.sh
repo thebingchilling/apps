@@ -30,4 +30,20 @@ for d in initrc preinit; do
   fi
 done
 
+# Only root modules have one at the top; an LSPosed module's META-INF/xposed/module.prop is another format.
+if [ -f "$dir/module.prop" ]; then
+  for key in id name version versionCode author description; do
+    if ! grep -qE "^$key=.+" "$dir/module.prop"; then
+      echo "::error file=$dir/module.prop::module.prop has no $key (rule 6)"
+      fail=1
+    fi
+  done
+fi
+
+mapfile -t scripts < <(find "$dir" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*')
+if [ "${#scripts[@]}" -gt 0 ] && ! shellcheck -s sh "${scripts[@]}"; then
+  echo "::error::shellcheck failed (rule 6)"
+  fail=1
+fi
+
 exit "$fail"
