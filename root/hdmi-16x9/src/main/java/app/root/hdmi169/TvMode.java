@@ -65,8 +65,6 @@ final class TvMode {
                 String why = intent.getStringExtra("why");
                 if ("power".equals(why) && black != null) {
                     hide();
-                } else if ("wake".equals(why)) {
-                    hide();
                 } else {
                     show();
                     // The screen-off was held back for this; if no black screen came up, let it happen.

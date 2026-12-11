@@ -25,6 +25,7 @@ final class ServerSide {
     private static final String TAG = "HdmiAspect";
     private static final int REASON_TIMEOUT = 2;
     private static final int REASON_POWER_BUTTON = 4;
+    private static final int WAKEFULNESS_AWAKE = 1;
 
     private final XposedModule module;
     private volatile int tv = Display.INVALID_DISPLAY;
@@ -60,8 +61,6 @@ final class ServerSide {
         HandlerThread thread = new HandlerThread("hdmi169");
         thread.start();
         handler = new Handler(thread.getLooper());
-        readArmed();
-        rescan();
         handler.post(() -> {
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -89,6 +88,8 @@ final class ServerSide {
             readArmed();
             rescan();
         });
+        readArmed();
+        rescan();
     }
 
     // System UI writes the boot count it was armed in, so a value left from an earlier start never counts.
@@ -123,7 +124,9 @@ final class ServerSide {
                 start(chain.getThisObject());
                 int reason = (int) chain.getArg(2);
                 if (tv == Display.INVALID_DISPLAY) return chain.proceed();
-                if (armed && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
+                Object group = chain.getArg(0);
+                boolean awake = HdmiAspect.findField(group.getClass(), "mWakefulness").getInt(group) == WAKEFULNESS_AWAKE;
+                if (armed && awake && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
                     tell(reason == REASON_TIMEOUT ? "timeout" : "power");
                     return false;
                 }
