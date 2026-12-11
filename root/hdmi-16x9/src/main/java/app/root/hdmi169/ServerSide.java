@@ -25,7 +25,6 @@ final class ServerSide {
     private static final String TAG = "HdmiAspect";
     private static final int REASON_TIMEOUT = 2;
     private static final int REASON_POWER_BUTTON = 4;
-    private static final int REASON_INATTENTIVE = 9;
 
     private final XposedModule module;
     private volatile int tv = Display.INVALID_DISPLAY;
@@ -41,51 +40,65 @@ final class ServerSide {
 
     void install(ClassLoader loader) {
         try {
-            Method ready = loader.loadClass("com.android.server.policy.PhoneWindowManager").getDeclaredMethod("systemReady");
-            module.hook(ready).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                Object result = chain.proceed();
-                ready((Context) HdmiAspect.findField(chain.getThisObject().getClass(), "mContext").get(chain.getThisObject()));
-                return result;
-            });
-            hookSleep(loader);
+            hookDoze(loader);
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "black screen skipped", t);
+        }
+        try {
             hookNotifications(loader);
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "black screen and quiet notifications skipped", t);
+            module.log(Log.ERROR, TAG, "quiet notifications skipped", t);
         }
     }
 
-    private void ready(Context c) {
+    // Runs under PowerManagerService's lock, which already calls into settings and displays itself.
+    private synchronized void start(Object service) throws Exception {
+        if (handler != null) return;
+        Context c = (Context) HdmiAspect.findField(service.getClass(), "mContext").get(service);
         context = c;
-        // Persisted: a value left from before this start must not hold the phone awake.
-        Settings.Global.putString(c.getContentResolver(), SETTING_ARMED, null);
+        displays = c.getSystemService(DisplayManager.class);
         HandlerThread thread = new HandlerThread("hdmi169");
         thread.start();
         handler = new Handler(thread.getLooper());
-        displays = c.getSystemService(DisplayManager.class);
-        displays.registerDisplayListener(new DisplayManager.DisplayListener() {
-            @Override
-            public void onDisplayAdded(int displayId) {
-                rescan();
-            }
+        readArmed();
+        rescan();
+        handler.post(() -> {
+            displays.registerDisplayListener(new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int displayId) {
+                    rescan();
+                }
 
-            @Override
-            public void onDisplayRemoved(int displayId) {
-                if (displayId == tv) rescan();
-            }
+                @Override
+                public void onDisplayRemoved(int displayId) {
+                    if (displayId == tv) rescan();
+                }
 
-            @Override
-            public void onDisplayChanged(int displayId) {
-                if (tv == Display.INVALID_DISPLAY) rescan();
-            }
-        }, handler);
-        c.getContentResolver().registerContentObserver(Settings.Global.getUriFor(SETTING_ARMED), false,
-                new ContentObserver(handler) {
-                    @Override
-                    public void onChange(boolean selfChange) {
-                        armed = "1".equals(Settings.Global.getString(c.getContentResolver(), SETTING_ARMED));
-                    }
-                });
-        handler.post(this::rescan);
+                @Override
+                public void onDisplayChanged(int displayId) {
+                    if (tv == Display.INVALID_DISPLAY) rescan();
+                }
+            }, handler);
+            c.getContentResolver().registerContentObserver(Settings.Global.getUriFor(SETTING_ARMED), false,
+                    new ContentObserver(handler) {
+                        @Override
+                        public void onChange(boolean selfChange) {
+                            readArmed();
+                        }
+                    });
+            readArmed();
+            rescan();
+        });
+    }
+
+    // System UI writes the boot count it was armed in, so a value left from an earlier start never counts.
+    private void readArmed() {
+        String value = Settings.Global.getString(context.getContentResolver(), SETTING_ARMED);
+        armed = value != null && value.equals(bootCount(context));
+    }
+
+    static String bootCount(Context c) {
+        return String.valueOf(Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1));
     }
 
     private void rescan() {
@@ -98,41 +111,32 @@ final class ServerSide {
         }
     }
 
-    private boolean connected() {
-        return tv != Display.INVALID_DISPLAY;
-    }
-
-    // Both the power button and the screen timeout end up here, with PowerManagerService's lock held:
-    // only volatile fields are read, and SystemUI is told on another thread.
-    private void hookSleep(ClassLoader loader) throws Exception {
+    // On Samsung and in AOSP, both a power press and the screen timeout start here.
+    private void hookDoze(ClassLoader loader) throws Exception {
         Class<?> pms = loader.loadClass("com.android.server.power.PowerManagerService");
         Class<?> group = loader.loadClass("com.android.server.power.PowerGroup");
-        int hooked = 0;
         for (Method m : pms.getDeclaredMethods()) {
-            String name = m.getName();
             Class<?>[] p = m.getParameterTypes();
-            if (!name.equals("dozePowerGroupLocked") && !name.equals("sleepPowerGroupLocked")) continue;
-            if (m.getReturnType() != boolean.class || p.length < 3 || p[0] != group || p[2] != int.class) continue;
+            if (!m.getName().equals("dozePowerGroupLocked") || m.getReturnType() != boolean.class
+                    || p.length < 3 || p[0] != group || p[2] != int.class) continue;
             module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                start(chain.getThisObject());
                 int reason = (int) chain.getArg(2);
-                if (!connected()) return chain.proceed();
-                boolean timeout = reason == REASON_TIMEOUT || reason == REASON_INATTENTIVE;
-                if (armed && (timeout || reason == REASON_POWER_BUTTON)) {
-                    tell(timeout ? "timeout" : "power");
+                if (tv == Display.INVALID_DISPLAY) return chain.proceed();
+                if (armed && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
+                    tell(reason == REASON_TIMEOUT ? "timeout" : "power");
                     return false;
                 }
                 module.log(Log.INFO, TAG, "TV connected, screen off let through, reason " + reason);
                 return chain.proceed();
             });
-            hooked++;
+            return;
         }
-        if (hooked == 0) module.log(Log.WARN, TAG, "no sleep hook; power button and timeout lock as usual");
+        module.log(Log.WARN, TAG, "no doze hook; power button and timeout lock as usual");
     }
 
     private void tell(String why) {
-        Handler h = handler;
-        if (h == null) return;
-        h.post(() -> {
+        handler.post(() -> {
             long now = SystemClock.uptimeMillis();
             if (why.equals("timeout")) {
                 if (now - lastTimeout < 2_000) return;
@@ -147,57 +151,37 @@ final class ServerSide {
         });
     }
 
-    private void hookNotifications(ClassLoader loader) {
-        int muted = 0;
+    private void hookNotifications(ClassLoader loader) throws Exception {
+        Class<?> record = loader.loadClass("com.android.server.notification.NotificationRecord");
         for (String name : new String[] {"com.android.server.notification.NotificationAttentionHelper",
                 "com.android.server.notification.NotificationManagerService"}) {
             Class<?> c;
-            Class<?> recordClass;
             try {
                 c = loader.loadClass(name);
-                recordClass = loader.loadClass("com.android.server.notification.NotificationRecord");
-            } catch (Throwable t) {
+            } catch (ClassNotFoundException e) {
                 continue;
             }
             for (Method m : c.getDeclaredMethods()) {
                 Class<?>[] p = m.getParameterTypes();
-                if (p.length == 0 || p[0] != recordClass) continue;
-                if (m.getName().equals("disableNotificationEffects") && m.getReturnType() == String.class) {
-                    module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                        Object record = chain.getArg(0);
-                        if (connected() && record != null && !mayRing(record)) return "TV connected (hdmi-16x9)";
-                        return chain.proceed();
-                    });
-                    muted++;
-                } else if (m.getName().equals("buzzBeepBlinkLocked")) {
-                    module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                        Object record = chain.getArg(0);
-                        if (armed && connected() && record != null && wantsScreen(record)) tell("wake");
-                        return chain.proceed();
-                    });
-                }
+                if (!m.getName().equals("disableNotificationEffects") || m.getReturnType() != String.class
+                        || p.length == 0 || p[0] != record) continue;
+                module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                    start(chain.getThisObject());
+                    Object r = chain.getArg(0);
+                    if (tv != Display.INVALID_DISPLAY && r != null && !mayRing(r)) return "TV connected (hdmi-16x9)";
+                    return chain.proceed();
+                });
+                return;
             }
         }
-        if (muted == 0) module.log(Log.WARN, TAG, "no notification hook; notifications still ring on the TV");
-    }
-
-    private static Notification notification(Object record) throws Exception {
-        return (Notification) record.getClass().getMethod("getNotification").invoke(record);
+        module.log(Log.WARN, TAG, "no notification hook; notifications still ring on the TV");
     }
 
     private static boolean mayRing(Object record) throws Exception {
-        String category = notification(record).category;
+        String category = ((Notification) record.getClass().getMethod("getNotification").invoke(record)).category;
         if (Notification.CATEGORY_CALL.equals(category) || Notification.CATEGORY_ALARM.equals(category)) return true;
         AudioAttributes a = (AudioAttributes) record.getClass().getMethod("getAudioAttributes").invoke(record);
         return a != null && (a.getUsage() == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
                 || a.getUsage() == AudioAttributes.USAGE_ALARM);
-    }
-
-    // Calls, alarms and anything else asking for the whole screen: the black screen would hide it.
-    private static boolean wantsScreen(Object record) throws Exception {
-        if (HdmiAspect.findField(record.getClass(), "isUpdate").getBoolean(record)) return false;
-        Notification n = notification(record);
-        return n.fullScreenIntent != null || Notification.CATEGORY_CALL.equals(n.category)
-                || Notification.CATEGORY_ALARM.equals(n.category);
     }
 }

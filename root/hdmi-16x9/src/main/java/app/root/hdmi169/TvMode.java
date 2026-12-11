@@ -8,7 +8,9 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.os.Build;
 import android.os.Handler;
 import android.os.PowerManager;
@@ -20,6 +22,8 @@ import android.util.Log;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
+
+import java.util.List;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -83,9 +87,16 @@ final class TvMode {
         filter.addAction(Intent.ACTION_USER_PRESENT);
         register(state, filter, null);
         try {
-            context.getSystemService(AudioManager.class).addOnModeChangedListener(main::post, mode -> calls());
+            AudioManager audio = context.getSystemService(AudioManager.class);
+            audio.addOnModeChangedListener(main::post, mode -> calls());
+            audio.registerAudioPlaybackCallback(new AudioManager.AudioPlaybackCallback() {
+                @Override
+                public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+                    calls();
+                }
+            }, main);
         } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "no audio mode listener; calls are seen through the phone state only", t);
+            module.log(Log.WARN, TAG, "no audio listeners; calls are seen through the phone state only", t);
         }
         if (Build.VERSION.SDK_INT >= 33) {
             try {
@@ -136,7 +147,14 @@ final class TvMode {
             return true;
         }
         AudioManager audio = context.getSystemService(AudioManager.class);
-        return audio != null && audio.getMode() != AudioManager.MODE_NORMAL;
+        if (audio == null) return false;
+        if (audio.getMode() != AudioManager.MODE_NORMAL) return true;
+        for (AudioPlaybackConfiguration c : audio.getActivePlaybackConfigurations()) {
+            int usage = c.getAudioAttributes().getUsage();
+            if (usage == AudioAttributes.USAGE_ALARM || usage == AudioAttributes.USAGE_NOTIFICATION_RINGTONE
+                    || usage == AudioAttributes.USAGE_VOICE_COMMUNICATION) return true;
+        }
+        return false;
     }
 
     private boolean locked() {
@@ -165,7 +183,7 @@ final class TvMode {
     private void arm(boolean on) {
         if (armed != null && armed == on) return;
         armed = on;
-        Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? "1" : null);
+        Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.bootCount(context) : null);
     }
 
     private void show() {
@@ -216,6 +234,9 @@ final class TvMode {
         try {
             context.getSystemService(WindowManager.class).removeViewImmediate(view);
             module.log(Log.INFO, TAG, "black screen off");
+            // Restarts the screen timeout; otherwise it has long run out and the black screen returns at once.
+            PowerManager pm = context.getSystemService(PowerManager.class);
+            pm.getClass().getMethod("userActivity", long.class, boolean.class).invoke(pm, SystemClock.uptimeMillis(), false);
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "could not remove the black screen", t);
         }

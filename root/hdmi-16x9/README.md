@@ -55,8 +55,9 @@ copied.
 - **Calls come through.** A ringing or active call, phone or internet calls
   (anything that puts the phone in call mode), removes the black screen; it
   comes back when the call ends. A power press while it rings or during a call
-  does what it always does (silence, or end the call). So does a notification
-  that asks for the whole screen (alarms, timers, incoming calls).
+  does what it always does (silence, or end the call). An alarm or timer
+  ringing, or anything playing a ringtone, removes it the same way. Seen from
+  the call state and what's playing, so it works for any app.
 - **Power button kept for the rest.** Long press (power menu) and the multiple
   presses (camera, Emergency SOS) are untouched; only a single press, which
   would lock the phone, changes.
@@ -86,7 +87,7 @@ copied.
 | On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
 | A black window (Samsung type 2407, "internal presentation only", keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
 | Global setting `smart_view_show_notification_on` set to 0, your value kept in `app_root_hdmi169_notify` | Settings | Keeps notifications off the TV while connected |
-| Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). Cleared as the phone starts, and ignored unless system_server itself sees a plugged-in display |
+| Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count it was written in, so a value left from an earlier start is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
@@ -95,10 +96,13 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
-| `PhoneWindowManager.systemReady` | system_server | Starts the system_server side: its own display listener and the armed setting |
-| `PowerManagerService.dozePowerGroupLocked` and `sleepPowerGroupLocked`, power button and timeout only | system_server | While armed, the screen-off is held back and System UI is asked for the black screen; if that doesn't come up, the screen goes off after all. Vector's log notes every other screen-off reason while connected |
+| `PowerManagerService.dozePowerGroupLocked`, power button and timeout only | system_server | Where both a power press and the screen timeout start turning the screen off. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, the screen goes off after all. Vector's log notes every other screen-off reason while connected. A phone set to skip the doze step goes another way and locks as usual |
 | `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
-| `buzzBeepBlinkLocked` | system_server | A new call, alarm or full-screen notification removes the black screen |
+
+That's four hooks, one of them removed straight after start. The
+system_server side starts itself the first time one of its hooks runs (its own
+display listener and the armed setting), so it needs no start hook; calls and
+alarms are seen from System UI without one.
 
 Everything else uses SystemUI's own permissions (screen size, settings, the
 black window, call state), so the module holds no permissions and runs no
