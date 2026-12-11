@@ -38,6 +38,7 @@ public class HdmiAspect extends XposedModule {
     private int tv = Display.INVALID_DISPLAY;
     private boolean plugged;
     private long startedAt;
+    private TvMode tvMode;
 
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
     @Override
@@ -62,6 +63,7 @@ public class HdmiAspect extends XposedModule {
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "save hook skipped; a crash could keep 16:9", t);
         }
+        new ServerSide(this).install(param.getClassLoader());
     }
 
     private static String sizeBefore(Object wm) throws Exception {
@@ -71,7 +73,7 @@ public class HdmiAspect extends XposedModule {
         return fields != null && fields.length == 2 ? fields[0] : null;
     }
 
-    private static Field findField(Class<?> type, String name) throws NoSuchFieldException {
+    static Field findField(Class<?> type, String name) throws NoSuchFieldException {
         for (Class<?> c = type; c != null; c = c.getSuperclass()) {
             try {
                 Field f = c.getDeclaredField(name);
@@ -108,9 +110,11 @@ public class HdmiAspect extends XposedModule {
         try {
             displays = context.getSystemService(DisplayManager.class);
             startedAt = SystemClock.uptimeMillis();
-            Display already = externalDisplay();
+            Display already = externalDisplay(displays);
             if (already != null) tv = already.getDisplayId();
             main = new Handler(Looper.getMainLooper());
+            tvMode = new TvMode(this, context, main);
+            tvMode.connected(already != null);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
@@ -134,6 +138,7 @@ public class HdmiAspect extends XposedModule {
                     try {
                         plugged = false;
                         update(c);
+                        tvMode.connected(false);
                     } catch (Throwable t) {
                         log(Log.ERROR, TAG, "shutdown restore failed", t);
                     }
@@ -155,7 +160,7 @@ public class HdmiAspect extends XposedModule {
     private void found(Context context) {
         try {
             if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) return;
-            Display d = externalDisplay();
+            Display d = externalDisplay(displays);
             if (d == null) {
                 if (tv != Display.INVALID_DISPLAY) main.postDelayed(() -> lost(context), UNPLUG_MS);
                 return;
@@ -163,6 +168,7 @@ public class HdmiAspect extends XposedModule {
             boolean fresh = tv == Display.INVALID_DISPLAY;
             tv = d.getDisplayId();
             if (!fresh) return;
+            tvMode.connected(true);
             plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
@@ -173,13 +179,14 @@ public class HdmiAspect extends XposedModule {
     private void lost(Context context) {
         try {
             if (tv == Display.INVALID_DISPLAY || displays.getDisplay(tv) != null) return;
-            Display d = externalDisplay();
+            Display d = externalDisplay(displays);
             if (d != null) {
                 tv = d.getDisplayId();
                 return;
             }
             tv = Display.INVALID_DISPLAY;
             plugged = false;
+            tvMode.unplugged();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
@@ -327,7 +334,7 @@ public class HdmiAspect extends XposedModule {
         return new Point(Integer.parseInt(parts[0]), Integer.parseInt(parts[1]));
     }
 
-    private Display externalDisplay() throws Exception {
+    static Display externalDisplay(DisplayManager displays) throws Exception {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
             if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) {

@@ -8,6 +8,11 @@ same size. It's the same as running `wm size` yourself, then `wm size reset`,
 done for you. On Samsung it does what Smart View's "Full screen on connected
 device" does instead, so apps don't leave a black bar for the camera cutout.
 
+While a display is plugged in it also does what Smart View does for a mirrored
+screen (see [While connected](#while-connected)): the power button and the
+screen timeout show a black screen on the phone instead of locking it, so the
+TV keeps playing, and notifications never show or ring on the TV.
+
 Built for general Android 12+ (API 31+): it uses standard Android code, with
 Samsung's own calls as an extra, looked up at runtime and skipped when they
 aren't there.
@@ -31,6 +36,47 @@ aren't there.
   the phone (or System UI) starts, or that shows up in the first minute after,
   is left alone: unplug and plug it in again. Restarting always turns 16:9 off.
 
+## While connected
+
+Learned from Smart View and Samsung's own system code; nothing of theirs is
+copied.
+
+- **Black screen.** Pressing power, or the screen timing out, covers the
+  phone's screen in plain black, showing nothing, at minimum brightness, while
+  the TV keeps showing everything. It's tagged with Samsung's "internal
+  presentation only" flag, the one Smart View uses, so it stays off the TV.
+  Touches on it are ignored. Press power again or swipe across it to bring the
+  phone back. It needs that Samsung flag: on other phones the power button and
+  timeout work as usual.
+- **Never locks while connected.** The screen-off that would lock the phone is
+  held back and the black screen shows instead. Any other way of locking
+  (lockdown mode, Find My Mobile, a device admin) still works, and the black
+  screen then goes away.
+- **Calls come through.** A ringing or active call, phone or internet calls
+  (anything that puts the phone in call mode), removes the black screen; it
+  comes back when the call ends. A power press while it rings or during a call
+  does what it always does (silence, or end the call). So does a notification
+  that asks for the whole screen (alarms, timers, incoming calls).
+- **Power button kept for the rest.** Long press (power menu) and the multiple
+  presses (camera, Emergency SOS) are untouched; only a single press, which
+  would lock the phone, changes.
+- **Unplugging locks.** If the display is unplugged while the black screen is
+  up, the phone's screen turns off and it locks as usual, so it's never left
+  unlocked.
+- **Notifications stay off the TV.** It turns off Smart View's own "show
+  notifications on the connected device" setting
+  (`smart_view_show_notification_on`), which makes Samsung's System UI keep the
+  status bar, the notification shade, pop-up notifications and edge lighting off
+  the TV. Your own value is saved first and put back when you unplug, at
+  shutdown, and at the next start if no display is connected.
+- **Notifications never ring.** Notification sounds and vibration are off while
+  a display is connected. Calls (call notifications and ringtones) and alarms
+  are left alone; so is media.
+- **When it doesn't apply.** Locked phone, an active call, or no display
+  connected: the power button and timeout behave as normal.
+- Toasts (short messages like "Copied") aren't notifications and can still
+  show on the TV.
+
 ## What it changes
 
 | Change | Where | Why |
@@ -38,6 +84,9 @@ aren't there.
 | Once at start: a display listener and a shutdown receiver | SystemUI process | Notices displays being connected and the phone shutting down; SystemUI is always running, so nothing extra stays running |
 | Forced screen size of the built-in screen: the largest 16:9 that fits it (1080x2340 becomes 1080x1920) | Window manager (`setForcedDisplaySize`, what `wm size` uses) | Only while a plugged-in display is connected. Density is never changed |
 | On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
+| A black window (Samsung type 2407, "internal presentation only", keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
+| Global setting `smart_view_show_notification_on` set to 0, your value kept in `app_root_hdmi169_notify` | Settings | Keeps notifications off the TV while connected |
+| Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). Cleared as the phone starts, and ignored unless system_server itself sees a plugged-in display |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
@@ -46,9 +95,14 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
+| `PhoneWindowManager.systemReady` | system_server | Starts the system_server side: its own display listener and the armed setting |
+| `PowerManagerService.dozePowerGroupLocked` and `sleepPowerGroupLocked`, power button and timeout only | system_server | While armed, the screen-off is held back and System UI is asked for the black screen; if that doesn't come up, the screen goes off after all. Vector's log notes every other screen-off reason while connected |
+| `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
+| `buzzBeepBlinkLocked` | system_server | A new call, alarm or full-screen notification removes the black screen |
 
-Everything else uses SystemUI's own permission to set the screen size, so the
-module holds no permissions and runs no command.
+Everything else uses SystemUI's own permissions (screen size, settings, the
+black window, call state), so the module holds no permissions and runs no
+command.
 
 ## Size
 
