@@ -20,6 +20,7 @@ import android.provider.Settings;
 import android.telecom.TelecomManager;
 import android.telephony.TelephonyManager;
 import android.util.Log;
+import android.view.GestureDetector;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -33,6 +34,8 @@ final class TvMode {
     private static final String SETTING_NOTIFY = "app_root_hdmi169_notify";
     private static final String SHOW_NOTIFICATIONS = "smart_view_show_notification_on";
     private static final String UNSET = "unset";
+    private static final String SETTING_TIMEOUT = "app_root_hdmi169_timeout";
+    private static final int SHORT_TIMEOUT_MS = 10_000;
     private static final int TYPE_INTERNAL_PRESENTATION = 2407;
     private static final int TYPE_SECURE_SYSTEM_OVERLAY = 2015;
     private static final int PLAYER_STATE_STARTED = 2;
@@ -201,6 +204,26 @@ final class TvMode {
         armed = on;
         note(Log.INFO, (on ? "armed" : "disarmed") + " (" + why + ")", null);
         Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.armedStamp(context) : null);
+        shortTimeout(on);
+    }
+
+    // Only while armed: on the lock screen or in a call a short timeout would lock the phone for real.
+    private void shortTimeout(boolean on) {
+        try {
+            String saved = Settings.Global.getString(settings, SETTING_TIMEOUT);
+            if (on) {
+                if (saved == null) {
+                    int current = Settings.System.getInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, 30_000);
+                    Settings.Global.putString(settings, SETTING_TIMEOUT, String.valueOf(current));
+                }
+                Settings.System.putInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, SHORT_TIMEOUT_MS);
+            } else if (saved != null) {
+                Settings.System.putInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, Integer.parseInt(saved));
+                Settings.Global.putString(settings, SETTING_TIMEOUT, null);
+            }
+        } catch (Throwable t) {
+            note(Log.ERROR, "could not change the screen timeout", t);
+        }
     }
 
     private void show() {
@@ -211,13 +234,17 @@ final class TvMode {
                         + " busy=" + busy() + " locked=" + locked(), null);
                 return;
             }
-            // Gone when the finger lifts, so the rest of the touch can't reach the app underneath. A cancel
-            // means gesture navigation took the touch, which already acts behind the black screen.
+            GestureDetector taps = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+                @Override
+                public boolean onDoubleTapEvent(MotionEvent e) {
+                    if (e.getActionMasked() == MotionEvent.ACTION_UP) hide();
+                    return true;
+                }
+            }, main);
             View view = new View(context) {
                 @Override
                 public boolean onTouchEvent(MotionEvent e) {
-                    int action = e.getActionMasked();
-                    if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL) hide();
+                    taps.onTouchEvent(e);
                     return true;
                 }
             };

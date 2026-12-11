@@ -41,16 +41,22 @@ aren't there.
 Learned from Smart View and Samsung's own system code; nothing of theirs is
 copied.
 
-- **Black screen.** Anything that would turn the screen off and lock it
-  (pressing power, the screen timing out, double-tap to turn off, the
-  accessibility "Lock screen" action) covers the phone's screen in plain black
-  instead, showing nothing, at minimum brightness, while the TV keeps showing
-  everything. It's tagged with Samsung's "internal presentation only" flag, the
-  one Smart View uses, so it stays off the TV. Any touch on it (a tap, a press
-  or a swipe) or another power press brings the phone back; the touch itself
-  goes nowhere, but a gesture-navigation swipe from the edge may still act on
-  the app underneath. The volume buttons only change the volume. It needs that
-  Samsung flag and Android 13 or later: elsewhere everything locks as usual.
+- **Black screen.** Pressing power, the screen timing out, and other
+  screen-offs that would lock the phone (Samsung's own included) cover the
+  phone's screen in plain black instead, showing nothing, at minimum
+  brightness, while the TV keeps showing everything. It's tagged with Samsung's
+  "internal presentation only" flag, the one Smart View uses, so it stays off
+  the TV. Double-tap it or press power to bring the phone back; any other touch
+  is ignored, and the double tap itself goes nowhere. The volume buttons only
+  change the volume. It needs that Samsung flag and Android 13 or later:
+  elsewhere everything locks as usual. The accessibility "Lock screen" action
+  still locks.
+- **Short screen timeout.** While the black screen can stand in for locking
+  (connected, unlocked, no call), the screen timeout is 10 seconds, so the
+  phone goes black soon after you stop touching it. Your own timeout is saved
+  first and put back as soon as that ends (unplugging, a call, locking), at
+  shutdown, and at the next start. A timeout you change yourself in that time
+  is replaced by your earlier one.
 - **Never locks while connected.** The screen-off that would lock the phone is
   held back and the black screen shows instead. Locks that are about security
   or hardware still work, and the black screen then goes away: lockdown mode,
@@ -60,7 +66,8 @@ copied.
 - **Calls come through.** A ringing or active call, phone or internet calls
   (anything that puts the phone in call mode), removes the black screen. It
   doesn't jump back when the call ends, so it never covers what you're doing;
-  the screen timeout brings it back if the phone is left alone. A power press while it rings or during a call
+  the screen timeout brings it back once the call is over and the phone is
+  left alone. A power press while it rings or during a call
   does what it always does (silence, or end the call). An alarm or timer
   ringing, or anything playing a ringtone, removes it the same way. Seen from
   the call state and what's playing, so it works for any app.
@@ -93,6 +100,7 @@ copied.
 | On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
 | A black window (Samsung type 2407, "internal presentation only", keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
 | Global setting `smart_view_show_notification_on` set to 0, your value kept in `app_root_hdmi169_notify` | Settings | Keeps notifications off the TV while connected |
+| Screen timeout (`screen_off_timeout`) set to 10 seconds, your value kept in `app_root_hdmi169_timeout` | Settings | Only while armed (below), so the black screen comes on quickly |
 | Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
@@ -102,11 +110,10 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
-| `PowerManagerService.dozePowerGroupLocked` | system_server | Where a power press, the screen timeout, double-tap to turn off and the accessibility lock start turning the screen off. Every reason is held back except device admin, lid or cover, fold, HDMI-CEC standby and the system's own (force suspend, quiescent, display groups), so Samsung's own reasons count too. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Its own fallbacks skip the doze step so they're never held back. Android 12 doesn't have this method, so there everything locks as usual. The status setting notes every screen-off reason let through while connected. A phone set to skip the doze step goes another way and locks as usual |
-| `SystemActionPerformer.lockScreen` | system_server | Accessibility's "Lock screen" turns the screen off and then locks straight away, whatever the screen does. While armed, only the screen-off part runs, which becomes the black screen; if that doesn't come up, the screen goes off and the phone locks as after a timeout. Skipped where the method doesn't exist |
+| `PowerManagerService.dozePowerGroupLocked` | system_server | Where a power press, the screen timeout, and other screen-offs start turning the screen off. Every reason is held back except device admin, lid or cover, fold, HDMI-CEC standby and the system's own (force suspend, quiescent, display groups), so Samsung's own reasons count too. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Its own fallbacks skip the doze step so they're never held back. Android 12 doesn't have this method, so there everything locks as usual. The status setting notes every screen-off reason let through while connected. A phone set to skip the doze step goes another way and locks as usual |
 | `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
 
-That's five hooks, one of them removed straight after start. The
+That's four hooks, one of them removed straight after start. The
 system_server side starts itself the first time one of its hooks runs (its own
 display listener and the armed setting), so it needs no start hook; calls and
 alarms are seen from System UI without one.

@@ -31,7 +31,6 @@ final class ServerSide {
     private static final int REASON_LID_SWITCH = 3;
     private static final int REASON_POWER_BUTTON = 4;
     private static final int REASON_HDMI = 5;
-    private static final int REASON_ACCESSIBILITY = 7;
     private static final int REASON_FORCE_SUSPEND = 8;
     private static final int REASON_QUIESCENT = 10;
     private static final int REASON_DISPLAY_GROUP_REMOVED = 11;
@@ -59,11 +58,6 @@ final class ServerSide {
             hookDoze(loader);
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "black screen skipped", t);
-        }
-        try {
-            hookAccessibilityLock(loader);
-        } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "accessibility lock skipped", t);
         }
         try {
             hookNotifications(loader);
@@ -244,20 +238,6 @@ final class ServerSide {
             default:
                 return true;
         }
-    }
-
-    // Its lockNow() would lock straight away even with the screen-off held back, so only the screen-off runs.
-    private void hookAccessibilityLock(ClassLoader loader) throws Exception {
-        Class<?> performer = loader.loadClass("com.android.server.accessibility.SystemActionPerformer");
-        Method lock = performer.getDeclaredMethod("lockScreen");
-        module.hook(lock).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-            start(chain.getThisObject());
-            PowerManager pm = context.getSystemService(PowerManager.class);
-            if (!armed || tv == Display.INVALID_DISPLAY || !pm.isInteractive()) return chain.proceed();
-            goToSleep(pm, REASON_ACCESSIBILITY, 0);
-            note(Log.INFO, "accessibility lock turned into a screen-off");
-            return true;
-        });
     }
 
     private void hookNotifications(ClassLoader loader) throws Exception {
