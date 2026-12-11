@@ -71,8 +71,16 @@ public class HdmiAspect extends XposedModule {
                 if (Math.abs(Math.max(w, h) * 9 - Math.min(w, h) * 16) > 16
                         || displayId(chain.getThisObject()) != Display.DEFAULT_DISPLAY) return chain.proceed();
                 String before = sizeBefore(wmService.get(chain.getThisObject()));
-                return before == null || (w + "x" + h).equals(before) ? chain.proceed() : null;
+                if (before == null || (w + "x" + h).equals(before)) return chain.proceed();
+                log(Log.INFO, TAG, "no cutout at " + w + "x" + h);
+                return null;
             });
+            // ART inlines this small method into its caller, where the hook alone never runs.
+            int deoptimized = 0;
+            for (Method m : displayContent.getDeclaredMethods()) {
+                if (m.getName().equals("updateBaseDisplayMetrics") && deoptimize(m)) deoptimized++;
+            }
+            if (deoptimized == 0) log(Log.WARN, TAG, "updateBaseDisplayMetrics not deoptimized; the cutout may stay");
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "cutout hook skipped", t);
         }

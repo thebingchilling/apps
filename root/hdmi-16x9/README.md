@@ -38,7 +38,7 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
-| `DisplayContent.loadDisplayCutout` returns no cutout for the 16:9 size | system_server | The camera cutout is outside the 16:9 picture, but Android would still report it at the top edge, and full-screen video in browsers would leave a black strip for it. Only a 16:9 size is checked, so startup is never touched |
+| `DisplayContent.loadDisplayCutout` returns no cutout for the 16:9 size | system_server | The camera cutout is outside the 16:9 picture, but Android would still report it at the top edge, and full-screen video in browsers would leave a black strip for it. Only a 16:9 size is checked, so startup is never touched. Its caller `DisplayContent.updateBaseDisplayMetrics` is deoptimized (run without ART's inlining), since the compiler copies this small method into it and the hook would never run; it only runs when the screen size changes. Vector's log says `no cutout at 1080x1920` each time it applies |
 
 Everything else uses SystemUI's own permission to set the screen size, so the
 module holds no permissions and runs no command.
