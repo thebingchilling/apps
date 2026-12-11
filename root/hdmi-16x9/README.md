@@ -23,6 +23,10 @@ aren't there.
 - **On:** only when you plug in an HDMI or USB-C display and it's confirmed
   connected (it reports a real resolution). Nothing else switches 16:9 on.
 - **Off:** the moment the display is unplugged.
+- **Settling:** both wait until the display has stayed plugged in, or
+  unplugged, for 1.5 seconds. A display that drops out and comes straight back
+  (it can while the phone reshapes, in popup view for example) changes nothing,
+  so the screen doesn't flash between sizes.
 - **Starting up never switches it on.** A display that's already connected when
   the phone (or System UI) starts, or that shows up in the first minute after,
   is left alone: unplug and plug it in again. Restarting always turns 16:9 off.

@@ -30,6 +30,7 @@ public class HdmiAspect extends XposedModule {
     private static final int TYPE_EXTERNAL = 2;
     private static final String RESET = "reset";
     private static final long BOOT_GRACE_MS = 60_000;
+    private static final long SETTLE_MS = 1_500;
 
     private HookHandle startHook;
     private DisplayManager displays;
@@ -108,20 +109,23 @@ public class HdmiAspect extends XposedModule {
             startedAt = SystemClock.uptimeMillis();
             connected = externalDisplaySize() != null;
             Handler main = new Handler(Looper.getMainLooper());
+            // The TV's display can drop out and come back while the phone reshapes (popup view, other
+            // modes); acting on each blip restores and resizes again and again, so the screen flashes.
+            Runnable settled = () -> connectionChanged(context);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
-                    connectionChanged(context);
+                    settle(main, settled);
                 }
 
                 @Override
                 public void onDisplayRemoved(int displayId) {
-                    connectionChanged(context);
+                    settle(main, settled);
                 }
 
                 @Override
                 public void onDisplayChanged(int displayId) {
-                    if (displayId != Display.DEFAULT_DISPLAY) connectionChanged(context);
+                    if (displayId != Display.DEFAULT_DISPLAY) settle(main, settled);
                 }
             }, main);
             // A forced size is saved and reapplied at boot before any module loads: undo it first.
@@ -146,6 +150,11 @@ public class HdmiAspect extends XposedModule {
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not start", t);
         }
+    }
+
+    private static void settle(Handler main, Runnable settled) {
+        main.removeCallbacks(settled);
+        main.postDelayed(settled, SETTLE_MS);
     }
 
     private void connectionChanged(Context context) {
