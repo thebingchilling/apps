@@ -129,12 +129,15 @@ public class AllowScreenshots extends XposedModule {
         }
     }
 
-    private void hookAll(ClassLoader cl, String className, String method, boolean result) throws ClassNotFoundException {
+    private void hookAll(ClassLoader cl, String className, String method, boolean result) throws Exception {
+        int hooked = 0;
         for (Method m : cl.loadClass(className).getDeclaredMethods()) {
             if (m.getName().equals(method) && m.getReturnType() == boolean.class) {
                 protect(m).intercept(chain -> result);
+                hooked++;
             }
         }
+        if (hooked == 0) throw new NoSuchMethodException(className + "." + method);
     }
 
     private HookBuilder protect(Method method) {
