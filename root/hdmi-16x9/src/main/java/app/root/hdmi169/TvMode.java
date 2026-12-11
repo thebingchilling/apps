@@ -33,6 +33,7 @@ final class TvMode {
     private static final String SHOW_NOTIFICATIONS = "smart_view_show_notification_on";
     private static final String UNSET = "unset";
     private static final int TYPE_INTERNAL_PRESENTATION = 2407;
+    private static final int TYPE_SECURE_SYSTEM_OVERLAY = 2015;
     private static final int INTERNAL_PRESENTATION_ONLY = Integer.MIN_VALUE;
 
     private final XposedModule module;
@@ -54,7 +55,7 @@ final class TvMode {
         try {
             listen();
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "black screen not started", t);
+            note(Log.ERROR, "black screen not started", t);
         }
     }
 
@@ -63,7 +64,7 @@ final class TvMode {
             @Override
             public void onReceive(Context c, Intent intent) {
                 String why = intent.getStringExtra("why");
-                module.log(Log.INFO, TAG, "asked for the black screen: " + why);
+                note(Log.INFO, "asked for the black screen: " + why, null);
                 if ("power".equals(why) && black != null) {
                     hide();
                 } else {
@@ -77,7 +78,7 @@ final class TvMode {
         BroadcastReceiver state = new BroadcastReceiver() {
             @Override
             public void onReceive(Context c, Intent intent) {
-                calls();
+                recheck();
             }
         };
         IntentFilter filter = new IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED);
@@ -99,7 +100,7 @@ final class TvMode {
         }
         if (Build.VERSION.SDK_INT >= 33) {
             try {
-                context.getSystemService(KeyguardManager.class).addKeyguardLockedStateListener(main::post, locked -> calls());
+                context.getSystemService(KeyguardManager.class).addKeyguardLockedStateListener(main::post, locked -> recheck());
             } catch (Throwable t) {
                 module.log(Log.WARN, TAG, "no lock screen listener; screen on and off are used instead", t);
             }
@@ -132,9 +133,9 @@ final class TvMode {
         try {
             PowerManager pm = context.getSystemService(PowerManager.class);
             pm.getClass().getMethod("goToSleep", long.class).invoke(pm, SystemClock.uptimeMillis());
-            module.log(Log.INFO, TAG, "screen turned off");
+            note(Log.INFO, "screen turned off", null);
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "could not turn the screen off", t);
+            note(Log.ERROR, "could not turn the screen off", t);
         }
     }
 
@@ -174,15 +175,22 @@ final class TvMode {
             if (black != null && locked()) hide();
             arm(connected && samsung && !busy && !locked());
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "could not check calls and the lock screen", t);
+            note(Log.ERROR, "could not check calls and the lock screen", t);
             arm(false);
         }
+    }
+
+    // Right after unlocking the lock screen can still count as showing, and nothing else fires later.
+    private void recheck() {
+        calls();
+        main.postDelayed(this::calls, 1_000);
+        main.postDelayed(this::calls, 3_000);
     }
 
     private void arm(boolean on) {
         if (armed != null && armed == on) return;
         armed = on;
-        module.log(Log.INFO, TAG, on ? "armed" : "disarmed");
+        note(Log.INFO, on ? "armed" : "disarmed", null);
         Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.bootCount(context) : null);
     }
 
@@ -190,8 +198,8 @@ final class TvMode {
         try {
             if (black != null) return;
             if (!connected || !samsung || busy() || locked()) {
-                module.log(Log.INFO, TAG, "no black screen: connected=" + connected + " samsung=" + samsung
-                        + " busy=" + busy() + " locked=" + locked());
+                note(Log.INFO, "no black screen: connected=" + connected + " samsung=" + samsung
+                        + " busy=" + busy() + " locked=" + locked(), null);
                 return;
             }
             View view = new View(context) {
@@ -224,11 +232,18 @@ final class TvMode {
             lp.setTitle("HdmiBlackScreen");
             // Samsung's tag that keeps a window off mirrored displays; without it the TV would go black too.
             lp.getClass().getMethod("semAddExtensionFlags", int.class).invoke(lp, INTERNAL_PRESENTATION_ONLY);
-            context.getSystemService(WindowManager.class).addView(view, lp);
+            WindowManager wm = context.getSystemService(WindowManager.class);
+            try {
+                wm.addView(view, lp);
+            } catch (RuntimeException e) {
+                note(Log.WARN, "window type " + lp.type + " refused, using a system overlay", e);
+                lp.type = TYPE_SECURE_SYSTEM_OVERLAY;
+                wm.addView(view, lp);
+            }
             black = view;
-            module.log(Log.INFO, TAG, "black screen on");
+            note(Log.INFO, "black screen on (window type " + lp.type + ")", null);
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "could not show the black screen", t);
+            note(Log.ERROR, "could not show the black screen", t);
         }
     }
 
@@ -238,12 +253,12 @@ final class TvMode {
         black = null;
         try {
             context.getSystemService(WindowManager.class).removeViewImmediate(view);
-            module.log(Log.INFO, TAG, "black screen off");
+            note(Log.INFO, "black screen off", null);
             // Restarts the screen timeout; otherwise it has long run out and the black screen returns at once.
             PowerManager pm = context.getSystemService(PowerManager.class);
             pm.getClass().getMethod("userActivity", long.class, boolean.class).invoke(pm, SystemClock.uptimeMillis(), false);
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "could not remove the black screen", t);
+            note(Log.ERROR, "could not remove the black screen", t);
         }
     }
 
@@ -263,8 +278,13 @@ final class TvMode {
                 Settings.Global.putString(settings, SETTING_NOTIFY, null);
             }
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "could not change notifications on the TV", t);
+            note(Log.ERROR, "could not change notifications on the TV", t);
         }
+    }
+
+    private void note(int priority, String message, Throwable t) {
+        module.log(priority, TAG, message, t);
+        ServerSide.status(settings, message + (t == null ? "" : ": " + t));
     }
 
     private static boolean hasInternalPresentation() {

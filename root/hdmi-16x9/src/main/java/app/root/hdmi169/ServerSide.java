@@ -27,6 +27,7 @@ final class ServerSide {
     private static final int REASON_POWER_BUTTON = 4;
     private static final int WAKEFULNESS_AWAKE = 1;
 
+    private static final String SETTING_STATUS = "app_root_hdmi169_status";
     private final XposedModule module;
     private volatile int tv = Display.INVALID_DISPLAY;
     private volatile boolean armed;
@@ -61,6 +62,7 @@ final class ServerSide {
         HandlerThread thread = new HandlerThread("hdmi169");
         thread.start();
         handler = new Handler(thread.getLooper());
+        note(Log.INFO, "system_server side started");
         handler.post(() -> {
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -102,6 +104,26 @@ final class ServerSide {
         return String.valueOf(Settings.Global.getInt(c.getContentResolver(), Settings.Global.BOOT_COUNT, -1));
     }
 
+    static void status(android.content.ContentResolver settings, String message) {
+        try {
+            String old = Settings.Global.getString(settings, SETTING_STATUS);
+            String line = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date())
+                    + " " + message;
+            String[] lines = old == null ? new String[0] : old.split("\n");
+            StringBuilder out = new StringBuilder();
+            for (int i = Math.max(0, lines.length - 14); i < lines.length; i++) out.append(lines[i]).append('\n');
+            Settings.Global.putString(settings, SETTING_STATUS, out.append(line).toString());
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // Under PowerManagerService's lock: written from the module's own thread.
+    private void note(int priority, String message) {
+        module.log(priority, TAG, message);
+        Handler h = handler;
+        if (h != null) h.post(() -> status(context.getContentResolver(), message));
+    }
+
     private void rescan() {
         try {
             Display d = HdmiAspect.externalDisplay(displays);
@@ -114,7 +136,6 @@ final class ServerSide {
 
     // On Samsung and in AOSP, both a power press and the screen timeout start here.
     private void hookDoze(ClassLoader loader) throws Exception {
-        module.log(Log.INFO, TAG, "system_server side loaded");
         Class<?> pms = loader.loadClass("com.android.server.power.PowerManagerService");
         Class<?> group = loader.loadClass("com.android.server.power.PowerGroup");
         for (Method m : pms.getDeclaredMethods()) {
@@ -129,9 +150,10 @@ final class ServerSide {
                 boolean awake = HdmiAspect.findField(powerGroup.getClass(), "mWakefulness").getInt(powerGroup) == WAKEFULNESS_AWAKE;
                 if (armed && awake && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
                     tell(reason == REASON_TIMEOUT ? "timeout" : "power");
+                    note(Log.INFO, "screen off held back, reason " + reason);
                     return false;
                 }
-                module.log(Log.INFO, TAG, "TV connected, screen off let through, reason " + reason
+                note(Log.INFO, "TV connected, screen off let through, reason " + reason
                         + " armed=" + armed + " awake=" + awake);
                 return chain.proceed();
             });
@@ -151,7 +173,7 @@ final class ServerSide {
                 context.sendBroadcastAsUser(new Intent(ACTION).setPackage("com.android.systemui").putExtra("why", why)
                         .addFlags(Intent.FLAG_RECEIVER_FOREGROUND), UserHandle.getUserHandleForUid(0));
             } catch (Throwable t) {
-                module.log(Log.ERROR, TAG, "could not reach System UI", t);
+                note(Log.ERROR, "could not reach System UI: " + t);
             }
         });
     }

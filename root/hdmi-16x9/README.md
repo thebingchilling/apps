@@ -163,6 +163,18 @@ module logs it, and the check after switching turns 16:9 straight back off.
 If something ever did leave 16:9 saved, `adb shell wm size reset`
 fixes it, no root needed.
 
+## Checking what it did
+
+The module keeps its last 15 events (armed, power press held back, black
+screen on, why it was refused) in a setting, readable without a log viewer:
+
+```bash
+adb shell settings get global app_root_hdmi169_status
+```
+
+or `su -c settings get global app_root_hdmi169_status` in a root terminal on
+the phone.
+
 ## Limits
 
 - Samsung DeX, or a phone set to open its own desktop on HDMI, replaces
