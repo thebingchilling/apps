@@ -63,6 +63,7 @@ final class TvMode {
             @Override
             public void onReceive(Context c, Intent intent) {
                 String why = intent.getStringExtra("why");
+                module.log(Log.INFO, TAG, "asked for the black screen: " + why);
                 if ("power".equals(why) && black != null) {
                     hide();
                 } else {
@@ -181,12 +182,18 @@ final class TvMode {
     private void arm(boolean on) {
         if (armed != null && armed == on) return;
         armed = on;
+        module.log(Log.INFO, TAG, on ? "armed" : "disarmed");
         Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.bootCount(context) : null);
     }
 
     private void show() {
         try {
-            if (black != null || !connected || !samsung || busy() || locked()) return;
+            if (black != null) return;
+            if (!connected || !samsung || busy() || locked()) {
+                module.log(Log.INFO, TAG, "no black screen: connected=" + connected + " samsung=" + samsung
+                        + " busy=" + busy() + " locked=" + locked());
+                return;
+            }
             View view = new View(context) {
                 private float downX;
                 private float downY;

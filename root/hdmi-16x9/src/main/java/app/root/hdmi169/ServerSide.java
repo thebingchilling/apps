@@ -114,6 +114,7 @@ final class ServerSide {
 
     // On Samsung and in AOSP, both a power press and the screen timeout start here.
     private void hookDoze(ClassLoader loader) throws Exception {
+        module.log(Log.INFO, TAG, "system_server side loaded");
         Class<?> pms = loader.loadClass("com.android.server.power.PowerManagerService");
         Class<?> group = loader.loadClass("com.android.server.power.PowerGroup");
         for (Method m : pms.getDeclaredMethods()) {
@@ -130,7 +131,8 @@ final class ServerSide {
                     tell(reason == REASON_TIMEOUT ? "timeout" : "power");
                     return false;
                 }
-                module.log(Log.INFO, TAG, "TV connected, screen off let through, reason " + reason);
+                module.log(Log.INFO, TAG, "TV connected, screen off let through, reason " + reason
+                        + " armed=" + armed + " awake=" + awake);
                 return chain.proceed();
             });
             return;
