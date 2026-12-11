@@ -124,8 +124,8 @@ final class ServerSide {
                 start(chain.getThisObject());
                 int reason = (int) chain.getArg(2);
                 if (tv == Display.INVALID_DISPLAY) return chain.proceed();
-                Object group = chain.getArg(0);
-                boolean awake = HdmiAspect.findField(group.getClass(), "mWakefulness").getInt(group) == WAKEFULNESS_AWAKE;
+                Object powerGroup = chain.getArg(0);
+                boolean awake = HdmiAspect.findField(powerGroup.getClass(), "mWakefulness").getInt(powerGroup) == WAKEFULNESS_AWAKE;
                 if (armed && awake && (reason == REASON_TIMEOUT || reason == REASON_POWER_BUTTON)) {
                     tell(reason == REASON_TIMEOUT ? "timeout" : "power");
                     return false;
