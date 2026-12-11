@@ -212,7 +212,7 @@ public class HdmiAspect extends XposedModule {
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
-                // Saved, 16:9 would come back on a reboot, before root and this module do.
+                // Saved, 16:9 would come back at the next start, before root and this module do.
                 if ((applied.x + "," + applied.y).equals(Settings.Global.getString(settings, "display_size_forced"))) {
                     log(Log.ERROR, TAG, "16:9 was saved; switched back until the display is plugged in again");
                     plugged = false;
