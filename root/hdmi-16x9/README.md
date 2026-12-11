@@ -182,4 +182,5 @@ the phone.
 
 ## Tested on
 
-Not yet tested on a device.
+- Samsung, One UI 8.5 (Android 16), wired HDMI: 16:9 with Smart View's fit mode, and
+  the power button showing the black screen instead of locking (3.5).
