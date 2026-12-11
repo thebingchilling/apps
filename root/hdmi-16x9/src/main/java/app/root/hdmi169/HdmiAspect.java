@@ -34,6 +34,7 @@ public class HdmiAspect extends XposedModule {
 
     private HookHandle startHook;
     private DisplayManager displays;
+    private Handler main;
     private int tv = Display.INVALID_DISPLAY;
     private boolean plugged;
     private long startedAt;
@@ -109,7 +110,7 @@ public class HdmiAspect extends XposedModule {
             startedAt = SystemClock.uptimeMillis();
             Display already = externalDisplay();
             if (already != null) tv = already.getDisplayId();
-            Handler main = new Handler(Looper.getMainLooper());
+            main = new Handler(Looper.getMainLooper());
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
@@ -155,7 +156,10 @@ public class HdmiAspect extends XposedModule {
         try {
             if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) return;
             Display d = externalDisplay();
-            if (d == null) return;
+            if (d == null) {
+                if (tv != Display.INVALID_DISPLAY) main.postDelayed(() -> lost(context), UNPLUG_MS);
+                return;
+            }
             boolean fresh = tv == Display.INVALID_DISPLAY;
             tv = d.getDisplayId();
             if (!fresh) return;
@@ -197,19 +201,26 @@ public class HdmiAspect extends XposedModule {
             }
             boolean want = plugged;
             Object sem = samsungWindowManager();
+            boolean wide = isSixteenByNine(base) && !isSixteenByNine(initial);
 
             if (want) {
                 if (saved != null) return;
-                String before = base.equals(initial) ? RESET : base.x + "x" + base.y;
-                Point target = sixteenByNine(base, initial);
+                String before = base.equals(initial) || wide ? RESET : base.x + "x" + base.y;
+                Point target = sixteenByNine(wide ? initial : base, initial);
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + target.x + "x" + target.y);
                 if (sem == null || !samsungFit(context, sem, target)) setSize(wm, target);
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
+                // Saved, 16:9 would come back on a reboot, before root and this module do.
+                if ((applied.x + "," + applied.y).equals(Settings.Global.getString(settings, "display_size_forced"))) {
+                    log(Log.ERROR, TAG, "16:9 was saved; switched back until the display is plugged in again");
+                    plugged = false;
+                    update(context);
+                }
             } else if (saved != null) {
                 if (sem != null) samsungUnfit();
-                if (base.equals(parse(saved[1])) && (sem == null || !samsungRestore(sem, saved[0]))) {
+                if ((base.equals(parse(saved[1])) || wide) && (sem == null || !samsungRestore(sem, saved[0]))) {
                     if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
@@ -218,6 +229,12 @@ public class HdmiAspect extends XposedModule {
                 }
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 log(Log.INFO, TAG, "screen restored");
+            } else if (sem != null && fitOn() && displays.getDisplays().length == 1) {
+                samsungUnfit();
+                if (!samsungRestore(sem, RESET)) {
+                    wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
+                }
+                log(Log.INFO, TAG, "leftover fit mode cleared");
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not change the screen size", t);
@@ -248,6 +265,14 @@ public class HdmiAspect extends XposedModule {
             return true;
         } catch (Throwable t) {
             log(Log.WARN, TAG, "Samsung fit mode failed; using wm size", t);
+            return false;
+        }
+    }
+
+    private boolean fitOn() {
+        try {
+            return (boolean) displays.getClass().getMethod("semIsFitToActiveDisplay").invoke(displays);
+        } catch (Throwable t) {
             return false;
         }
     }
@@ -312,6 +337,10 @@ public class HdmiAspect extends XposedModule {
             }
         }
         return null;
+    }
+
+    private static boolean isSixteenByNine(Point p) {
+        return Math.abs(Math.max(p.x, p.y) * 9 - Math.min(p.x, p.y) * 16) <= 16;
     }
 
     private static Point sixteenByNine(Point from, Point initial) {

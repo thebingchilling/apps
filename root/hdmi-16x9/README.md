@@ -64,9 +64,11 @@ nothing changes. A TV that isn't 16:9 (an old 4:3 projector, say) still gets a
 
 ## Restoring
 
-It restores exactly the size the screen had before. If you change the size
-yourself while connected, it leaves yours alone. Wireless casting and
-virtual displays don't count as connected.
+It restores exactly the size the screen had before, never a 16:9 one: if the
+screen was already 16:9 when you plugged in (Smart View's own mode, say), it
+goes back to the phone's own size. If you change the size yourself while
+connected, it leaves yours alone, unless yours is 16:9 too. Wireless casting
+and virtual displays don't count as connected.
 
 ## Never sticks
 
@@ -84,14 +86,23 @@ survives a restart:
 - **Undone at shutdown.** When Android announces a shutdown or restart, the
   module switches 16:9 off.
 - **Undone at start.** If 16:9 is still on when the module loads, it's
-  switched off at once, and starting up never switches it on.
+  switched off at once, and starting up never switches it on. Samsung's fit
+  mode left on with no display connected is cleared too, at start and after
+  every unplug.
+- **Checked after switching.** Right after 16:9 goes on, the module reads
+  Android's saved size (`display_size_forced`). If 16:9 got saved anyway (a
+  Samsung call saving it by another route, or the save hook not loading), it
+  switches straight back and stays off until you plug in again; Vector's log
+  says `16:9 was saved`.
+- **Unplugging can't be missed.** If Android never reports the TV's display
+  as removed, any later display change that finds it gone counts as an unplug.
 
 A side effect: a size you change yourself while 16:9 is on isn't saved either,
 so it's lost at the next restart.
 
 If the save hook can't load (the phone's Android changed that method), the
-module logs it and the last two still apply; only a crash or forced restart
-while 16:9 is on could then leave it saved. Then `adb shell wm size reset`
+module logs it, and the check after switching turns 16:9 straight back off.
+If something ever did leave 16:9 saved, `adb shell wm size reset`
 fixes it, no root needed.
 
 ## Limits
