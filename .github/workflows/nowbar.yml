@@ -45,8 +45,8 @@ jobs:
           name: nowbar-apk
           path: nowbar/app/build/outputs/apk/release/app-release.apk
 
-      - name: Upload reports
-        if: failure()
+      - name: Upload reports (tests, lint)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: nowbar-reports
