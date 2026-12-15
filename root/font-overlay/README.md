@@ -1,0 +1,81 @@
+# Font Overlay
+
+Vector (LSPosed) module. Pick your own Latin, CJK and emoji fonts in its one
+screen, and the apps you tick in Vector use them in place of the system's.
+Anything your fonts don't have (other scripts, newer emoji, flags) still comes
+from the system fonts behind them.
+
+Built for general Android: it uses only the standard (AOSP) font code, with no
+brand's classes. Brand font families (One UI's and others) are matched by the
+font files they use, not by name.
+
+## Install
+
+1. Install `font-overlay.apk` from this repository's releases.
+2. Enable it in Vector and tick the apps that should get your fonts: System UI,
+   your launcher, Settings, and any others (or select all). Don't tick the root
+   tool, KernelSU, NeoZygisk or Vector.
+3. On Samsung, keep **Settings → Display → Font size and style → Font style** on
+   the default: a downloaded Samsung font style overrides the system fonts.
+
+## Use
+
+Open **Font Overlay** and choose a file for each slot you want:
+
+| Slot | What to pick |
+| --- | --- |
+| Latin | One font. A variable font (one with a weight axis, like a "Flex" font) covers every weight by itself. |
+| Latin Medium, Latin Bold | Optional static weights, used with the Latin font for 500 and 700. Leave them empty for a variable font. |
+| CJK | One font, `.ttf`, `.otf` or `.ttc` (first face). |
+| Emoji | Any font Android can draw: CBDT/CBLC, COLRv0, COLRv1 or plain outlines. Other formats (such as sbix) are tried, and kept if they draw. |
+
+Each file is checked with Android's own font code before it's saved: it must
+open, have the slot's characters, and actually draw. Fonts that only have SVG
+colour glyphs draw nothing on Android and are refused, as are WOFF files.
+
+Saved fonts are copied into Vector's module storage, so you can delete the
+files you picked. **Remove** puts a slot back to the system font.
+
+Changes reach each app the next time it starts. The module never restarts
+anything: restart the apps, or restart the phone yourself.
+
+## What it changes
+
+Nothing outside the ticked apps' memory: no files, props, settings or
+partitions are touched, no root command runs, and nothing keeps running. It
+holds no permissions.
+
+There are no method hooks. When a ticked app starts, it has already received
+the system font map, so the module rebuilds that map once in the app's memory:
+
+- Every system family gets your emoji and CJK fonts in front of its own
+  fallback chain, after the family's own first font (so digits keep coming from
+  the text font, and Greek and Cyrillic don't switch to the CJK font).
+- Families whose first font is the same as `sans-serif`'s (same files, same
+  width) get your Latin font in front as well. That covers `sans-serif`, all its
+  weight aliases and any brand family built on the same font. Condensed, serif
+  and monospace keep their own text font.
+- `Typeface.setSystemFontMap` then sets `DEFAULT`, `DEFAULT_BOLD`, `SANS_SERIF`
+  and the rest from the rebuilt map, as it does at every app start.
+
+It uses Android's hidden `Typeface.getSystemFontMap`/`setSystemFontMap` and
+`SystemFonts.buildSystemFallback`. Anything that fails is logged in Vector and
+the app keeps its stock fonts. Rebuilding the map reads the system font list
+once per app start.
+
+The app has one screen, and ships the libxposed `service` library, whose
+exported provider is how Vector hands the app its file storage (see rule 0 in
+[`root/README.md`](../README.md)).
+
+## Not covered
+
+- Apps you don't tick, and `system_server` (the module never scopes it).
+- WebView pages, and apps that bundle their own emoji (WhatsApp, Telegram and
+  the like).
+- Apps that set their own font for text: they get your emoji and CJK fonts as
+  fallback only.
+
+## Tested on
+
+Not yet tested on a device. Built for Android 16 (API 36) only until other
+versions are tested.

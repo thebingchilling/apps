@@ -68,7 +68,10 @@ and fewer files mean less that can go wrong on a device with no easy way back.
   - No permissions, no services, no receivers, no providers, no resources
     beyond what the manifest needs.
   - Plain Java with no dependencies (no Kotlin stdlib, no AndroidX); the
-    Xposed/libxposed API is `compileOnly`. Release builds use R8 with
+    Xposed/libxposed API is `compileOnly`.
+  - The one exception to both: a module whose job is files the user picks on
+    the phone may ship libxposed `service`, and with it the exported provider
+    Vector hands its file storage through. Nothing else rides along with it. Release builds use R8 with
     `minifyEnabled` and `shrinkResources`.
   - Don't opt in to Vector's hot reload.
 - Each module's README lists every change and hook it makes, and why.
