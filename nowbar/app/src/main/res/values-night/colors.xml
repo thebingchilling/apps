@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Dark mode: white text, so a dark shadow -->
+    <color name="nowbar_auto_shadow_subtle">#59000000</color>
+    <color name="nowbar_auto_shadow_strong">#8C000000</color>
+</resources>

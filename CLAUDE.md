@@ -29,5 +29,7 @@ GitHub Actions builds the apps; nothing is built locally for release.
 - Each app gets its own workflow (`.github/workflows/<app>.yml`, named `Build <app>`),
   triggered only by pushes to `main` that change that app's folder, plus a manual start.
   Never one shared workflow that builds everything.
+- Every successful build on `main` publishes a GitHub Release with the APK (`--latest=false`),
+  so each app's newest build is always on the Releases page. Keep that true for new apps.
 - Add each build workflow's name to the `workflows:` list in `cleanup.yml`.
 - When an app is finished, delete its workflow (its releases stay), so it no longer builds.

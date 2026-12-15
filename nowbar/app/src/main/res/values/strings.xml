@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Nowbar</string>
+    <string name="widget_description">Time, date, local weather and home time</string>
+    <string name="temp_placeholder">--°</string>
+    <string name="hi_lo">H %1$d°  L %2$d°</string>
+    <string name="cond_clear">Clear</string>
+    <string name="cond_partly_cloudy">Partly cloudy</string>
+    <string name="cond_cloudy">Cloudy</string>
+    <string name="cond_fog">Fog</string>
+    <string name="cond_drizzle">Drizzle</string>
+    <string name="cond_rain">Rain</string>
+    <string name="cond_snow">Snow</string>
+    <string name="cond_thunder">Thunderstorm</string>
+</resources>

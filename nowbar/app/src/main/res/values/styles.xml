@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!--
+        Widget text. Colours are also set at runtime (with the hierarchy's opacity levels);
+        shadows can only come from here. Shadow radius/offset are in px (~4-6dp on a 3x screen).
+    -->
+    <style name="Nowbar.Text" parent="">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:maxLines">1</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:fontFeatureSettings">tnum</item>
+        <item name="android:textColor">#FFFFFFFF</item>
+    </style>
+
+    <style name="Nowbar.Text.Off" />
+
+    <!-- White text, dark shadow: dark or mid-tone wallpapers -->
+    <style name="Nowbar.Text.Light" />
+    <style name="Nowbar.Text.Light.Subtle">
+        <item name="android:shadowColor">#59000000</item>
+        <item name="android:shadowRadius">12</item>
+        <item name="android:shadowDy">2</item>
+    </style>
+    <style name="Nowbar.Text.Light.Strong">
+        <item name="android:shadowColor">#8C000000</item>
+        <item name="android:shadowRadius">18</item>
+        <item name="android:shadowDy">3</item>
+    </style>
+
+    <!-- Black text, light shadow: light wallpapers -->
+    <style name="Nowbar.Text.Dark">
+        <item name="android:textColor">#FF1A1A1A</item>
+    </style>
+    <style name="Nowbar.Text.Dark.Subtle">
+        <item name="android:shadowColor">#40FFFFFF</item>
+        <item name="android:shadowRadius">8</item>
+        <item name="android:shadowDy">1</item>
+    </style>
+    <style name="Nowbar.Text.Dark.Strong">
+        <item name="android:shadowColor">#73FFFFFF</item>
+        <item name="android:shadowRadius">12</item>
+        <item name="android:shadowDy">1</item>
+    </style>
+
+    <!-- Black in light mode, white in dark mode: shadow colour follows (values-night) -->
+    <style name="Nowbar.Text.Auto" />
+    <style name="Nowbar.Text.Auto.Subtle">
+        <item name="android:shadowColor">@color/nowbar_auto_shadow_subtle</item>
+        <item name="android:shadowRadius">12</item>
+        <item name="android:shadowDy">2</item>
+    </style>
+    <style name="Nowbar.Text.Auto.Strong">
+        <item name="android:shadowColor">@color/nowbar_auto_shadow_strong</item>
+        <item name="android:shadowRadius">18</item>
+        <item name="android:shadowDy">3</item>
+    </style>
+
+    <!-- Settings: transparent window over the real wallpaper -->
+    <style name="Theme.Nowbar.Settings" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowShowWallpaper">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+    </style>
+</resources>
