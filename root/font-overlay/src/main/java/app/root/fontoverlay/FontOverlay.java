@@ -51,9 +51,9 @@ public class FontOverlay extends XposedModule {
                 return saved.contains(name);
             }
         };
-        FontFamily latin = Fonts.latin(source);
-        FontFamily emoji = Fonts.single(source, Fonts.EMOJI);
-        FontFamily cjk = Fonts.single(source, Fonts.CJK);
+        FontFamily latin = Fonts.load(source, Fonts.LATIN, Fonts.LATIN_BOLD);
+        FontFamily emoji = Fonts.load(source, Fonts.EMOJI, null);
+        FontFamily cjk = Fonts.load(source, Fonts.CJK, Fonts.CJK_BOLD);
         if (latin == null && emoji == null && cjk == null) return;
 
         Method getMap = Typeface.class.getDeclaredMethod("getSystemFontMap");

@@ -38,18 +38,21 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
 public class MainActivity extends Activity {
-    private record Slot(String name, String label, int weight, String probe, String sample, String missing) {
+    /** {@code standard} is set only on a Bold slot: the slot it belongs to. */
+    private record Slot(String name, String label, int weight, String probe, String sample, String missing,
+                        String standard) {
     }
 
+    private static final String LATIN_SAMPLE = "The quick brown fox 0123";
+    private static final String CJK_SAMPLE = "永 中文 日本語 한국어";
+    private static final String RETIRED_MEDIUM = "latin-medium";
+
     private static final Slot[] SLOTS = {
-            new Slot(Fonts.LATIN, "Latin (Regular, or one variable font)", 400, "A",
-                    "The quick brown fox 0123", "Latin letters"),
-            new Slot(Fonts.LATIN_MEDIUM, "Latin Medium (optional)", 500, "A",
-                    "The quick brown fox 0123", "Latin letters"),
-            new Slot(Fonts.LATIN_BOLD, "Latin Bold (optional)", 700, "A",
-                    "The quick brown fox 0123", "Latin letters"),
-            new Slot(Fonts.CJK, "CJK", 400, "永", "永 中文 日本語 한국어", "CJK characters"),
-            new Slot(Fonts.EMOJI, "Emoji", 400, "😀", "😀 👍🏽 ❤️ 🇯🇵 👩‍💻", "emoji"),
+            new Slot(Fonts.LATIN, "Latin (standard or Flex)", 400, "A", LATIN_SAMPLE, "Latin letters", null),
+            new Slot(Fonts.LATIN_BOLD, "Latin Bold (optional)", 700, "A", LATIN_SAMPLE, "Latin letters", Fonts.LATIN),
+            new Slot(Fonts.CJK, "CJK (standard or Flex)", 400, "永", CJK_SAMPLE, "CJK characters", null),
+            new Slot(Fonts.CJK_BOLD, "CJK Bold (optional)", 700, "永", CJK_SAMPLE, "CJK characters", Fonts.CJK),
+            new Slot(Fonts.EMOJI, "Emoji", 400, "😀", "😀 👍🏽 ❤️ 🇯🇵 👩‍💻", "emoji", null),
     };
 
     private static boolean sListening;
@@ -163,30 +166,46 @@ public class MainActivity extends Activity {
         } else {
             try {
                 saved.addAll(Arrays.asList(service.listRemoteFiles()));
+                if (saved.remove(RETIRED_MEDIUM)) service.deleteRemoteFile(RETIRED_MEDIUM);
                 status.setText("Connected to Vector.");
             } catch (RuntimeException e) {
                 status.setText("Vector didn't answer: " + e.getMessage());
             }
         }
+        Set<String> flex = new HashSet<>();
         for (int i = 0; i < SLOTS.length; i++) {
-            boolean has = saved.contains(SLOTS[i].name());
-            states[i].setText(has ? "Saved" : "Not set: the system font is used");
-            samples[i].setTypeface(has ? savedTypeface(service, SLOTS[i]) : Typeface.DEFAULT);
+            Slot slot = SLOTS[i];
+            boolean has = saved.contains(slot.name());
+            Font font = has ? savedFont(service, slot) : null;
+            if (font != null && slot.standard() == null && Fonts.flex(font) != null) flex.add(slot.name());
+            states[i].setText(state(slot, has, saved, flex));
+            samples[i].setTypeface(font == null ? Typeface.DEFAULT
+                    : new Typeface.CustomFallbackBuilder(new FontFamily.Builder(font).build())
+                    .setSystemFallback("sans-serif").build());
             chooses[i].setEnabled(service != null && !busy);
             removes[i].setEnabled(service != null && has && !busy);
         }
-        if (!saved.contains(Fonts.LATIN) && (saved.contains(Fonts.LATIN_MEDIUM) || saved.contains(Fonts.LATIN_BOLD))) {
-            states[0].setText("Not set: Medium and Bold are only used with a Regular font");
-        }
     }
 
-    private Typeface savedTypeface(XposedService service, Slot slot) {
+    private static String state(Slot slot, boolean has, Set<String> saved, Set<String> flex) {
+        if (slot.standard() == null) {
+            if (!has) return "Not set: the system font is used";
+            return flex.contains(slot.name()) ? "Saved. Flex: it covers every weight itself" : "Saved";
+        }
+        if (flex.contains(slot.standard())) {
+            return has ? "Saved, but not used: the standard font is Flex" : "Not needed: the standard font is Flex";
+        }
+        if (!saved.contains(slot.standard())) {
+            return has ? "Saved, but only used with a standard font" : "Not set";
+        }
+        return has ? "Saved" : "Not set: bold is drawn from the standard font";
+    }
+
+    private static Font savedFont(XposedService service, Slot slot) {
         try {
-            Font font = Fonts.font(service.openRemoteFile(slot.name()), slot.weight());
-            return new Typeface.CustomFallbackBuilder(Fonts.family(font, null, null))
-                    .setSystemFallback("sans-serif").build();
+            return Fonts.font(service.openRemoteFile(slot.name()), slot.weight());
         } catch (IOException | RuntimeException e) {
-            return Typeface.DEFAULT;
+            return null;
         }
     }
 

@@ -1,7 +1,8 @@
 # Font Overlay
 
 Vector (LSPosed) module. Pick your own Latin, CJK and emoji fonts in its one
-screen, and the apps you tick in Vector use them in place of the system's.
+screen (Latin and CJK each as a standard font with an optional bold, or one
+Flex font), and the apps you tick in Vector use them in place of the system's.
 Anything your fonts don't have (other scripts, newer emoji, flags) still comes
 from the system fonts behind them.
 
@@ -24,9 +25,10 @@ Open **Font Overlay** and choose a file for each slot you want:
 
 | Slot | What to pick |
 | --- | --- |
-| Latin | One font. A variable font (one with a weight axis, like a "Flex" font) covers every weight by itself. |
-| Latin Medium, Latin Bold | Optional static weights, used with the Latin font for 500 and 700. Leave them empty for a variable font. |
-| CJK | One font, `.ttf`, `.otf` or `.ttc` (first face). |
+| Latin | The standard font, or a Flex (variable) font. A Flex font has its own weight axis and covers every weight, bold included. |
+| Latin Bold | Optional. Used for bold text with a standard (non-Flex) Latin font; without it, bold is drawn from the standard font. Not used with a Flex font. |
+| CJK | The standard font, or a Flex font, `.ttf`, `.otf` or `.ttc` (first face). |
+| CJK Bold | Optional, the same way as Latin Bold. |
 | Emoji | Any font Android can draw: CBDT/CBLC, COLRv0, COLRv1 or plain outlines. Other formats (such as sbix) are tried, and kept if they draw. |
 
 Each file is checked with Android's own font code before it's saved: it must

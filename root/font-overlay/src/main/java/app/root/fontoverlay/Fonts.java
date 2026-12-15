@@ -9,9 +9,9 @@ import java.io.IOException;
 /** The saved font files, and how both the app and the hooks turn them into families. */
 final class Fonts {
     static final String LATIN = "latin";
-    static final String LATIN_MEDIUM = "latin-medium";
     static final String LATIN_BOLD = "latin-bold";
     static final String CJK = "cjk";
+    static final String CJK_BOLD = "cjk-bold";
     static final String EMOJI = "emoji";
 
     interface Source {
@@ -29,27 +29,18 @@ final class Fonts {
         }
     }
 
-    /** One font gets its weights from its own wght axis when it has one; Medium and Bold files are used as they are. */
-    static FontFamily family(Font regular, Font medium, Font bold) {
-        if (medium == null && bold == null) {
-            FontFamily variable = new FontFamily.Builder(regular).buildVariableFamily();
-            if (variable != null) return variable;
-        }
+    /** A Flex font has a weight axis and covers every weight itself, so it needs no bold file. */
+    static FontFamily flex(Font standard) {
+        return new FontFamily.Builder(standard).buildVariableFamily();
+    }
+
+    static FontFamily load(Source source, String standard, String bold) throws IOException {
+        if (!source.has(standard)) return null;
+        Font regular = font(source.open(standard), 400);
+        FontFamily flex = flex(regular);
+        if (flex != null) return flex;
         FontFamily.Builder builder = new FontFamily.Builder(regular);
-        if (medium != null) builder.addFont(medium);
-        if (bold != null) builder.addFont(bold);
+        if (bold != null && source.has(bold)) builder.addFont(font(source.open(bold), 700));
         return builder.build();
-    }
-
-    static FontFamily latin(Source source) throws IOException {
-        if (!source.has(LATIN)) return null;
-        return family(font(source.open(LATIN), 400),
-                source.has(LATIN_MEDIUM) ? font(source.open(LATIN_MEDIUM), 500) : null,
-                source.has(LATIN_BOLD) ? font(source.open(LATIN_BOLD), 700) : null);
-    }
-
-    static FontFamily single(Source source, String name) throws IOException {
-        if (!source.has(name)) return null;
-        return family(font(source.open(name), 400), null, null);
     }
 }
