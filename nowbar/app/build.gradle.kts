@@ -22,8 +22,8 @@ android {
     }
 
     signingConfigs {
-        // A fixed, committed debug key (not secret) so APKs from different CI runs
-        // share a signature and update in place instead of needing an uninstall.
+        // A fixed, committed key (not secret) so APKs from different CI runs share a
+        // signature and update in place. Personal use only: not for a store release.
         getByName("debug") {
             storeFile = file("debug.keystore")
             storePassword = "android"
@@ -34,6 +34,13 @@ android {
 
     buildTypes {
         debug {
+            signingConfig = signingConfigs.getByName("debug")
+        }
+        // What CI ships: shrunk, optimised, not debuggable (Compose is much faster than in debug).
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
             signingConfig = signingConfigs.getByName("debug")
         }
     }

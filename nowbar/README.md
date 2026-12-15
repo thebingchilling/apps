@@ -18,12 +18,13 @@ There is no app to open and no launcher icon. You only see the widget and its se
 - Every push that changes `nowbar/` runs [`.github/workflows/nowbar.yml`](../.github/workflows/nowbar.yml).
   It runs the unit tests and lint, then builds the APK.
 - To get the APK, open the workflow run on GitHub and download **`nowbar-apk`** from *Artifacts*.
-  Unzip it and install `app-debug.apk` on the phone (allow installs from your browser or file manager).
+  Unzip it and install `app-release.apk` on the phone (allow installs from your browser or file manager).
 - You can also start a build by hand with *Actions → nowbar → Run workflow*.
-- Each APK installs over the previous one. The build is signed with a committed debug key
-  (`app/debug.keystore`, password `android`). It isn't a secret and is not meant for a store release.
+- Each APK installs over the previous one. The build is shrunk and not debuggable, and is signed with a
+  committed key (`app/debug.keystore`, password `android`). The key isn't a secret, and the build is not
+  meant for a store release.
 
-To run the build yourself you'd need JDK 17 and the Android SDK: `./gradlew assembleDebug`.
+To run the build yourself you'd need JDK 17 and the Android SDK: `./gradlew assembleRelease`.
 
 ## Using it
 

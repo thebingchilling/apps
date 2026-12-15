@@ -25,12 +25,6 @@ object SettingsStore {
     fun delete(context: Context, widgetId: Int) =
         context.prefs(FILE).edit { remove(key(widgetId)) }
 
-    fun move(context: Context, from: Int, to: Int) {
-        val p = context.prefs(FILE)
-        val json = p.getString(key(from), null) ?: return
-        p.edit { putString(key(to), json); remove(key(from)) }
-    }
-
     private fun key(id: Int) = "w.$id"
 }
 

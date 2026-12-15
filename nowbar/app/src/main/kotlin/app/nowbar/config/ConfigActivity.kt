@@ -89,7 +89,8 @@ class ConfigActivity : ComponentActivity() {
         enableEdgeToEdge()
         val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        val ours = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider?.packageName == packageName
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || !ours) {
             finish()
             return
         }
@@ -113,7 +114,6 @@ class ConfigActivity : ComponentActivity() {
         super.onStop()
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-            LocationTracker.start(this)
             Scheduler.ensureBackup(this)
             Scheduler.refreshNow(this, "settings")
         }

@@ -5,10 +5,10 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import app.nowbar.core.ForecastResolver
 import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationTracker
 import app.nowbar.data.SettingsStore
+import app.nowbar.data.TravelStore
 import app.nowbar.work.Scheduler
 
 /**
@@ -20,11 +20,13 @@ class NowbarWidgetProvider : AppWidgetProvider() {
     override fun onUpdate(context: Context, mgr: AppWidgetManager, ids: IntArray) {
         ids.forEach { WidgetUpdater.update(context, mgr, it) }
         Scheduler.ensureBackup(context)
-        // Watchdog: if nothing has refreshed for over an hour, ask for one.
-        val newest = ids.mapNotNull {
+        // Watchdog: refresh only if the backup timer has clearly been missed (e.g. app was asleep).
+        val oldest = ids.mapNotNull {
             ForecastCache.load(context, WidgetUpdater.settings(context, it).locationKey)?.fetchedAtMs
         }.minOrNull()
-        if (newest == null || System.currentTimeMillis() - newest > ForecastResolver.HOUR_MS) {
+        val intervalMin = TravelStore.backupIntervalMin(context).takeIf { it > 0 } ?: 60L
+        val limitMs = (intervalMin + 30) * 60_000L
+        if (oldest == null || System.currentTimeMillis() - oldest > limitMs) {
             Scheduler.refreshNow(context, "watchdog")
         }
     }
@@ -46,10 +48,6 @@ class NowbarWidgetProvider : AppWidgetProvider() {
 
     override fun onDeleted(context: Context, ids: IntArray) {
         ids.forEach { SettingsStore.delete(context, it) }
-    }
-
-    override fun onRestored(context: Context, oldIds: IntArray, newIds: IntArray) {
-        oldIds.zip(newIds).forEach { (from, to) -> SettingsStore.move(context, from, to) }
     }
 
     override fun onReceive(context: Context, intent: Intent) {

@@ -122,7 +122,10 @@ object WidgetRenderer {
         val city = if (!s.showCity) null else {
             if (s.locationMode == LocationMode.FIXED) s.fixedPlace?.name ?: forecast?.place else forecast?.place
         }?.takeIf { it.isNotBlank() }
-        val hiLo = if (s.showHiLo && reading.quality != Quality.MISSING &&
+        val fetchedToday = forecast != null &&
+            Instant.ofEpochMilli(forecast.fetchedAtMs).atZone(ZoneId.systemDefault()).toLocalDate() ==
+            Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
+        val hiLo = if (s.showHiLo && fetchedToday && reading.quality != Quality.MISSING &&
             forecast?.todayMaxC != null && forecast.todayMinC != null
         ) {
             context.getString(

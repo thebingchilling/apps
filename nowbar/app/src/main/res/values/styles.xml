@@ -4,7 +4,7 @@
         Widget text. Colours are also set at runtime (with the hierarchy's opacity levels);
         shadows can only come from here. Shadow radius/offset are in px (~4-6dp on a 3x screen).
     -->
-    <style name="Nowbar.Text">
+    <style name="Nowbar.Text" parent="">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
         <item name="android:maxLines">1</item>

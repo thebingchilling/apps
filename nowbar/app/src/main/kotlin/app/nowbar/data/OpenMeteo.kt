@@ -19,7 +19,7 @@ object OpenMeteo {
     fun forecast(lat: Double, lon: Double, place: String?, nowMs: Long): Forecast {
         val url = String.format(
             Locale.ROOT,
-            "%s?latitude=%.4f&longitude=%.4f" +
+            "%s?latitude=%.2f&longitude=%.2f" + // ~1 km: enough for weather, less precise for privacy
                 "&current=temperature_2m,weather_code,is_day" +
                 "&hourly=temperature_2m,weather_code,is_day" +
                 "&daily=temperature_2m_max,temperature_2m_min" +
