@@ -21,7 +21,7 @@ class NowbarWidgetProvider : AppWidgetProvider() {
         ids.forEach { WidgetUpdater.update(context, mgr, it) }
         Scheduler.ensureBackup(context)
         // Watchdog: refresh only if the backup timer has clearly been missed (e.g. app was asleep).
-        val oldest = ids.mapNotNull {
+        val oldest = ids.toList().mapNotNull {
             ForecastCache.load(context, WidgetUpdater.settings(context, it).locationKey)?.fetchedAtMs
         }.minOrNull()
         val intervalMin = TravelStore.backupIntervalMin(context).takeIf { it > 0 } ?: 60L
