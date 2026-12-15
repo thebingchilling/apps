@@ -129,7 +129,19 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
 - Weather: Open-Meteo forecast and geocoding APIs. Place names come from Android's `Geocoder`.
 - Built only on GitHub Actions (no local SDK).
 
+## Privacy
+
+- Location is approximate (coarse) and rounded to ~1 km (2 decimals) before going to Open-Meteo.
+- Nothing is backed up or transferred to another device (`allowBackup=false` plus data-extraction
+  rules that exclude everything).
+- Settings only open for this app's own widget ids.
+
 ## Not done / later
+
+- **Toolchain upgrade:** AGP 9, Kotlin 2.5, current AndroidX, and targetSdk 38 (lint's remaining
+  warnings). Held at AGP 8.13 / targetSdk 36 on purpose: AGP 9 is a migration, not a bump.
+- **Refresh broadcast:** the widget provider must be exported, so another app could send it
+  "refresh". The worst case is one extra weather fetch, deduplicated, so this is accepted.
 
 - Real-device testing on One UI 8.5: resizing, dark mode, whether the launcher shows
   "Settings" on long-press, and Samsung background limits.
