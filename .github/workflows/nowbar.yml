@@ -1,5 +1,6 @@
 # Builds the Nowbar widget. There is no local Android SDK: this is the only build.
-# Download the APK from the run's "Artifacts" section and install it on the phone.
+# Every successful build on main publishes a GitHub Release with the APK attached
+# (tag nowbar-v0.1.<run number>, matching the app's versionName).
 name: nowbar
 
 on:
@@ -14,7 +15,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write # to publish releases
 
 concurrency:
   group: nowbar-${{ github.ref }}
@@ -44,6 +45,19 @@ jobs:
         with:
           name: nowbar-apk
           path: nowbar/app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish release
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="0.1.${GITHUB_RUN_NUMBER}"
+          apk="nowbar-${version}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$apk"
+          gh release create "nowbar-v${version}" "$apk" \
+            --target "$GITHUB_SHA" \
+            --title "Nowbar ${version}" \
+            --notes "$(git log -1 --pretty=%B "$GITHUB_SHA")"
 
       - name: Upload reports (tests, lint)
         if: always()
