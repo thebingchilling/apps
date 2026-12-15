@@ -1,0 +1,48 @@
+# Builds the Nowbar widget. There is no local Android SDK: this is the only build.
+# Download the APK from the run's "Artifacts" section and install it on the phone.
+name: nowbar
+
+on:
+  push:
+    paths:
+      - "nowbar/**"
+      - ".github/workflows/nowbar.yml"
+  pull_request:
+    paths:
+      - "nowbar/**"
+      - ".github/workflows/nowbar.yml"
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: nowbar
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      - name: Test, lint and build
+        run: ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: nowbar-apk
+          path: nowbar/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nowbar-reports
+          path: |
+            nowbar/app/build/reports/
+            nowbar/app/build/test-results/
