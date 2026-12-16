@@ -30,6 +30,7 @@ data class WidgetSettings(
     val showCity: Boolean = true,
     val homeEnabled: Boolean = false,
     val homeZoneId: String? = null,
+    val homeLabel: String = "",
     val hideHomeWhenSame: Boolean = true,
     val textColor: TextColorMode = TextColorMode.AUTO,
     val shadow: ShadowStrength = ShadowStrength.SUBTLE,
@@ -53,6 +54,7 @@ data class WidgetSettings(
         put("showCity", showCity)
         put("homeEnabled", homeEnabled)
         homeZoneId?.let { put("homeZoneId", it) }
+        put("homeLabel", homeLabel)
         put("hideHomeWhenSame", hideHomeWhenSame)
         put("textColor", textColor.name)
         put("shadow", shadow.name)
@@ -83,6 +85,7 @@ data class WidgetSettings(
                 showCity = o.optBoolean("showCity", d.showCity),
                 homeEnabled = o.optBoolean("homeEnabled", d.homeEnabled),
                 homeZoneId = if (o.has("homeZoneId")) o.getString("homeZoneId") else null,
+                homeLabel = o.optString("homeLabel", d.homeLabel),
                 hideHomeWhenSame = o.optBoolean("hideHomeWhenSame", d.hideHomeWhenSame),
                 textColor = o.enum("textColor", d.textColor),
                 shadow = o.enum("shadow", d.shadow),

@@ -1,14 +1,14 @@
 # nowbar
 
 A one-row home-screen widget for Android 12+, in your phone's own font. A large clock sits over a
-small date, with your home timezone's time and day beside it after a bar; on the right are a
-large temperature and weather icon over the place on two lines. It sits directly on the wallpaper, like
+small full date and, under that, a mini clock for your home timezone; on the right are a large
+temperature and weather icon over the place on two lines. It sits directly on the wallpaper, like
 At a Glance.
 
 ```
 14:32                                ☁ 7°
-Tue, 15 Dec | 09:32 Tue       Headingley
-                                    Leeds
+Tuesday, 15 December 2026      Headingley
+⌂ 09:32 Tue  New York               Leeds
 ```
 
 There is no app to open and no launcher icon. You only see the widget and its settings.

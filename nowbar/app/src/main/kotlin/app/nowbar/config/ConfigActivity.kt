@@ -181,6 +181,13 @@ private fun SettingsScreen(widgetId: Int, resumeTick: Int, onDone: () -> Unit) {
                 Toggle("Show home time", s.homeEnabled) { s = s.copy(homeEnabled = it) }
                 if (s.homeEnabled) {
                     Action("Time zone", s.homeZoneId?.let { zoneLabel(it) } ?: "Choose…") { dialog = "zone" }
+                    OutlinedTextField(
+                        value = s.homeLabel,
+                        onValueChange = { s = s.copy(homeLabel = it) },
+                        label = { Text("Label (blank = city)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                    )
                     Toggle("Hide when I'm in the same time zone", s.hideHomeWhenSame) {
                         s = s.copy(hideHomeWhenSame = it)
                     }

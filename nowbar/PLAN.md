@@ -18,8 +18,8 @@ item on the same row.
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  14:32                                                  ☁ 7°   │
-│  Tue, 15 Dec | 09:32 Tue                          Headingley   │
-│                                                        Leeds   │
+│  Tuesday, 15 December 2026                        Headingley   │
+│  ⌂ 09:32 Tue  New York                                 Leeds   │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -32,7 +32,7 @@ Only one-row sizes exist: 4×1, and wider (5×1 and up). The widget can't be mad
 | 1 | Time | T | Light 300, opsz 72 | 100% |
 | 2 | Temperature and icon | ⅔T | Regular 400, opsz 48 | 100% |
 | 3 | Date, place | 0.4T (min 12sp) | Medium 500, opsz 14 | 80% |
-| 4 | Home time (time and day) | same as 3 | Medium 500, opsz 14 | 70%, bar 45% |
+| 4 | Home time and label | same as 3 | Medium 500, opsz 14 | 70% |
 
 The sizes step T, ⅔T, 0.4T. The small rows are kept large enough to read at a glance; rows two
 and three share one size, so the text on each row matches; the home time steps down by opacity
@@ -54,11 +54,10 @@ TalkBack still reads it.
   the clock moves left by the digits' side bearing so its edge lines up with the date's.
 - A small row with a non-Latin script (CJK, Cyrillic, Thai…) is budgeted 0.25 em taller,
   because Android grows the line to fit the fallback font.
-- The weather icon is 0.9× the temperature size, so its drawn area matches the cap height, with
-  a gap of 0.2× that size.
-- Home time is compact: just its time and day, on the date's row after a `|` with 0.4× the small
-  size either side. With home time on, the date is fixed to its short form ("Tue, 15 Dec", then
-  "15/12/26") whatever the date setting, so the row stays short. No icon, no label.
+- Icons are 0.9× their text size, so their drawn area matches the cap height, with a gap of
+  0.2× (weather) or 0.3× (home) the text size.
+- The home row is the home icon, the time and day there, and a label: the timezone's city
+  ("New York") unless one is set.
 - Numbers are tabular (`tnum`). Seconds, if on, are 0.4T on the time's baseline.
 - One RemoteViews is built for each size the launcher reports, each with its own scale.
 
@@ -66,20 +65,21 @@ Typical results (from `TypeScale`):
 
 | Size | ~dp | T | Shows |
 |---|---|---|---|
-| 4×1 | 290×80 | 32 | small text 12.8sp; date and home time, both place lines |
+| 4×1 | 290×80 | 32 | small text 12.8sp; all three rows, full date, home label, both place lines |
 | 5×1 | 360×96 | 38 | small text 15.2sp; same |
 
 The place is shown in detail on two lines, specific over general: district over city
 ("Headingley" / "Leeds") for where you are, or place over region for a fixed place. The first
-line shares the date's row, the second sits under it. A place that doesn't fit is cut with "…".
+line shares the date's row, the second the home time's. A place that doesn't fit is cut with "…".
 
 **Drop order when space runs out.** The time is never cut.
 1. Shorter date, down to Medium ("Tue, 15 Dec")
-2. Place on one line ("Leeds")
-3. Numeric date ("15/12/26")
-4. Home time
-5. Place
-6. Date
+2. Home label
+3. Place on one line ("Leeds")
+4. Numeric date ("15/12/26")
+5. Home time
+6. Place
+7. Date
 
 To keep all three rows, T first shrinks by 2sp down to 80% of its starting size. Past that, rows
 drop in the order above, and only then does T shrink further, down to 20sp. A larger system font
@@ -132,7 +132,7 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
 - **Time:** System / 12h / 24h, seconds
 - **Date:** Full / Long / Medium / Short / Custom pattern / Off
 - **Weather:** where I am / fixed place (city search), °C / °F, place name
-- **Home time:** on/off, timezone, hide when in the same timezone
+- **Home time:** on/off, timezone, label, hide when in the same timezone
 - **Look:** text colour, shadow, text size
 - **Status rows:** location access, and the Samsung battery restriction if it applies
 

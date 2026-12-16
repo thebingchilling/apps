@@ -10,7 +10,6 @@
     <string name="todo_mark_done">Mark done</string>
     <string name="todo_mark_open">Mark not done</string>
     <string name="temp_placeholder">--°</string>
-    <string name="home_divider" translatable="false">|</string>
     <string name="cond_clear">Clear</string>
     <string name="cond_partly_cloudy">Partly cloudy</string>
     <string name="cond_cloudy">Cloudy</string>

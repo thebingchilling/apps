@@ -100,26 +100,6 @@
             android:textSize="12.8sp" />
 
         <TextView
-            android:id="@+id/home_divider"
-            style="@style/Nowbar.Text.Dark.Subtle"
-            android:layout_marginStart="5.1dp"
-            android:layout_marginEnd="5.1dp"
-            android:fontVariationSettings="'wght' 500, 'opsz' 14"
-            android:importantForAccessibility="no"
-            android:text="@string/home_divider"
-            android:textSize="12.8sp"
-            android:visibility="gone" />
-
-        <TextClock
-            android:id="@+id/home_time"
-            style="@style/Nowbar.Text.Dark.Subtle"
-            android:fontVariationSettings="'wght' 500, 'opsz' 14"
-            android:format12Hour="h:mm EEE"
-            android:format24Hour="HH:mm EEE"
-            android:textSize="12.8sp"
-            android:visibility="gone" />
-
-        <TextView
             android:id="@+id/place"
             style="@style/Nowbar.Text.Dark.Subtle"
             android:layout_width="0dp"
@@ -132,14 +112,59 @@
             android:visibility="gone" />
     </LinearLayout>
 
-    <TextView
-        android:id="@+id/place_detail"
-        style="@style/Nowbar.Text.Dark.Subtle"
+    <LinearLayout
+        android:id="@+id/row_bottom"
         android:layout_width="match_parent"
+        android:layout_height="wrap_content"
         android:layout_marginTop="0.8dp"
-        android:ellipsize="end"
-        android:fontVariationSettings="'wght' 500, 'opsz' 14"
-        android:gravity="end"
-        android:textSize="12.8sp"
-        android:visibility="gone" />
+        android:baselineAligned="true"
+        android:orientation="horizontal">
+
+        <LinearLayout
+            android:id="@+id/home_group"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:baselineAlignedChildIndex="1"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <ImageView
+                android:id="@+id/home_icon"
+                android:layout_width="11.5dp"
+                android:layout_height="11.5dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginEnd="3.8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_home" />
+
+            <TextClock
+                android:id="@+id/home_time"
+                style="@style/Nowbar.Text.Dark.Subtle"
+                android:fontVariationSettings="'wght' 500, 'opsz' 14"
+                android:format12Hour="h:mm EEE"
+                android:format24Hour="HH:mm EEE"
+                android:textSize="12.8sp" />
+
+            <TextView
+                android:id="@+id/home_label"
+                style="@style/Nowbar.Text.Dark.Subtle"
+                android:layout_marginStart="3.8dp"
+                android:ellipsize="end"
+                android:fontVariationSettings="'wght' 500, 'opsz' 14"
+                android:textSize="12.8sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/place_detail"
+            style="@style/Nowbar.Text.Dark.Subtle"
+            android:layout_width="0dp"
+            android:layout_marginStart="10.6dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontVariationSettings="'wght' 500, 'opsz' 14"
+            android:gravity="end"
+            android:textSize="12.8sp"
+            android:visibility="gone" />
+    </LinearLayout>
 </LinearLayout>
