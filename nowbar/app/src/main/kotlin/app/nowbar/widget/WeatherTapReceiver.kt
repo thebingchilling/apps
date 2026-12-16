@@ -14,7 +14,10 @@ class WeatherTapReceiver : BroadcastReceiver() {
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         // With TalkBack a double tap is one activation, so asking for two would be asking for four.
         val touchExploration = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
-        if (touchExploration || isSecondTap(context, id)) Scheduler.refreshNow(context, "double tap")
+        if (touchExploration || isSecondTap(context, id)) {
+            if (RefreshIndicator.start(context)) WidgetUpdater.updateAll(context)
+            Scheduler.refreshNow(context, "double tap")
+        }
     }
 
     // RemoteViews report single clicks only; stored, as each tap may start a fresh process.

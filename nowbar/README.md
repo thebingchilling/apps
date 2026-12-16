@@ -1,14 +1,14 @@
 # nowbar
 
 A one-row home-screen widget for Android 12+, in your phone's own font. A large clock sits over a
-small date and, under that, a mini clock for your home timezone; on the right are a large
-temperature and weather icon over the place on two lines. It sits directly on the wallpaper, like
+small date, with your home timezone's time and day beside it after a bar; on the right are a
+large temperature and weather icon over the place on two lines. It sits directly on the wallpaper, like
 At a Glance.
 
 ```
 14:32                                ☁ 7°
-Tuesday, 15 December 2026      Headingley
-⌂ 09:32 Tue  New York               Leeds
+Tue, 15 Dec | 09:32 Tue       Headingley
+                                    Leeds
 ```
 
 There is no app to open and no launcher icon. You only see the widget and its settings.
@@ -34,7 +34,18 @@ There is no app to open and no launcher icon. You only see the widget and its se
    settings). Nothing else opens them.
 
 Taps are ignored, except a **double tap on the weather**, which gets a fresh location and
-refreshes the temperature. With TalkBack on, one activation of the weather is enough.
+refreshes the temperature. A spinner replaces the weather icon until it's done (offline, the
+refresh waits for the network and no spinner shows). With TalkBack on, one activation of the
+weather is enough.
+
+Where the data comes from:
+- **Location:** Android's network location (cell towers and Wi-Fi, never GPS), through Google
+  Play services' fused provider at low-power priority; without Play services, Android's own
+  network and passive providers. Rounded to about 1 km before it leaves the phone.
+- **Place name:** Android's built-in `Geocoder`, on the phone.
+- **Weather:** [Open-Meteo](https://open-meteo.com), a free forecast API with no account or key.
+  One small request fetches the next 12 hours; the widget then steps through them hourly.
+  Fixed places are found with Open-Meteo's geocoding search.
 
 It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
 with the size, and the least important parts drop out first when space runs short.
@@ -46,9 +57,11 @@ the wallpaper. Each widget is its own list.
 
 - Tap a task's circle to tick it off; ticked tasks are struck through, dimmed and moved to the
   bottom.
-- Tap a task itself for a small menu beside it: **Edit** or **Delete**.
-- Tap **+** for a single field: type a task and press Enter to add it, and the field stays open for
-  the next one. Tap outside or Back to close.
+- Tap a task itself to edit it in a bar above the keyboard, with a **delete** and a **save**
+  button.
+- Tap **+** for the same bar, empty: type a task and press Enter to add it, and the bar stays
+  open for the next one. Tap outside or Back to close.
+- A long list scrolls, with a thin scrollbar that only shows when it doesn't all fit.
 - Long-press → **Settings**: rename the list, and **Clear completed**.
 
 Kept small on purpose: no reminders, dates, sorting, multiple lists per widget or themes.

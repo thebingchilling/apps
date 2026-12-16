@@ -26,7 +26,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) = TodoStore.delete(context, ids)
 }
 
-// A collection has one click template, and only an activity can open the menu; this one has no window.
+// A collection has one click template, and only an activity can open the edit bar; this one has no window.
 class TodoTapActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -37,7 +37,7 @@ class TodoTapActivity : Activity() {
                 TodoStore.save(this, id, TodoStore.load(this, id).toggled(task))
                 TodoRenderer.update(this, AppWidgetManager.getInstance(this), id)
             } else {
-                startActivity(TodoActivity.menuIntent(this, id, task, intent.sourceBounds))
+                startActivity(TodoActivity.editIntent(this, id, task))
             }
         }
         finish()

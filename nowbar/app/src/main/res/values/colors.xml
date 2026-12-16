@@ -3,4 +3,5 @@
     <!-- Light mode: black text, so a light shadow -->
     <color name="nowbar_auto_shadow_subtle">#40FFFFFF</color>
     <color name="nowbar_auto_shadow_strong">#73FFFFFF</color>
+    <color name="todo_thumb_auto">#801A1A1A</color>
 </resources>

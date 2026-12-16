@@ -2,6 +2,7 @@ package app.nowbar.widget
 
 import android.app.PendingIntent
 import android.content.Context
+import android.content.res.ColorStateList
 import android.text.format.DateFormat
 import android.util.SizeF
 import android.util.TypedValue
@@ -35,6 +36,9 @@ object WidgetRenderer {
     private const val ALPHA_L2 = 1.0f
     private const val ALPHA_L3 = 0.8f
     private const val ALPHA_L4 = 0.7f
+    private const val ALPHA_DIVIDER = 0.45f
+
+    private val HOME_DATE_SKELETONS = listOf("EEEdMMM", "yyMMdd")
 
     private const val WHITE = 0xFFFFFFFF.toInt()
     private const val BLACK = 0xFF1A1A1A.toInt()
@@ -56,7 +60,6 @@ object WidgetRenderer {
         val homePattern12: String,
         val homePattern24: String,
         val homeSample: String?,
-        val homeLabel: String?,
     )
 
     fun build(context: Context, widgetId: Int, settings: WidgetSettings, sizes: List<SizeF>): RemoteViews {
@@ -71,15 +74,23 @@ object WidgetRenderer {
         val dayTone = Contrast.pickTone(s.textColor, sample, nightMode = false)
         val nightTone = Contrast.pickTone(s.textColor, sample, nightMode = true)
 
-        val skeletons = when (s.dateStyle) {
+        val homeZone = s.homeZoneId?.takeIf { s.homeEnabled }?.let { id ->
+            runCatching { ZoneId.of(id) }.getOrNull()
+        }?.takeIf { zone ->
+            val instant = Instant.ofEpochMilli(now)
+            !s.hideHomeWhenSame ||
+                zone.rules.getOffset(instant) != ZoneId.systemDefault().rules.getOffset(instant)
+        }
+        val compactDate = homeZone != null && s.dateStyle != DateStyle.HIDDEN
+        val skeletons = if (compactDate) HOME_DATE_SKELETONS else when (s.dateStyle) {
             DateStyle.FULL -> listOf("EEEEdMMMMyyyy", "EEEEdMMMM", "EEEdMMM", "yyMMdd")
             DateStyle.LONG -> listOf("EEEEdMMMM", "EEEdMMM", "yyMMdd")
             DateStyle.MEDIUM -> listOf("EEEdMMM", "yyMMdd")
             DateStyle.SHORT -> listOf("yyMMdd")
             DateStyle.CUSTOM, DateStyle.HIDDEN -> emptyList()
         }
-        val datePatterns = when (s.dateStyle) {
-            DateStyle.CUSTOM -> listOf(s.customDatePattern.ifBlank { "EEE d MMM" })
+        val datePatterns = when {
+            !compactDate && s.dateStyle == DateStyle.CUSTOM -> listOf(s.customDatePattern.ifBlank { "EEE d MMM" })
             else -> skeletons.map { DateFormat.getBestDateTimePattern(locale, it) }
         }
         val dateSamples = datePatterns.map { p ->
@@ -111,20 +122,10 @@ object WidgetRenderer {
             else -> listOf(placeFull)
         }
 
-        val homeZone = s.homeZoneId?.takeIf { s.homeEnabled }?.let { id ->
-            runCatching { ZoneId.of(id) }.getOrNull()
-        }?.takeIf { zone ->
-            val instant = Instant.ofEpochMilli(now)
-            !s.hideHomeWhenSame ||
-                zone.rules.getOffset(instant) != ZoneId.systemDefault().rules.getOffset(instant)
-        }
         val (home12, home24) = when (s.timeFormat) {
             TimeFormat.SYSTEM -> "h:mm EEE" to "HH:mm EEE"
             TimeFormat.H12 -> "h:mm EEE" to "h:mm EEE"
             TimeFormat.H24 -> "HH:mm EEE" to "HH:mm EEE"
-        }
-        val homeLabel = homeZone?.let { z ->
-            s.homeLabel.ifBlank { z.id.substringAfterLast('/').replace('_', ' ') }
         }
 
         return Content(
@@ -144,7 +145,6 @@ object WidgetRenderer {
             homePattern12 = home12,
             homePattern24 = home24,
             homeSample = homeZone?.let { "00:00 Wed" },
-            homeLabel = homeLabel,
         )
     }
 
@@ -164,7 +164,6 @@ object WidgetRenderer {
                 placeLines = c.placeLines,
                 placeShort = c.placeShort,
                 homeTime = c.homeSample,
-                homeLabel = c.homeLabel,
             ),
         )
 
@@ -205,7 +204,20 @@ object WidgetRenderer {
             rv.setViewVisibility(R.id.date, View.GONE)
         }
 
-        if (c.iconRes != null) {
+        val refreshing = RefreshIndicator.isOn(context)
+        if (refreshing) {
+            rv.setViewVisibility(R.id.weather_progress, View.VISIBLE)
+            rv.setViewLayoutWidth(R.id.weather_progress, plan.iconDp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutHeight(R.id.weather_progress, plan.iconDp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(R.id.weather_progress, RemoteViews.MARGIN_END, plan.iconGapDp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setColorStateList(
+                R.id.weather_progress, "setIndeterminateTintList",
+                ColorStateList.valueOf(toneColor(c.dayTone, ALPHA_L2)), ColorStateList.valueOf(toneColor(c.nightTone, ALPHA_L2)),
+            )
+        } else {
+            rv.setViewVisibility(R.id.weather_progress, View.GONE)
+        }
+        if (c.iconRes != null && !refreshing) {
             rv.setViewVisibility(R.id.weather_icon, View.VISIBLE)
             rv.setImageViewResource(R.id.weather_icon, c.iconRes)
             rv.setViewLayoutWidth(R.id.weather_icon, plan.iconDp, TypedValue.COMPLEX_UNIT_DIP)
@@ -231,27 +243,23 @@ object WidgetRenderer {
         }
 
         if (plan.showHome && c.homeZone != null) {
-            rv.setViewVisibility(R.id.home_group, View.VISIBLE)
+            rv.setViewVisibility(R.id.home_time, View.VISIBLE)
             rv.setString(R.id.home_time, "setTimeZone", c.homeZone)
             rv.setCharSequence(R.id.home_time, "setFormat12Hour", c.homePattern12)
             rv.setCharSequence(R.id.home_time, "setFormat24Hour", c.homePattern24)
             rv.setTextViewTextSize(R.id.home_time, TypedValue.COMPLEX_UNIT_SP, plan.homeSp)
             color(rv, R.id.home_time, c, ALPHA_L4)
-            rv.setViewLayoutWidth(R.id.home_icon, plan.homeIconDp, TypedValue.COMPLEX_UNIT_DIP)
-            rv.setViewLayoutHeight(R.id.home_icon, plan.homeIconDp, TypedValue.COMPLEX_UNIT_DIP)
-            rv.setViewLayoutMargin(R.id.home_icon, RemoteViews.MARGIN_END, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
-            tint(rv, R.id.home_icon, c, ALPHA_L4)
-            if (plan.showHomeLabel && c.homeLabel != null) {
-                rv.setViewVisibility(R.id.home_label, View.VISIBLE)
-                rv.setTextViewText(R.id.home_label, c.homeLabel)
-                rv.setTextViewTextSize(R.id.home_label, TypedValue.COMPLEX_UNIT_SP, plan.homeSp)
-                rv.setViewLayoutMargin(R.id.home_label, RemoteViews.MARGIN_START, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
-                color(rv, R.id.home_label, c, ALPHA_L4)
-            } else {
-                rv.setViewVisibility(R.id.home_label, View.GONE)
-            }
         } else {
-            rv.setViewVisibility(R.id.home_group, View.GONE)
+            rv.setViewVisibility(R.id.home_time, View.GONE)
+        }
+        if (plan.showHome && c.homeZone != null && plan.dateIndex >= 0) {
+            rv.setViewVisibility(R.id.home_divider, View.VISIBLE)
+            rv.setTextViewTextSize(R.id.home_divider, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
+            rv.setViewLayoutMargin(R.id.home_divider, RemoteViews.MARGIN_START, plan.dividerGapDp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(R.id.home_divider, RemoteViews.MARGIN_END, plan.dividerGapDp, TypedValue.COMPLEX_UNIT_DIP)
+            color(rv, R.id.home_divider, c, ALPHA_DIVIDER)
+        } else {
+            rv.setViewVisibility(R.id.home_divider, View.GONE)
         }
 
         val weatherTap = PendingIntent.getBroadcast(

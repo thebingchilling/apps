@@ -12,12 +12,11 @@ class TypeScaleTest {
         fontScale = fontScale,
         timeText = "00:00",
         showSeconds = false,
-        dateLadder = listOf("Tuesday, 15 December 2026", "Tuesday, 15 December", "Tue, 15 Dec", "15/12/26"),
+        dateLadder = if (home) listOf("Tue, 15 Dec", "15/12/26") else listOf("Tuesday, 15 December 2026", "Tuesday, 15 December", "Tue, 15 Dec", "15/12/26"),
         tempText = "7°",
         placeLines = listOf("Headingley", "Leeds"),
         placeShort = "Leeds",
         homeTime = if (home) "00:00 Wed" else null,
-        homeLabel = if (home) "New York" else null,
     )
 
     @Test fun `hierarchy holds at every one-row size`() {
@@ -32,7 +31,7 @@ class TypeScaleTest {
         }
     }
 
-    @Test fun `4x1 keeps all three rows and both place lines`() {
+    @Test fun `4x1 keeps the date, home time and both place lines`() {
         val p = TypeScale.plan(input(290f, 80f))
         assertTrue(p.dateIndex >= 0)
         assertTrue(p.showHome)

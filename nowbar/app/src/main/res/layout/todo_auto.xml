@@ -42,7 +42,11 @@
         android:layout_weight="1"
         android:divider="@null"
         android:dividerHeight="0dp"
-        android:scrollbars="none" />
+        android:fadeScrollbars="false"
+        android:scrollbarSize="3dp"
+        android:scrollbarStyle="outsideOverlay"
+        android:scrollbarThumbVertical="@drawable/todo_thumb_auto"
+        android:scrollbars="vertical" />
 
     <TextView
         android:id="@+id/todo_empty"

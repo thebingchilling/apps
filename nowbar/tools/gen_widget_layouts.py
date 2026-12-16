@@ -23,8 +23,8 @@ VARIANTS = {
 
 # One row of widget, three lines of text, each right-hand item on the baseline of the left one:
 #   [time (+seconds)]                  [icon temp]
-#   [date]                             [place]
-#   [⌂ home time label]                [place detail]
+#   [date | home time]                 [place]
+#                                      [place detail]
 # Text is in the phone's own font (widgets can't load bundled fonts). Each line sets a weight and
 # optical size, which apply when that font is variable.
 # Sizes, margins, colours and visibility are all set at runtime from the type scale.
@@ -84,6 +84,15 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:gravity="end|center_vertical"
             android:orientation="horizontal">
 
+            <ProgressBar
+                android:id="@+id/weather_progress"
+                android:layout_width="{icon}dp"
+                android:layout_height="{icon}dp"
+                android:layout_gravity="center_vertical"
+                android:layout_marginEnd="{icon_gap}dp"
+                android:indeterminate="true"
+                android:visibility="gone" />
+
             <ImageView
                 android:id="@+id/weather_icon"
                 android:layout_width="{icon}dp"
@@ -119,6 +128,26 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:textSize="{small_sp}sp" />
 
         <TextView
+            android:id="@+id/home_divider"
+            style="@style/Nowbar.Text.{style}"
+            android:layout_marginStart="{divider_gap}dp"
+            android:layout_marginEnd="{divider_gap}dp"
+            android:fontVariationSettings="{small}"
+            android:importantForAccessibility="no"
+            android:text="@string/home_divider"
+            android:textSize="{small_sp}sp"
+            android:visibility="gone" />
+
+        <TextClock
+            android:id="@+id/home_time"
+            style="@style/Nowbar.Text.{style}"
+            android:fontVariationSettings="{small}"
+            android:format12Hour="h:mm EEE"
+            android:format24Hour="HH:mm EEE"
+            android:textSize="{small_sp}sp"
+            android:visibility="gone" />
+
+        <TextView
             android:id="@+id/place"
             style="@style/Nowbar.Text.{style}"
             android:layout_width="0dp"
@@ -131,61 +160,16 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:visibility="gone" />
     </LinearLayout>
 
-    <LinearLayout
-        android:id="@+id/row_bottom"
+    <TextView
+        android:id="@+id/place_detail"
+        style="@style/Nowbar.Text.{style}"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
         android:layout_marginTop="{bottom_top}dp"
-        android:baselineAligned="true"
-        android:orientation="horizontal">
-
-        <LinearLayout
-            android:id="@+id/home_group"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:baselineAlignedChildIndex="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:visibility="gone">
-
-            <ImageView
-                android:id="@+id/home_icon"
-                android:layout_width="{home_icon}dp"
-                android:layout_height="{home_icon}dp"
-                android:layout_gravity="center_vertical"
-                android:layout_marginEnd="{home_gap}dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_home" />
-
-            <TextClock
-                android:id="@+id/home_time"
-                style="@style/Nowbar.Text.{style}"
-                android:fontVariationSettings="{small}"
-                android:format12Hour="h:mm EEE"
-                android:format24Hour="HH:mm EEE"
-                android:textSize="{small_sp}sp" />
-
-            <TextView
-                android:id="@+id/home_label"
-                style="@style/Nowbar.Text.{style}"
-                android:layout_marginStart="{home_gap}dp"
-                android:ellipsize="end"
-                android:fontVariationSettings="{small}"
-                android:textSize="{small_sp}sp" />
-        </LinearLayout>
-
-        <TextView
-            android:id="@+id/place_detail"
-            style="@style/Nowbar.Text.{style}"
-            android:layout_width="0dp"
-            android:layout_marginStart="{col}dp"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:fontVariationSettings="{small}"
-            android:gravity="end"
-            android:textSize="{small_sp}sp"
-            android:visibility="gone" />
-    </LinearLayout>
+        android:ellipsize="end"
+        android:fontVariationSettings="{small}"
+        android:gravity="end"
+        android:textSize="{small_sp}sp"
+        android:visibility="gone" />
 </LinearLayout>
 """
 
@@ -237,7 +221,11 @@ TODO_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         android:layout_weight="1"
         android:divider="@null"
         android:dividerHeight="0dp"
-        android:scrollbars="none" />
+        android:fadeScrollbars="false"
+        android:scrollbarSize="3dp"
+        android:scrollbarStyle="outsideOverlay"
+        android:scrollbarThumbVertical="@drawable/todo_thumb_{name}"
+        android:scrollbars="vertical" />
 
     <TextView
         android:id="@+id/todo_empty"
@@ -305,7 +293,7 @@ def preview_dims(t: float = 32, small: float = 12.8) -> dict:
         "hpad": 0.25 * t, "top": 0.05 * t, "bottom": 0.05 * t + (asc - cap) * t - desc * small,
         "time_start": -(0.08 * t - 0.04 * small), "col": 0.33 * t,
         "time_sp": t, "sec_sp": 0.4 * t, "temp_sp": temp, "small_sp": small,
-        "icon": 0.9 * temp, "icon_gap": 0.2 * temp, "home_icon": 0.9 * small, "home_gap": 0.3 * small,
+        "icon": 0.9 * temp, "icon_gap": 0.2 * temp, "divider_gap": 0.4 * small,
         "mid_top": 0.8 * small - (desc * t + (asc - cap) * small), "bottom_top": (0.6 - desc - asc + cap) * small,
     }
     return {k: f"{v:.1f}".rstrip("0").rstrip(".") for k, v in dims.items()}
@@ -322,7 +310,7 @@ def main() -> None:
         (OUT / f"{name}.xml").write_text(xml)
     for name, style in TODO_VARIANTS.items():
         for prefix, template in (("todo", TODO_TEMPLATE), ("todo_item", TODO_ITEM_TEMPLATE)):
-            xml = template.replace("{style}", style)
+            xml = template.replace("{style}", style).replace("{name}", name)
             for role, axes in AXES.items():
                 xml = xml.replace("{" + role + "}", axes)
             (OUT / f"{prefix}_{name}.xml").write_text(xml)

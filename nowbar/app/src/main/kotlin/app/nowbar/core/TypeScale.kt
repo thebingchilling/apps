@@ -14,7 +14,6 @@ data class ScaleInput(
     val placeLines: List<String>,
     val placeShort: String?,
     val homeTime: String?,
-    val homeLabel: String?,
 )
 
 data class LayoutPlan(
@@ -24,7 +23,6 @@ data class LayoutPlan(
     val smallSp: Float,
     val homeSp: Float,
     val iconDp: Float,
-    val homeIconDp: Float,
     val hPadDp: Float,
     val topPadDp: Float,
     val bottomPadDp: Float,
@@ -33,11 +31,10 @@ data class LayoutPlan(
     val bottomRowTopDp: Float,
     val timeStartDp: Float,
     val iconGapDp: Float,
-    val homeIconGapDp: Float,
+    val dividerGapDp: Float,
     val dateIndex: Int,
     val placeLines: List<String>,
     val showHome: Boolean,
-    val showHomeLabel: Boolean,
     val fits: Boolean,
 )
 
@@ -48,6 +45,7 @@ object TypeScale {
 
     const val TEMP_RATIO = 0.667f
     const val SMALL_RATIO = 0.4f
+    const val DIVIDER = "|"
 
     // Typical sans metrics (measured on Google Sans Flex; Roboto and One UI's fonts are close):
     // ascent and descent, cap height, and the digits' mean left bearing, in em.
@@ -108,7 +106,6 @@ object TypeScale {
         val dateIndex: Int,
         val placeLines: List<String>,
         val showHome: Boolean,
-        val showHomeLabel: Boolean,
     )
 
     private fun variants(input: ScaleInput): List<Variant> {
@@ -119,14 +116,10 @@ object TypeScale {
             dateIndex = if (input.dateLadder.isEmpty()) -1 else 0,
             placeLines = lines,
             showHome = hasHome,
-            showHomeLabel = hasHome && !input.homeLabel.isNullOrBlank(),
         )
         out += v
         while (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 2) {
             v = v.copy(dateIndex = v.dateIndex + 1); out += v
-        }
-        if (v.showHomeLabel) {
-            v = v.copy(showHomeLabel = false); out += v
         }
         val short = input.placeShort?.takeIf { it.isNotBlank() } ?: lines.lastOrNull()
         if (v.placeLines.size > 1 && short != null) {
@@ -136,7 +129,7 @@ object TypeScale {
             v = v.copy(dateIndex = input.dateLadder.size - 1); out += v
         }
         if (v.showHome) {
-            v = v.copy(showHome = false, showHomeLabel = false); out += v
+            v = v.copy(showHome = false); out += v
         }
         if (v.placeLines.isNotEmpty()) {
             v = v.copy(placeLines = emptyList()); out += v
@@ -152,9 +145,8 @@ object TypeScale {
         val smallSp = (SMALL_RATIO * t).coerceAtLeast(MIN_SMALL_SP)
         val secondsSp = 0.4f * t
         val iconDp = 0.9f * tempSp * fs
-        val homeIconDp = 0.9f * smallSp * fs
         val iconGap = 0.2f * tempSp * fs
-        val homeIconGap = 0.3f * smallSp * fs
+        val dividerGap = 0.4f * smallSp * fs
         val hPad = 0.25f * t
         val vPad = 0.05f * t
         val colGap = 0.33f * t
@@ -172,28 +164,22 @@ object TypeScale {
             if (input.showSeconds) 0.15f * t + width("00", secondsSp, fs) else 0f
         val tempW = iconDp + iconGap + width(input.tempText, tempSp, fs)
         val dateW = if (v.dateIndex >= 0) width(input.dateLadder[v.dateIndex], smallSp, fs) else 0f
-        val homeW = if (v.showHome) {
-            homeIconDp + homeIconGap + width(input.homeTime!!, smallSp, fs) +
-                if (v.showHomeLabel) 0.3f * smallSp * fs + width(input.homeLabel!!, smallSp, fs) else 0f
-        } else 0f
+        val homeW = if (!v.showHome) 0f else width(input.homeTime!!, smallSp, fs) +
+            if (dateW > 0f) 2 * dividerGap + width(DIVIDER, smallSp, fs) else 0f
 
         val availW = input.widthDp - 2 * hPad
         val fitsW = timeW + colGap + tempW <= availW &&
-            rowFits(dateW, placeNeed(firstLine), availW) &&
-            rowFits(homeW, placeNeed(secondLine), availW)
+            rowFits(dateW + homeW, placeNeed(firstLine), availW) &&
+            rowFits(0f, placeNeed(secondLine), availW)
 
-        val hasMid = dateW > 0f || firstLine.isNotEmpty()
-        val hasBottom = v.showHome || secondLine.isNotEmpty()
+        val hasMid = dateW > 0f || homeW > 0f || firstLine.isNotEmpty()
+        val hasBottom = secondLine.isNotEmpty()
         val midTop = CLOCK_GAP * smallSp * fs - (DESC * t + (ASC - CAP) * smallSp) * fs
         val bottomTop = ROW_GAP * smallSp * fs - (DESC + ASC - CAP) * smallSp * fs
         val smallBox = (ASC + DESC) * smallSp * fs
         val extra = FALLBACK_EXTRA * smallSp * fs
         val midText = (if (v.dateIndex >= 0) input.dateLadder[v.dateIndex] else "") + firstLine
-        val bottomText = listOfNotNull(
-            input.homeTime?.takeIf { v.showHome },
-            input.homeLabel?.takeIf { v.showHomeLabel },
-            secondLine,
-        ).joinToString("")
+        val bottomText = secondLine
         var content = (ASC + DESC) * t * fs
         if (hasMid) content += midTop + smallBox + if (inFont(midText)) 0f else extra
         if (hasBottom) content += (if (hasMid) bottomTop else midTop) + smallBox + if (inFont(bottomText)) 0f else extra
@@ -209,7 +195,6 @@ object TypeScale {
             smallSp = smallSp,
             homeSp = smallSp,
             iconDp = iconDp,
-            homeIconDp = homeIconDp,
             hPadDp = hPad,
             topPadDp = vPad,
             bottomPadDp = vPad + shift,
@@ -218,11 +203,10 @@ object TypeScale {
             bottomRowTopDp = if (hasMid) bottomTop else midTop,
             timeStartDp = -(DIGIT_LSB * t - LETTER_LSB * smallSp) * fs,
             iconGapDp = iconGap,
-            homeIconGapDp = homeIconGap,
+            dividerGapDp = dividerGap,
             dateIndex = v.dateIndex,
             placeLines = v.placeLines,
             showHome = v.showHome,
-            showHomeLabel = v.showHomeLabel,
             fits = fitsW && fitsH,
         )
     }
@@ -239,7 +223,7 @@ object TypeScale {
         when {
             c.code >= 0x2E80 -> 1.0 // CJK and other full-width text
             c.isDigit() -> 0.65
-            c == ':' || c == '.' || c == ',' || c == '·' || c == '\'' -> 0.25
+            c == ':' || c == '.' || c == ',' || c == '·' || c == '\'' || c == '|' -> 0.25
             c == ' ' -> 0.23
             c == '°' -> 0.35
             c == '≈' -> 0.57

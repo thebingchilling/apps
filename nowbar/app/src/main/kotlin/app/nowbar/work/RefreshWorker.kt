@@ -15,6 +15,7 @@ import app.nowbar.data.PlaceName
 import app.nowbar.data.PlaceNamer
 import app.nowbar.data.TravelStore
 import app.nowbar.data.WidgetSettings
+import app.nowbar.widget.RefreshIndicator
 import app.nowbar.widget.WidgetUpdater
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -61,6 +62,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
 
+        RefreshIndicator.stop(ctx)
         WidgetUpdater.updateAll(ctx)
         adjustBackupInterval(ctx, now)
 
