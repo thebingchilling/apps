@@ -175,14 +175,14 @@ object WidgetRenderer {
         val density = context.resources.displayMetrics.density
         fun px(dp: Float) = (dp * density).roundToInt()
 
-        rv.setViewPadding(R.id.root, px(plan.hPadDp), px(plan.vPadDp), px(plan.hPadDp), px(plan.vPadDp))
+        rv.setViewPadding(R.id.root, px(plan.hPadDp), px(plan.topPadDp), px(plan.hPadDp), px(plan.bottomPadDp))
+        rv.setViewLayoutMargin(R.id.time_group, RemoteViews.MARGIN_START, plan.timeStartDp, TypedValue.COMPLEX_UNIT_DIP)
         rv.setViewLayoutMargin(R.id.weather_group, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
         for (id in listOf(R.id.place, R.id.place_detail)) {
             rv.setViewLayoutMargin(id, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
         }
-        for (id in listOf(R.id.row_mid, R.id.row_bottom)) {
-            rv.setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, plan.rowGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        }
+        rv.setViewLayoutMargin(R.id.row_mid, RemoteViews.MARGIN_TOP, plan.midRowTopDp, TypedValue.COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.row_bottom, RemoteViews.MARGIN_TOP, plan.bottomRowTopDp, TypedValue.COMPLEX_UNIT_DIP)
 
         rv.setCharSequence(R.id.time, "setFormat12Hour", c.timePattern12)
         rv.setCharSequence(R.id.time, "setFormat24Hour", c.timePattern24)
@@ -213,7 +213,7 @@ object WidgetRenderer {
             rv.setImageViewResource(R.id.weather_icon, c.iconRes)
             rv.setViewLayoutWidth(R.id.weather_icon, plan.iconDp, TypedValue.COMPLEX_UNIT_DIP)
             rv.setViewLayoutHeight(R.id.weather_icon, plan.iconDp, TypedValue.COMPLEX_UNIT_DIP)
-            rv.setViewLayoutMargin(R.id.weather_icon, RemoteViews.MARGIN_END, 0.12f * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(R.id.weather_icon, RemoteViews.MARGIN_END, plan.iconGapDp, TypedValue.COMPLEX_UNIT_DIP)
             tint(rv, R.id.weather_icon, c, ALPHA_L2)
         } else {
             rv.setViewVisibility(R.id.weather_icon, View.GONE)
@@ -244,13 +244,13 @@ object WidgetRenderer {
             color(rv, R.id.home_time, c, ALPHA_L4)
             rv.setViewLayoutWidth(R.id.home_icon, plan.homeIconDp, TypedValue.COMPLEX_UNIT_DIP)
             rv.setViewLayoutHeight(R.id.home_icon, plan.homeIconDp, TypedValue.COMPLEX_UNIT_DIP)
-            rv.setViewLayoutMargin(R.id.home_icon, RemoteViews.MARGIN_END, 0.12f * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(R.id.home_icon, RemoteViews.MARGIN_END, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
             tint(rv, R.id.home_icon, c, ALPHA_L4)
             if (plan.showHomeLabel && c.homeLabel != null) {
                 rv.setViewVisibility(R.id.home_label, View.VISIBLE)
                 rv.setTextViewText(R.id.home_label, c.homeLabel)
                 rv.setTextViewTextSize(R.id.home_label, TypedValue.COMPLEX_UNIT_SP, plan.homeSp)
-                rv.setViewLayoutMargin(R.id.home_label, RemoteViews.MARGIN_START, 0.15f * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
+                rv.setViewLayoutMargin(R.id.home_label, RemoteViews.MARGIN_START, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
                 color(rv, R.id.home_label, c, ALPHA_L4)
             } else {
                 rv.setViewVisibility(R.id.home_label, View.GONE)

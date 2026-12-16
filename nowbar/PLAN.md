@@ -30,15 +30,25 @@ Only one-row sizes exist: 4×1, and wider (5×1 and up). The widget can't be mad
 | Level | Element | Size | Weight | Opacity |
 |---|---|---|---|---|
 | 1 | Time | T | Light 300, opsz 72 | 100% |
-| 2 | Temperature and icon | 0.7T | Regular 400, opsz 48 | 100% |
-| 3 | Date, place, condition | 0.32T (min 11sp) | Medium 500, opsz 14 | 80% |
-| 4 | Home time and label | 0.28T (min 11sp) | Medium 500, opsz 14 | 70% |
+| 2 | Temperature and icon | ⅔T | Regular 400, opsz 48 | 100% |
+| 3 | Date, place, condition | 0.3T (min 11sp) | Medium 500, opsz 14 | 80% |
+| 4 | Home time and label | same as 3 | Medium 500, opsz 14 | 70% |
+
+The sizes follow a perfect-fifth scale (×1.5): T, T/1.5, T/1.5³. Rows two and three share one
+size, so the text on each row matches; the home time steps down by opacity alone.
 
 - Everything is Google Sans Flex (variable, bundled under the OFL, `OFL-GoogleSansFlex.txt`).
   Each level sets its own weight and optical size through `fontVariationSettings`.
 - `T = clamp(0.46 × height, 28, 72)` sp. The text-size setting (×0.85 / 1 / 1.15) is applied,
   T is rounded to 2sp, and it's capped so the time takes at most ~55% of the width.
-- Spacing is proportional too: padding 0.25T, column gap 0.33T, line gap 0.08T.
+- Spacing is proportional too: side padding 0.25T, column gap 0.33T.
+- Rows are spaced by what you see, not by line boxes, using the font's metrics (ascent 0.966,
+  descent 0.286, cap height 0.716 em): baseline to the next cap top is 0.8× the small size under
+  the clock and 0.6× between the small rows.
+- Optical corrections: the block is centred from the clock's cap top to the last baseline, and
+  the clock moves left by the digits' side bearing so its edge lines up with the date's.
+- Icons are 0.9× their text size, so their drawn area matches the cap height, with a gap of
+  0.2× (weather) or 0.3× (home) the text size.
 - Numbers are tabular (`tnum`). Seconds, if on, are 0.4T on the time's baseline.
 - One RemoteViews is built for each size the launcher reports, each with its own scale.
 
@@ -46,8 +56,8 @@ Typical results (from `TypeScale`):
 
 | Size | ~dp | T | Shows |
 |---|---|---|---|
-| 4×1 | 290×80 | 32 | all three rows, full date, home label, both place lines |
-| 5×1 | 360×96 | 40 | same, larger |
+| 4×1 | 290×80 | 34 | all three rows, full date, home label, both place lines |
+| 5×1 | 360×96 | 42 | same, larger |
 
 The place is shown in detail on two lines, specific over general: district over city
 ("Headingley" / "Leeds") for where you are, or place over region for a fixed place. The first

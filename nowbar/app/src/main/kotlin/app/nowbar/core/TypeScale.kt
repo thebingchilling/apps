@@ -27,9 +27,14 @@ data class LayoutPlan(
     val iconDp: Float,
     val homeIconDp: Float,
     val hPadDp: Float,
-    val vPadDp: Float,
+    val topPadDp: Float,
+    val bottomPadDp: Float,
     val colGapDp: Float,
-    val rowGapDp: Float,
+    val midRowTopDp: Float,
+    val bottomRowTopDp: Float,
+    val timeStartDp: Float,
+    val iconGapDp: Float,
+    val homeIconGapDp: Float,
     val dateIndex: Int,
     val placeLines: List<String>,
     val showCondition: Boolean,
@@ -43,12 +48,18 @@ object TypeScale {
     const val MIN_TIME_SP = 20f
     const val MIN_SMALL_SP = 11f
 
-    const val TEMP_RATIO = 0.7f
-    const val SMALL_RATIO = 0.32f
-    const val HOME_RATIO = 0.28f
+    const val TEMP_RATIO = 0.667f
+    const val SMALL_RATIO = 0.296f
 
-    private const val LINE_TIME = 1.18f
-    private const val LINE_SMALL = 1.3f
+    // Google Sans Flex: hhea ascent and descent, cap height, and the digits' mean left bearing, in em.
+    private const val ASC = 0.966f
+    private const val DESC = 0.286f
+    private const val CAP = 0.716f
+    private const val DIGIT_LSB = 0.08f
+    private const val LETTER_LSB = 0.04f
+    // Visible gap from a baseline to the next row's cap top, in small-text sizes; the clock needs more air.
+    private const val ROW_GAP = 0.6f
+    private const val CLOCK_GAP = 0.8f
     private const val MIN_PLACE_EM = 4f
     private const val KEEP_ROWS_SHRINK = 0.8f
 
@@ -141,14 +152,14 @@ object TypeScale {
     private fun build(input: ScaleInput, t: Float, v: Variant, fs: Float): LayoutPlan {
         val tempSp = TEMP_RATIO * t
         val smallSp = (SMALL_RATIO * t).coerceAtLeast(MIN_SMALL_SP)
-        val homeSp = (HOME_RATIO * t).coerceAtLeast(MIN_SMALL_SP)
         val secondsSp = 0.4f * t
-        val iconDp = tempSp * fs * 0.95f
-        val homeIconDp = homeSp * fs * 0.95f
+        val iconDp = 0.9f * tempSp * fs
+        val homeIconDp = 0.9f * smallSp * fs
+        val iconGap = 0.2f * tempSp * fs
+        val homeIconGap = 0.3f * smallSp * fs
         val hPad = 0.25f * t
         val vPad = 0.1f * t
         val colGap = 0.33f * t
-        val rowGap = 0.08f * t
 
         val condition = input.condition?.takeIf { v.showCondition }
         val firstLine = listOfNotNull(condition, v.placeLines.getOrNull(0)).joinToString(" · ")
@@ -165,11 +176,11 @@ object TypeScale {
 
         val timeW = width(input.timeText, t, fs) +
             if (input.showSeconds) 0.15f * t + width("00", secondsSp, fs) else 0f
-        val tempW = iconDp + 0.12f * t + width(input.tempText, tempSp, fs)
+        val tempW = iconDp + iconGap + width(input.tempText, tempSp, fs)
         val dateW = if (v.dateIndex >= 0) width(input.dateLadder[v.dateIndex], smallSp, fs) else 0f
         val homeW = if (v.showHome) {
-            homeIconDp + 0.12f * t + width(input.homeTime!!, homeSp, fs) +
-                if (v.showHomeLabel) 0.15f * t + width(input.homeLabel!!, homeSp, fs) else 0f
+            homeIconDp + homeIconGap + width(input.homeTime!!, smallSp, fs) +
+                if (v.showHomeLabel) 0.3f * smallSp * fs + width(input.homeLabel!!, smallSp, fs) else 0f
         } else 0f
 
         val availW = input.widthDp - 2 * hPad
@@ -177,26 +188,36 @@ object TypeScale {
             rowFits(dateW, placeNeed(firstLine, condition != null), availW) &&
             rowFits(homeW, placeNeed(secondLine, false), availW)
 
-        val smallLine = smallSp * fs * LINE_SMALL
-        var h = maxOf(t, tempSp) * fs * LINE_TIME
-        if (dateW > 0f || firstLine.isNotEmpty()) h += rowGap + smallLine
-        if (v.showHome || secondLine.isNotEmpty()) {
-            h += rowGap + maxOf(if (v.showHome) homeSp * fs * LINE_SMALL else 0f, if (secondLine.isNotEmpty()) smallLine else 0f)
-        }
-        val fitsH = h <= input.heightDp - 2 * vPad
+        val hasMid = dateW > 0f || firstLine.isNotEmpty()
+        val hasBottom = v.showHome || secondLine.isNotEmpty()
+        val midTop = CLOCK_GAP * smallSp * fs - (DESC * t + (ASC - CAP) * smallSp) * fs
+        val bottomTop = ROW_GAP * smallSp * fs - (DESC + ASC - CAP) * smallSp * fs
+        val smallBox = (ASC + DESC) * smallSp * fs
+        var content = (ASC + DESC) * t * fs
+        if (hasMid) content += midTop + smallBox
+        if (hasBottom) content += (if (hasMid) bottomTop else midTop) + smallBox
+        val emptyTop = (ASC - CAP) * t * fs
+        val emptyBottom = (if (hasMid || hasBottom) DESC * smallSp else DESC * t) * fs
+        val shift = emptyTop - emptyBottom
+        val fitsH = content + 2 * vPad + maxOf(shift, 0f) <= input.heightDp
 
         return LayoutPlan(
             timeSp = t,
             secondsSp = secondsSp,
             tempSp = tempSp,
             smallSp = smallSp,
-            homeSp = homeSp,
+            homeSp = smallSp,
             iconDp = iconDp,
             homeIconDp = homeIconDp,
             hPadDp = hPad,
-            vPadDp = vPad,
+            topPadDp = vPad,
+            bottomPadDp = vPad + shift,
             colGapDp = colGap,
-            rowGapDp = rowGap,
+            midRowTopDp = midTop,
+            bottomRowTopDp = if (hasMid) bottomTop else midTop,
+            timeStartDp = -(DIGIT_LSB * t - LETTER_LSB * smallSp) * fs,
+            iconGapDp = iconGap,
+            homeIconGapDp = homeIconGap,
             dateIndex = v.dateIndex,
             placeLines = v.placeLines,
             showCondition = condition != null,
