@@ -57,6 +57,9 @@
         <item name="android:shadowDy">3</item>
     </style>
 
+    <!-- To-do popups: a see-through window over the launcher, so the widget stays in view -->
+    <style name="Theme.Nowbar.Popup" parent="android:Theme.Translucent.NoTitleBar" />
+
     <!-- Settings: transparent window over the real wallpaper -->
     <style name="Theme.Nowbar.Settings" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowShowWallpaper">true</item>

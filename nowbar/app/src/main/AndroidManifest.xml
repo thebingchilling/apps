@@ -49,9 +49,13 @@
                 android:resource="@xml/todo_widget_info" />
         </receiver>
 
-        <receiver
-            android:name=".widget.TodoTapReceiver"
-            android:exported="false" />
+        <activity
+            android:name=".widget.TodoTapActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.NoDisplay" />
 
         <receiver
             android:name=".widget.SystemEventReceiver"
@@ -79,7 +83,7 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:taskAffinity=""
-            android:theme="@style/Theme.Nowbar.Settings"
+            android:theme="@style/Theme.Nowbar.Popup"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />

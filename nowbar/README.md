@@ -44,9 +44,12 @@ with the size, and the least important parts drop out first when space runs shor
 A second widget, **Nowbar To-do**, is a plain list in the same font and text style, straight on
 the wallpaper. Each widget is its own list.
 
-- Tap a task to tick it off; ticked tasks are struck through, dimmed and moved to the bottom.
-- Tap **+** to add tasks. Long-press → **Settings** opens the same sheet: rename the list, tap
-  a task to edit or delete it, and **Clear completed**.
+- Tap a task's circle to tick it off; ticked tasks are struck through, dimmed and moved to the
+  bottom.
+- Tap a task itself for a small menu beside it: **Edit** or **Delete**.
+- Tap **+** for a single field: type a task and press Enter to add it, and the field stays open for
+  the next one. Tap outside or Back to close.
+- Long-press → **Settings**: rename the list, and **Clear completed**.
 
 Kept small on purpose: no reminders, dates, sorting, multiple lists per widget or themes.
 

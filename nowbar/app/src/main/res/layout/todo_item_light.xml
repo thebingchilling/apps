@@ -11,12 +11,14 @@
     android:paddingEnd="8dp"
     android:paddingBottom="4dp">
 
+    <!-- 36dp touch target around an 18dp circle, pulled back so the circle keeps its place. -->
     <ImageView
         android:id="@+id/todo_check"
-        android:layout_width="18dp"
-        android:layout_height="18dp"
-        android:layout_marginEnd="10dp"
-        android:importantForAccessibility="no"
+        android:layout_width="36dp"
+        android:layout_height="36dp"
+        android:layout_marginStart="-9dp"
+        android:layout_marginEnd="1dp"
+        android:padding="9dp"
         android:src="@drawable/ic_task_open" />
 
     <TextView

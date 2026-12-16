@@ -1,11 +1,12 @@
 package app.nowbar.widget
 
+import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
-import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StrikethroughSpan
@@ -25,18 +26,26 @@ class TodoWidgetProvider : AppWidgetProvider() {
     override fun onDeleted(context: Context, ids: IntArray) = TodoStore.delete(context, ids)
 }
 
-/** Not exported: a tick can only come from the widget's own rows. */
-class TodoTapReceiver : BroadcastReceiver() {
-    override fun onReceive(context: Context, intent: Intent) {
+// A collection has one click template, and only an activity can open the menu; this one has no window.
+class TodoTapActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
         val task = intent.getLongExtra(EXTRA_TASK, -1)
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || task < 0) return
-        TodoStore.save(context, id, TodoStore.load(context, id).toggled(task))
-        TodoRenderer.update(context, AppWidgetManager.getInstance(context), id)
+        if (id != AppWidgetManager.INVALID_APPWIDGET_ID && task >= 0) {
+            if (intent.getBooleanExtra(EXTRA_TICK, false)) {
+                TodoStore.save(this, id, TodoStore.load(this, id).toggled(task))
+                TodoRenderer.update(this, AppWidgetManager.getInstance(this), id)
+            } else {
+                startActivity(TodoActivity.menuIntent(this, id, task, intent.sourceBounds))
+            }
+        }
+        finish()
     }
 
     companion object {
         const val EXTRA_TASK = "app.nowbar.extra.TASK"
+        const val EXTRA_TICK = "app.nowbar.extra.TICK"
     }
 }
 
@@ -68,7 +77,7 @@ object TodoRenderer {
         rv.setOnClickPendingIntent(
             R.id.todo_add,
             PendingIntent.getActivity(
-                context, id, TodoActivity.intent(context, id, add = true),
+                context, id, TodoActivity.addIntent(context, id),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             ),
         )
@@ -84,7 +93,15 @@ object TodoRenderer {
             row.setImageViewResource(R.id.todo_check, if (task.done) R.drawable.ic_task_done else R.drawable.ic_task_open)
             color(row, R.id.todo_text, if (task.done) 0.5f else 1f)
             tint(row, R.id.todo_check, if (task.done) 0.5f else 0.8f)
-            row.setOnClickFillInIntent(R.id.todo_item, Intent().putExtra(TodoTapReceiver.EXTRA_TASK, task.id))
+            row.setContentDescription(
+                R.id.todo_check,
+                context.getString(if (task.done) R.string.todo_mark_open else R.string.todo_mark_done),
+            )
+            row.setOnClickFillInIntent(R.id.todo_item, Intent().putExtra(TodoTapActivity.EXTRA_TASK, task.id))
+            row.setOnClickFillInIntent(
+                R.id.todo_check,
+                Intent().putExtra(TodoTapActivity.EXTRA_TASK, task.id).putExtra(TodoTapActivity.EXTRA_TICK, true),
+            )
             items.addItem(task.id, row)
         }
         rv.setRemoteAdapter(R.id.todo_list, items.build())
@@ -92,9 +109,11 @@ object TodoRenderer {
         // Mutable so each row can fill in its task id; the explicit component keeps it ours.
         rv.setPendingIntentTemplate(
             R.id.todo_list,
-            PendingIntent.getBroadcast(
+            PendingIntent.getActivity(
                 context, id,
-                Intent(context, TodoTapReceiver::class.java).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id),
+                Intent(context, TodoTapActivity::class.java)
+                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                 PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             ),
         )

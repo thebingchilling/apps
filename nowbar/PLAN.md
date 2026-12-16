@@ -154,10 +154,17 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
 
 A second, independent widget (`TodoWidgetProvider`): a title and **+** over a list, one list per
 widget, stored as JSON per widget id. Rows are a `RemoteCollectionItems` list, so there's no
-service. A tap fills the task id into one mutable broadcast template aimed at a non-exported
-receiver, which toggles and redraws. Text tone follows the wallpaper (auto) with the subtle
-shadow, so it has three generated layouts. Everything else happens in `TodoActivity`, a bottom
-sheet opened by **+** or long-press → Settings.
+service. A collection has one click template, so the circle and the row each fill the task id
+(and, for the circle, a tick flag) into one mutable template aimed at `TodoTapActivity`: a
+non-exported activity with no window (`Theme.NoDisplay`). A tick toggles and redraws there;
+a row tap opens the menu, which needs an activity, so a broadcast receiver wouldn't do. Text
+tone follows the wallpaper (auto) with the subtle shadow, so it has three generated layouts.
+
+`TodoActivity` is a see-through window over the launcher holding one small popup at a time:
+- the task menu (Edit / Delete), placed under the tapped row from the intent's `sourceBounds`
+  (centred when the launcher sends none). Edit turns it into the field below, filled in.
+- the add field (**+**): just a text field over the keyboard. Enter adds and keeps it open.
+- Settings (long-press): the list name and **Clear completed**.
 
 ## Not done / later
 
