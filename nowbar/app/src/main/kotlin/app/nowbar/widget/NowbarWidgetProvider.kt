@@ -5,6 +5,7 @@ import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
 import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationTracker
 import app.nowbar.data.SettingsStore
@@ -42,18 +43,36 @@ class NowbarWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDeleted(context: Context, ids: IntArray) {
-        ids.forEach { SettingsStore.delete(context, it) }
+        val taps = context.getSharedPreferences(TAPS, Context.MODE_PRIVATE).edit()
+        ids.forEach {
+            SettingsStore.delete(context, it)
+            taps.remove(it.toString())
+        }
+        taps.apply()
     }
 
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == ACTION_REFRESH) {
-            Scheduler.refreshNow(context, "tap")
+        if (intent.action == ACTION_WEATHER_TAP) {
+            val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+            if (isSecondTap(context, id)) Scheduler.refreshNow(context, "double tap")
             return
         }
         super.onReceive(context, intent)
     }
 
+    // RemoteViews report single clicks only; stored, as each tap may start a fresh process.
+    private fun isSecondTap(context: Context, id: Int): Boolean {
+        val prefs = context.getSharedPreferences(TAPS, Context.MODE_PRIVATE)
+        val now = SystemClock.elapsedRealtime()
+        val last = prefs.getLong(id.toString(), Long.MIN_VALUE)
+        val second = last != Long.MIN_VALUE && now - last in 0..DOUBLE_TAP_MS
+        prefs.edit().putLong(id.toString(), if (second) Long.MIN_VALUE else now).apply()
+        return second
+    }
+
     companion object {
-        const val ACTION_REFRESH = "app.nowbar.action.REFRESH"
+        const val ACTION_WEATHER_TAP = "app.nowbar.action.WEATHER_TAP"
+        private const val DOUBLE_TAP_MS = 700L
+        private const val TAPS = "weather_taps"
     }
 }

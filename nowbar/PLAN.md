@@ -96,7 +96,7 @@ makes parts drop sooner rather than overflow.
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
 | Backup | periodic WorkManager: 30 min moving, 60 still, 120 overnight or Battery Saver | low |
-| Tap weather | refresh now | on demand |
+| Double-tap weather | fresh location, then refresh now | on demand |
 
 - One wake-up does location, then place name (cached per ~1 km cell), then weather (one ~2 KB
   request), then redraw.

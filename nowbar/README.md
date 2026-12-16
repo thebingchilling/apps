@@ -30,14 +30,11 @@ There is no app to open and no launcher icon. You only see the widget and its se
 1. Long-press the home screen → **Widgets** → **Nowbar**, and drop it in. It defaults to 4×1.
 2. The settings open. Allow location (approximate is enough). To have the widget follow you
    while you travel, choose **Allow all the time**.
-3. To change settings later, **long-press the widget → Settings**, or tap the home time.
+3. To change settings later, **long-press the widget → Settings** (or the launcher's widget
+   settings). Nothing else opens them.
 
-| Tap | Does |
-|---|---|
-| Time | Opens your alarms/clock |
-| Date | Opens your calendar |
-| Weather | Refreshes it now |
-| Home time | Opens settings |
+Taps are ignored, except a **double tap on the weather**, which gets a fresh location and
+refreshes the temperature.
 
 It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
 with the size, and the least important parts drop out first when space runs short.

@@ -4,14 +4,12 @@ import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
-import android.provider.AlarmClock
 import android.text.format.DateFormat
 import android.util.SizeF
 import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import app.nowbar.R
-import app.nowbar.config.ConfigActivity
 import app.nowbar.core.Condition
 import app.nowbar.core.Contrast
 import app.nowbar.core.ForecastResolver
@@ -261,34 +259,16 @@ object WidgetRenderer {
             rv.setViewVisibility(R.id.home_group, View.GONE)
         }
 
-        rv.setOnClickPendingIntent(R.id.time_group, activity(context, widgetId * 4, Intent(AlarmClock.ACTION_SHOW_ALARMS)))
-        rv.setOnClickPendingIntent(
-            R.id.date,
-            activity(context, widgetId * 4 + 1, Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, Intent.CATEGORY_APP_CALENDAR)),
-        )
-        val refresh = PendingIntent.getBroadcast(
+        val weatherTap = PendingIntent.getBroadcast(
             context, widgetId,
-            Intent(context, NowbarWidgetProvider::class.java).setAction(NowbarWidgetProvider.ACTION_REFRESH),
+            Intent(context, NowbarWidgetProvider::class.java)
+                .setAction(NowbarWidgetProvider.ACTION_WEATHER_TAP)
+                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        listOf(R.id.weather_group, R.id.place, R.id.place_detail).forEach { rv.setOnClickPendingIntent(it, refresh) }
-        rv.setOnClickPendingIntent(
-            R.id.home_group,
-            activity(
-                context, widgetId * 4 + 2,
-                Intent(context, ConfigActivity::class.java)
-                    .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-            ),
-        )
+        rv.setOnClickPendingIntent(R.id.weather_group, weatherTap)
         return rv
     }
-
-    private fun activity(context: Context, requestCode: Int, intent: Intent): PendingIntent =
-        PendingIntent.getActivity(
-            context, requestCode, intent,
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
 
     // Both colours are sent so the launcher switches instantly when dark mode changes.
     private fun color(rv: RemoteViews, id: Int, c: Content, alpha: Float) =
