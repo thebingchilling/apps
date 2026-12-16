@@ -21,6 +21,17 @@ android {
         versionName = "0.1"
     }
 
+    // AGP on the CI runner ignored ~/.android/debug.keystore and minted a new key every build,
+    // so no build could install over the last one. Name the repo's key directly instead.
+    signingConfigs {
+        getByName("debug") {
+            storeFile = rootProject.file("../.github/signing/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true

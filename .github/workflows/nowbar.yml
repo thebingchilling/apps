@@ -36,11 +36,6 @@ jobs:
         with:
           gradle-version: '8.14.9'
 
-      # The fixed key lets each build install over the last one.
-      - name: Debug signing key
-        working-directory: .
-        run: mkdir -p ~/.android && cp .github/signing/debug.keystore ~/.android/debug.keystore
-
       - name: Test, lint and build
         run: gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
 
