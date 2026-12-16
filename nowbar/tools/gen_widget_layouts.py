@@ -74,13 +74,15 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:visibility="gone" />
         </LinearLayout>
 
+        <!-- baselineAlignedChildIndex must point at the temperature: aimed at a view with no
+             baseline, LinearLayout throws and the launcher shows "Can't load widget". -->
         <LinearLayout
             android:id="@+id/weather_group"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_marginStart="{col}dp"
             android:layout_weight="1"
-            android:baselineAlignedChildIndex="1"
+            android:baselineAlignedChildIndex="2"
             android:gravity="end|center_vertical"
             android:orientation="horizontal">
 
