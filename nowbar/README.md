@@ -1,6 +1,6 @@
 # nowbar
 
-A one-row home-screen widget for Android 12+, set in Google Sans Flex. A large clock sits over a
+A one-row home-screen widget for Android 12+, in your phone's own font. A large clock sits over a
 small date and, under that, a mini clock for your home timezone; on the right are a large
 temperature and weather icon over the place on two lines. It sits directly on the wallpaper, like
 At a Glance.

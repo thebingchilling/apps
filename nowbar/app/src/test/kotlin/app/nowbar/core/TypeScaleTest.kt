@@ -16,7 +16,6 @@ class TypeScaleTest {
         tempText = "7°",
         placeLines = listOf("Headingley", "Leeds"),
         placeShort = "Leeds",
-        condition = "Cloudy",
         homeTime = if (home) "00:00 Wed" else null,
         homeLabel = if (home) "New York" else null,
     )
@@ -48,11 +47,6 @@ class TypeScaleTest {
         val p = TypeScale.plan(input(290f, 80f, fontScale = 1.3f))
         assertTrue(p.fits)
         assertTrue(p.timeSp >= 0.8f * 36f)
-    }
-
-    @Test fun `the condition goes before the date is shortened`() {
-        val p = TypeScale.plan(input(290f, 80f))
-        if (p.dateIndex > 0) assertFalse(p.showCondition)
     }
 
     @Test fun `a very large font still fits`() {

@@ -49,7 +49,6 @@ object WidgetRenderer {
         val dateSamples: List<String>,
         val tempText: String,
         val iconRes: Int?,
-        val condition: String?,
         val conditionLabel: String?,
         val placeLines: List<String>,
         val placeShort: String?,
@@ -138,7 +137,6 @@ object WidgetRenderer {
             dateSamples = dateSamples,
             tempText = ForecastResolver.format(reading, s.tempUnit),
             iconRes = cond?.let { iconFor(it, reading.isDay) },
-            condition = cond?.takeIf { s.showCondition }?.let { context.getString(labelFor(it)) },
             conditionLabel = cond?.let { context.getString(labelFor(it)) },
             placeLines = placeLines,
             placeShort = placeShort,
@@ -165,7 +163,6 @@ object WidgetRenderer {
                 tempText = c.tempText,
                 placeLines = c.placeLines,
                 placeShort = c.placeShort,
-                condition = c.condition,
                 homeTime = c.homeSample,
                 homeLabel = c.homeLabel,
             ),
@@ -222,9 +219,7 @@ object WidgetRenderer {
         rv.setTextViewTextSize(R.id.temp, TypedValue.COMPLEX_UNIT_SP, plan.tempSp)
         color(rv, R.id.temp, c, ALPHA_L2)
 
-        val firstLine = listOfNotNull(c.condition?.takeIf { plan.showCondition }, plan.placeLines.getOrNull(0))
-            .joinToString(" · ")
-        listOf(R.id.place to firstLine, R.id.place_detail to plan.placeLines.getOrNull(1).orEmpty()).forEach { (id, text) ->
+        listOf(R.id.place to plan.placeLines.getOrNull(0).orEmpty(), R.id.place_detail to plan.placeLines.getOrNull(1).orEmpty()).forEach { (id, text) ->
             if (text.isNotEmpty()) {
                 rv.setViewVisibility(id, View.VISIBLE)
                 rv.setTextViewText(id, text)

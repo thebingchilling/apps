@@ -176,7 +176,6 @@ private fun SettingsScreen(widgetId: Int, resumeTick: Int, onDone: () -> Unit) {
                     s = s.copy(tempUnit = it)
                 }
                 Toggle("Place name", s.showCity) { s = s.copy(showCity = it) }
-                Toggle("Condition (when there's room)", s.showCondition) { s = s.copy(showCondition = it) }
 
                 Header("Home time")
                 Toggle("Show home time", s.homeEnabled) { s = s.copy(homeEnabled = it) }

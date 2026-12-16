@@ -28,7 +28,6 @@ data class WidgetSettings(
     val locationMode: LocationMode = LocationMode.DEVICE,
     val fixedPlace: FixedPlace? = null,
     val showCity: Boolean = true,
-    val showCondition: Boolean = true,
     val homeEnabled: Boolean = false,
     val homeZoneId: String? = null,
     val homeLabel: String = "",
@@ -53,7 +52,6 @@ data class WidgetSettings(
             put("fixedName", it.name); put("fixedLat", it.lat); put("fixedLon", it.lon); put("fixedRegion", it.region)
         }
         put("showCity", showCity)
-        put("showCondition", showCondition)
         put("homeEnabled", homeEnabled)
         homeZoneId?.let { put("homeZoneId", it) }
         put("homeLabel", homeLabel)
@@ -85,7 +83,6 @@ data class WidgetSettings(
                     FixedPlace(o.optString("fixedName"), o.getDouble("fixedLat"), o.getDouble("fixedLon"), o.optString("fixedRegion"))
                 } else null,
                 showCity = o.optBoolean("showCity", d.showCity),
-                showCondition = o.optBoolean("showCondition", d.showCondition),
                 homeEnabled = o.optBoolean("homeEnabled", d.homeEnabled),
                 homeZoneId = if (o.has("homeZoneId")) o.getString("homeZoneId") else null,
                 homeLabel = o.optString("homeLabel", d.homeLabel),

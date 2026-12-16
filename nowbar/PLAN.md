@@ -31,24 +31,29 @@ Only one-row sizes exist: 4×1, and wider (5×1 and up). The widget can't be mad
 |---|---|---|---|---|
 | 1 | Time | T | Light 300, opsz 72 | 100% |
 | 2 | Temperature and icon | ⅔T | Regular 400, opsz 48 | 100% |
-| 3 | Date, place, condition | 0.3T (min 11sp) | Medium 500, opsz 14 | 80% |
+| 3 | Date, place | 0.4T (min 12sp) | Medium 500, opsz 14 | 80% |
 | 4 | Home time and label | same as 3 | Medium 500, opsz 14 | 70% |
 
-The sizes follow a perfect-fifth scale (×1.5): T, T/1.5, T/1.5³. Rows two and three share one
-size, so the text on each row matches; the home time steps down by opacity alone.
+The sizes step T, ⅔T, 0.4T. The small rows are kept large enough to read at a glance; rows two
+and three share one size, so the text on each row matches; the home time steps down by opacity
+alone. The weather condition ("Drizzle", "Cloudy"…) isn't written out: the icon shows it, and
+TalkBack still reads it.
 
-- Everything is Google Sans Flex (variable, bundled under the OFL, `OFL-GoogleSansFlex.txt`).
-  Each level sets its own weight and optical size through `fontVariationSettings`.
+- Everything is in the phone's own font, the one picked in system settings. Widgets are drawn
+  in the launcher with a restricted context that can't load an app's bundled fonts (a bundled
+  `@font` silently fell back), and drawing text as bitmaps would look soft and stop the clock
+  ticking for free. Each level sets a weight and optical size through `fontVariationSettings`,
+  which take effect when the system font is variable.
 - `T = clamp(0.46 × height, 28, 72)` sp. The text-size setting (×0.85 / 1 / 1.15) is applied,
   T is rounded to 2sp, and it's capped so the time takes at most ~55% of the width.
-- Spacing is proportional too: side padding 0.25T, column gap 0.33T.
-- Rows are spaced by what you see, not by line boxes, using the font's metrics (ascent 0.966,
-  descent 0.286, cap height 0.716 em): baseline to the next cap top is 0.8× the small size under
+- Spacing is proportional too: side padding 0.25T, top and bottom 0.05T, column gap 0.33T.
+- Rows are spaced by what you see, not by line boxes, using typical sans metrics (ascent 0.966,
+  descent 0.286, cap height 0.716 em, measured on Google Sans Flex): baseline to the next cap top is 0.8× the small size under
   the clock and 0.6× between the small rows.
 - Optical corrections: the block is centred from the clock's cap top to the last baseline, and
   the clock moves left by the digits' side bearing so its edge lines up with the date's.
-- Google Sans Flex covers Latin only. A small row with any other script (CJK, Cyrillic, Thai…)
-  is budgeted 0.25 em taller, because Android grows the line to fit the fallback font.
+- A small row with a non-Latin script (CJK, Cyrillic, Thai…) is budgeted 0.25 em taller,
+  because Android grows the line to fit the fallback font.
 - Icons are 0.9× their text size, so their drawn area matches the cap height, with a gap of
   0.2× (weather) or 0.3× (home) the text size.
 - Numbers are tabular (`tnum`). Seconds, if on, are 0.4T on the time's baseline.
@@ -58,22 +63,21 @@ Typical results (from `TypeScale`):
 
 | Size | ~dp | T | Shows |
 |---|---|---|---|
-| 4×1 | 290×80 | 34 | all three rows, full date, home label, both place lines |
-| 5×1 | 360×96 | 42 | same, larger |
+| 4×1 | 290×80 | 32 | small text 12.8sp; all three rows, full date, home label, both place lines |
+| 5×1 | 360×96 | 38 | small text 15.2sp; same |
 
 The place is shown in detail on two lines, specific over general: district over city
 ("Headingley" / "Leeds") for where you are, or place over region for a fixed place. The first
 line shares the date's row, the second the home time's. A place that doesn't fit is cut with "…".
 
 **Drop order when space runs out.** The time is never cut.
-1. Condition (shown before the first place line)
-2. Shorter date, down to Medium ("Tue, 15 Dec")
-3. Home label
-4. Place on one line ("Leeds")
-5. Numeric date ("15/12/26")
-6. Home time
-7. Place
-8. Date
+1. Shorter date, down to Medium ("Tue, 15 Dec")
+2. Home label
+3. Place on one line ("Leeds")
+4. Numeric date ("15/12/26")
+5. Home time
+6. Place
+7. Date
 
 To keep all three rows, T first shrinks by 2sp down to 80% of its starting size. Past that, rows
 drop in the order above, and only then does T shrink further, down to 20sp. A larger system font
@@ -125,7 +129,7 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
 
 - **Time:** System / 12h / 24h, seconds
 - **Date:** Full / Long / Medium / Short / Custom pattern / Off
-- **Weather:** where I am / fixed place (city search), °C / °F, place name, condition
+- **Weather:** where I am / fixed place (city search), °C / °F, place name
 - **Home time:** on/off, timezone, label, hide when in the same timezone
 - **Look:** text colour, shadow, text size
 - **Status rows:** location access, and the Samsung battery restriction if it applies

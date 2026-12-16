@@ -13,7 +13,6 @@ data class ScaleInput(
     val tempText: String,
     val placeLines: List<String>,
     val placeShort: String?,
-    val condition: String?,
     val homeTime: String?,
     val homeLabel: String?,
 )
@@ -37,7 +36,6 @@ data class LayoutPlan(
     val homeIconGapDp: Float,
     val dateIndex: Int,
     val placeLines: List<String>,
-    val showCondition: Boolean,
     val showHome: Boolean,
     val showHomeLabel: Boolean,
     val fits: Boolean,
@@ -46,12 +44,13 @@ data class LayoutPlan(
 // Ratios, breakpoints and drop order are explained in nowbar/PLAN.md.
 object TypeScale {
     const val MIN_TIME_SP = 20f
-    const val MIN_SMALL_SP = 11f
+    const val MIN_SMALL_SP = 12f
 
     const val TEMP_RATIO = 0.667f
-    const val SMALL_RATIO = 0.296f
+    const val SMALL_RATIO = 0.4f
 
-    // Google Sans Flex: hhea ascent and descent, cap height, and the digits' mean left bearing, in em.
+    // Typical sans metrics (measured on Google Sans Flex; Roboto and One UI's fonts are close):
+    // ascent and descent, cap height, and the digits' mean left bearing, in em.
     private const val ASC = 0.966f
     private const val DESC = 0.286f
     private const val CAP = 0.716f
@@ -61,7 +60,7 @@ object TypeScale {
     private const val ROW_GAP = 0.6f
     private const val CLOCK_GAP = 0.8f
 
-    // Text outside the font's Latin falls back to fonts with taller lines (CJK about 1.45 em);
+    // Text outside Latin falls back to fonts with taller lines (CJK about 1.45 em);
     // Android grows the line to fit them, so such a row is budgeted at this extra height.
     private const val FALLBACK_EXTRA = 0.25f
     private const val MIN_PLACE_EM = 4f
@@ -108,7 +107,6 @@ object TypeScale {
     private data class Variant(
         val dateIndex: Int,
         val placeLines: List<String>,
-        val showCondition: Boolean,
         val showHome: Boolean,
         val showHomeLabel: Boolean,
     )
@@ -120,14 +118,10 @@ object TypeScale {
         var v = Variant(
             dateIndex = if (input.dateLadder.isEmpty()) -1 else 0,
             placeLines = lines,
-            showCondition = input.condition != null,
             showHome = hasHome,
             showHomeLabel = hasHome && !input.homeLabel.isNullOrBlank(),
         )
         out += v
-        if (v.showCondition) {
-            v = v.copy(showCondition = false); out += v
-        }
         while (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 2) {
             v = v.copy(dateIndex = v.dateIndex + 1); out += v
         }
@@ -162,19 +156,15 @@ object TypeScale {
         val iconGap = 0.2f * tempSp * fs
         val homeIconGap = 0.3f * smallSp * fs
         val hPad = 0.25f * t
-        val vPad = 0.1f * t
+        val vPad = 0.05f * t
         val colGap = 0.33f * t
 
-        val condition = input.condition?.takeIf { v.showCondition }
-        val firstLine = listOfNotNull(condition, v.placeLines.getOrNull(0)).joinToString(" · ")
+        val firstLine = v.placeLines.getOrNull(0).orEmpty()
         val secondLine = v.placeLines.getOrNull(1).orEmpty()
 
-        // The condition must fit whole; a place name may be cut short with "…" by its TextView.
-        fun placeNeed(text: String, whole: Boolean): Float = when {
-            text.isEmpty() -> 0f
-            whole -> width(text, smallSp, fs)
-            else -> minOf(width(text, smallSp, fs), MIN_PLACE_EM * smallSp * fs)
-        }
+        // A place name may be cut short with "…" by its TextView.
+        fun placeNeed(text: String): Float =
+            if (text.isEmpty()) 0f else minOf(width(text, smallSp, fs), MIN_PLACE_EM * smallSp * fs)
         fun rowFits(left: Float, right: Float, avail: Float) =
             left + (if (left > 0f && right > 0f) colGap else 0f) + right <= avail
 
@@ -189,8 +179,8 @@ object TypeScale {
 
         val availW = input.widthDp - 2 * hPad
         val fitsW = timeW + colGap + tempW <= availW &&
-            rowFits(dateW, placeNeed(firstLine, condition != null), availW) &&
-            rowFits(homeW, placeNeed(secondLine, false), availW)
+            rowFits(dateW, placeNeed(firstLine), availW) &&
+            rowFits(homeW, placeNeed(secondLine), availW)
 
         val hasMid = dateW > 0f || firstLine.isNotEmpty()
         val hasBottom = v.showHome || secondLine.isNotEmpty()
@@ -231,21 +221,20 @@ object TypeScale {
             homeIconGapDp = homeIconGap,
             dateIndex = v.dateIndex,
             placeLines = v.placeLines,
-            showCondition = condition != null,
             showHome = v.showHome,
             showHomeLabel = v.showHomeLabel,
             fits = fitsW && fitsH,
         )
     }
 
-    /** Google Sans Flex covers Latin only: no Greek, Cyrillic or anything further. */
+    /** Latin only: other scripts come from fallback fonts with taller lines. */
     fun inFont(text: String): Boolean = text.all { c ->
         c.code < 0x250 || c.code in 0x1E00..0x1EFF || c.code in 0x2000..0x206F
     }
 
     fun width(text: String, sp: Float, fontScale: Float): Float = estimateWidthEm(text) * sp * fontScale
 
-    /** Advance widths of Google Sans Flex (Medium, the widest weight used), in em. */
+    /** Typical sans advance widths at Medium weight (from Google Sans Flex), in em. */
     fun estimateWidthEm(text: String): Float = text.sumOf { c ->
         when {
             c.code >= 0x2E80 -> 1.0 // CJK and other full-width text

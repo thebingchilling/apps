@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
-        Widget text. Colours are also set at runtime (with the hierarchy's opacity levels);
+        Widget text, in the phone's own font (the one picked in Settings > Font). Widgets can't
+        load an app's bundled fonts. Colours are also set at runtime (with the hierarchy's opacity levels);
         shadows can only come from here. Shadow radius/offset are in px (~4-6dp on a 3x screen).
     -->
     <style name="Nowbar.Text" parent="">
@@ -9,7 +10,6 @@
         <item name="android:layout_height">wrap_content</item>
         <item name="android:maxLines">1</item>
         <item name="android:includeFontPadding">false</item>
-        <item name="android:fontFamily">@font/google_sans_flex</item>
         <item name="android:fontFeatureSettings">tnum</item>
         <item name="android:textColor">#FFFFFFFF</item>
     </style>
