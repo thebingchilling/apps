@@ -20,6 +20,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.TreeSet;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -32,14 +33,21 @@ public class FontOverlay extends XposedModule {
     public void onPackageLoaded(PackageLoadedParam param) {
         if (!param.isFirstPackage()) return;
         try {
-            apply(param.getPackageName());
+            apply(param);
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "fonts left unchanged in " + param.getPackageName(), t);
         }
     }
 
-    private void apply(String pkg) throws Exception {
+    private void apply(PackageLoadedParam param) throws Exception {
+        String pkg = param.getPackageName();
         Set<String> saved = new HashSet<>(Arrays.asList(listRemoteFiles()));
+        if (saved.isEmpty()) return;
+        if (!StartGuard.enter(param.getApplicationInfo(), fingerprint(saved))) {
+            log(Log.WARN, TAG, "fonts skipped in " + pkg + ": its last starts with them ended early. "
+                    + "Pick or remove a font to try again.");
+            return;
+        }
         Fonts.Source source = new Fonts.Source() {
             @Override
             public ParcelFileDescriptor open(String name) throws IOException {
@@ -52,7 +60,7 @@ public class FontOverlay extends XposedModule {
             }
         };
         FontFamily latin = load(source, Fonts.LATIN, Fonts.LATIN_BOLD, pkg);
-        FontFamily emoji = load(source, Fonts.EMOJI, null, pkg);
+        FontFamily emoji = loadEmoji(source, pkg);
         FontFamily cjk = load(source, Fonts.CJK, Fonts.CJK_BOLD, pkg);
         if (latin == null && emoji == null && cjk == null) return;
 
@@ -102,13 +110,64 @@ public class FontOverlay extends XposedModule {
         }
     }
 
+    private FontFamily loadEmoji(Fonts.Source source, String pkg) {
+        if (!source.has(Fonts.EMOJI)) return null;
+        Font font;
+        try {
+            font = Fonts.font(source.open(Fonts.EMOJI), 400);
+        } catch (IOException | RuntimeException e) {
+            log(Log.ERROR, TAG, "skipped the emoji font in " + pkg, e);
+            return null;
+        }
+        // Text asking for emoji style (U+FE0F, keycaps) goes to the family tagged und-Zsye; the tag
+        // can only be set through the hidden build(langTags, variant, isCustomFallback, ...).
+        try {
+            for (Method method : FontFamily.Builder.class.getDeclaredMethods()) {
+                Object[] args = emojiBuildArgs(method);
+                if (args == null) continue;
+                method.setAccessible(true);
+                return (FontFamily) method.invoke(new FontFamily.Builder(font), args);
+            }
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            log(Log.WARN, TAG, "emoji font not tagged as emoji in " + pkg, e);
+        }
+        return new FontFamily.Builder(font).build();
+    }
+
+    private static Object[] emojiBuildArgs(Method method) {
+        Class<?>[] types = method.getParameterTypes();
+        if (!method.getName().equals("build") || types.length < 3 || types[0] != String.class) return null;
+        Object[] args = new Object[types.length];
+        int booleans = 0;
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] == String.class) args[i] = "und-Zsye";
+            else if (types[i] == int.class) args[i] = 0;
+            else if (types[i] == boolean.class) args[i] = booleans++ == 0;
+            else return null;
+        }
+        return args;
+    }
+
+    private String fingerprint(Set<String> saved) {
+        StringBuilder result = new StringBuilder();
+        for (String name : new TreeSet<>(saved)) {
+            long size = -1;
+            try (ParcelFileDescriptor fd = openRemoteFile(name)) {
+                size = fd.getStatSize();
+            } catch (IOException | RuntimeException ignored) {
+            }
+            result.append(name).append('=').append(size).append(';');
+        }
+        return result.toString();
+    }
+
     private static Typeface build(String name, Typeface original, FontFamily latin, FontFamily primary,
                                   FontFamily emoji, FontFamily cjk) {
         Typeface.CustomFallbackBuilder builder = new Typeface.CustomFallbackBuilder(latin != null ? latin : primary);
-        // The stock primary goes before CJK and emoji: CJK fonts carry Greek and Cyrillic, and emoji fonts carry digits.
+        // Stock primary first, as CJK fonts carry Greek and Cyrillic; CJK before emoji keeps ★ ♥ as text, like stock.
         if (latin != null) builder.addCustomFallback(primary);
-        if (emoji != null) builder.addCustomFallback(emoji);
         if (cjk != null) builder.addCustomFallback(cjk);
+        if (emoji != null) builder.addCustomFallback(emoji);
         int slant = original.isItalic() ? FontStyle.FONT_SLANT_ITALIC : FontStyle.FONT_SLANT_UPRIGHT;
         return builder.setStyle(new FontStyle(original.getWeight(), slant))
                 .setSystemFallback(name)

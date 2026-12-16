@@ -38,23 +38,30 @@ colour glyphs draw nothing on Android and are refused, as are WOFF files.
 A CJK font needs Chinese, Japanese or Korean characters (any one of them).
 
 Saved fonts are copied into Vector's module storage, so you can delete the
-files you picked. **Remove** puts a slot back to the system font.
+files you picked. **Remove** puts a slot back to the system font. Replacing a
+font saves it as a new file, so apps already running keep the old one safely
+until they restart.
 
 Changes reach each app the next time it starts. The module never restarts
 anything: restart the apps, or restart the phone yourself.
 
 ## What it changes
 
-Nothing outside the ticked apps' memory: no files, props, settings or
-partitions are touched, no root command runs, and nothing keeps running. It
-holds no permissions.
+Nothing outside the ticked apps' memory, except one small crash-guard file in
+each ticked app's own data folder (`font-overlay-<process>`, see below): no
+props, settings or partitions are touched, no root command runs, and nothing
+keeps running. It holds no permissions.
 
 There are no method hooks. When a ticked app starts, it has already received
 the system font map, so the module rebuilds that map once in the app's memory:
 
-- Every system family gets your emoji and CJK fonts in front of its own
-  fallback chain, after the family's own first font (so digits keep coming from
-  the text font, and Greek and Cyrillic don't switch to the CJK font).
+- Every system family gets your CJK and then your emoji font in front of its
+  own fallback chain, after the family's own first font (so digits keep coming
+  from the text font, and Greek and Cyrillic don't switch to the CJK font).
+  CJK goes before emoji, as on stock Android, so symbols like ★ and ♥ stay
+  text. The emoji font is tagged as Android's emoji family (`und-Zsye`), so
+  emoji asked for in colour (`❤️`, keycaps like `1️⃣`) come from it rather than
+  the system emoji.
 - Families whose first font is the same as `sans-serif`'s (same files, same
   width) get your Latin font in front as well. That covers `sans-serif`, all its
   weight aliases and any brand family built on the same font. Condensed, serif
@@ -69,9 +76,12 @@ its own, and the others still apply. Rebuilding the map reads the system font
 list once per app start.
 
 If a font ever makes apps crash (a malformed file that passed the check but
-breaks Android's font engine on other characters), open Font Overlay and press
-**Remove** on that slot, or turn the module off in Vector, then restart the
-apps.
+breaks Android's font engine on other characters), the crash guard stops it
+going on: when an app's last three starts with your fonts each ended within a
+minute, that app gets its stock fonts until you pick or remove a font. This
+keeps System UI from crash-looping into Android's own crash recovery (which
+resets settings and can end at a factory-reset prompt). Then open Font Overlay
+and press **Remove** on the bad slot, or turn the module off in Vector.
 
 The app has one screen, and ships the libxposed `service` library, whose
 exported provider is how Vector hands the app its file storage (see rule 0 in

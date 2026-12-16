@@ -325,8 +325,12 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Vector's storage has no rename, so the file is written in place and checked by size afterwards. */
+    /**
+     * Running apps have the old font mapped into memory, and truncating that file under them crashes
+     * them. Deleting first gives the new font a new file while the old one lives on until they restart.
+     */
     private static boolean store(XposedService service, String name, File copy) {
+        deleteQuietly(service, name);
         try (ParcelFileDescriptor fd = service.openRemoteFile(name);
              FileOutputStream out = new FileOutputStream(fd.getFileDescriptor());
              InputStream in = new FileInputStream(copy)) {
