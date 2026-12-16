@@ -2,6 +2,11 @@
 <resources>
     <string name="app_name">Nowbar</string>
     <string name="widget_description">Time, date, local weather and home time</string>
+    <string name="todo_widget_name">Nowbar To-do</string>
+    <string name="todo_widget_description">A to-do list: tap to tick off, + to add</string>
+    <string name="todo_default_title">To-do</string>
+    <string name="todo_add">Add a task</string>
+    <string name="todo_empty">Nothing to do</string>
     <string name="temp_placeholder">--°</string>
     <string name="cond_clear">Clear</string>
     <string name="cond_partly_cloudy">Partly cloudy</string>

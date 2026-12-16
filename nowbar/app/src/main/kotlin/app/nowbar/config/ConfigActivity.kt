@@ -67,6 +67,7 @@ import app.nowbar.data.ShadowStrength
 import app.nowbar.data.TextSize
 import app.nowbar.data.TimeFormat
 import app.nowbar.data.WidgetSettings
+import app.nowbar.widget.NowbarWidgetProvider
 import app.nowbar.widget.WidgetRenderer
 import app.nowbar.widget.WidgetUpdater
 import app.nowbar.work.Scheduler
@@ -84,7 +85,8 @@ class ConfigActivity : ComponentActivity() {
         enableEdgeToEdge()
         val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        val ours = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider?.packageName == packageName
+        val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider
+        val ours = provider?.packageName == packageName && provider.className == NowbarWidgetProvider::class.java.name
         if (id == AppWidgetManager.INVALID_APPWIDGET_ID || !ours) {
             finish()
             return

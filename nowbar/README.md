@@ -39,6 +39,17 @@ refreshes the temperature. With TalkBack on, one activation of the weather is en
 It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
 with the size, and the least important parts drop out first when space runs short.
 
+### To-do widget
+
+A second widget, **Nowbar To-do**, is a plain list in the same font and text style, straight on
+the wallpaper. Each widget is its own list.
+
+- Tap a task to tick it off; ticked tasks are struck through, dimmed and moved to the bottom.
+- Tap **+** to add tasks. Long-press → **Settings** opens the same sheet: rename the list, tap
+  a task to edit or delete it, and **Clear completed**.
+
+Kept small on purpose: no reminders, dates, sorting, multiple lists per widget or themes.
+
 ## Battery and accuracy
 
 - The clocks cost nothing. Time, date, seconds and home time are `TextClock`s that the

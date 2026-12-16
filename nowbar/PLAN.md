@@ -146,12 +146,19 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
   rules that exclude everything).
 - Settings only open for this app's own widget ids.
 
+## To-do widget
+
+A second, independent widget (`TodoWidgetProvider`): a title and **+** over a list, one list per
+widget, stored as JSON per widget id. Rows are a `RemoteCollectionItems` list, so there's no
+service. A tap fills the task id into one mutable broadcast template aimed at a non-exported
+receiver, which toggles and redraws. Text tone follows the wallpaper (auto) with the subtle
+shadow, so it has three generated layouts. Everything else happens in `TodoActivity`, a bottom
+sheet opened by **+** or long-press → Settings.
+
 ## Not done / later
 
 - **Toolchain upgrade:** AGP 9, Kotlin 2.5, current AndroidX, and targetSdk 38 (lint's remaining
   warnings). Held at AGP 8.13 / targetSdk 36 on purpose: AGP 9 is a migration, not a bump.
-- **Refresh broadcast:** the widget provider must be exported, so another app could send it
-  "refresh". The worst case is one extra weather fetch, deduplicated, so this is accepted.
 
 - Real-device testing on One UI 8.5: resizing, dark mode, whether the launcher shows
   "Settings" on long-press, and Samsung background limits.
