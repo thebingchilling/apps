@@ -51,9 +51,9 @@ public class FontOverlay extends XposedModule {
                 return saved.contains(name);
             }
         };
-        FontFamily latin = Fonts.load(source, Fonts.LATIN, Fonts.LATIN_BOLD);
-        FontFamily emoji = Fonts.load(source, Fonts.EMOJI, null);
-        FontFamily cjk = Fonts.load(source, Fonts.CJK, Fonts.CJK_BOLD);
+        FontFamily latin = load(source, Fonts.LATIN, Fonts.LATIN_BOLD, pkg);
+        FontFamily emoji = load(source, Fonts.EMOJI, null, pkg);
+        FontFamily cjk = load(source, Fonts.CJK, Fonts.CJK_BOLD, pkg);
         if (latin == null && emoji == null && cjk == null) return;
 
         Method getMap = Typeface.class.getDeclaredMethod("getSystemFontMap");
@@ -91,6 +91,15 @@ public class FontOverlay extends XposedModule {
 
         setMap.invoke(null, overlaid);
         log(Log.INFO, TAG, pkg + ": overlaid " + overlaid.size() + " families, Latin font on " + latinNames);
+    }
+
+    private FontFamily load(Fonts.Source source, String standard, String bold, String pkg) {
+        try {
+            return Fonts.load(source, standard, bold);
+        } catch (IOException | RuntimeException e) {
+            log(Log.ERROR, TAG, "skipped the " + standard + " font in " + pkg, e);
+            return null;
+        }
     }
 
     private static Typeface build(String name, Typeface original, FontFamily latin, FontFamily primary,

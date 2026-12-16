@@ -1,6 +1,7 @@
 package app.root.fontoverlay;
 
 import android.app.Activity;
+import android.content.ContentResolver;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -38,33 +39,42 @@ import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
 
 public class MainActivity extends Activity {
-    /** {@code standard} is set only on a Bold slot: the slot it belongs to. */
+    /** {@code standard} is set only on a Bold slot: the slot it belongs to. {@code probe} passes on any one of its characters. */
     private record Slot(String name, String label, int weight, String probe, String sample, String missing,
                         String standard) {
     }
 
+    private record Snapshot(boolean connected, String connection, Set<String> saved, Set<String> flex,
+                            Typeface[] previews) {
+    }
+
     private static final String LATIN_SAMPLE = "The quick brown fox 0123";
     private static final String CJK_SAMPLE = "永 中文 日本語 한국어";
+    private static final String CJK_MISSING = "Chinese, Japanese or Korean characters";
     private static final String RETIRED_MEDIUM = "latin-medium";
 
     private static final Slot[] SLOTS = {
             new Slot(Fonts.LATIN, "Latin (standard or Flex)", 400, "A", LATIN_SAMPLE, "Latin letters", null),
             new Slot(Fonts.LATIN_BOLD, "Latin Bold (optional)", 700, "A", LATIN_SAMPLE, "Latin letters", Fonts.LATIN),
-            new Slot(Fonts.CJK, "CJK (standard or Flex)", 400, "永", CJK_SAMPLE, "CJK characters", null),
-            new Slot(Fonts.CJK_BOLD, "CJK Bold (optional)", 700, "永", CJK_SAMPLE, "CJK characters", Fonts.CJK),
+            new Slot(Fonts.CJK, "CJK (standard or Flex)", 400, "永あ한", CJK_SAMPLE, CJK_MISSING, null),
+            new Slot(Fonts.CJK_BOLD, "CJK Bold (optional)", 700, "永あ한", CJK_SAMPLE, CJK_MISSING, Fonts.CJK),
             new Slot(Fonts.EMOJI, "Emoji", 400, "😀", "😀 👍🏽 ❤️ 🇯🇵 👩‍💻", "emoji", null),
     };
 
+    // A save outlives a rotation, so its state belongs to the process, not to one activity.
     private static boolean sListening;
     private static volatile XposedService sService;
     private static MainActivity sShown;
+    private static boolean sBusy;
+    private static String sResult = "";
 
     private final TextView[] states = new TextView[SLOTS.length];
     private final TextView[] samples = new TextView[SLOTS.length];
     private final Button[] removes = new Button[SLOTS.length];
     private final Button[] chooses = new Button[SLOTS.length];
     private TextView status;
-    private boolean busy;
+    private TextView result;
+    private Snapshot shown;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,8 +112,8 @@ public class MainActivity extends Activity {
     }
 
     private static void refreshShown() {
-        MainActivity shown = sShown;
-        if (shown != null) shown.runOnUiThread(shown::refresh);
+        MainActivity activity = sShown;
+        if (activity != null) activity.runOnUiThread(activity::refresh);
     }
 
     private View layout() {
@@ -117,6 +127,7 @@ public class MainActivity extends Activity {
         });
 
         status = text(root, "", 14);
+        result = text(root, "", 14);
         for (int i = 0; i < SLOTS.length; i++) {
             final int index = i;
             TextView label = text(root, SLOTS[i].label(), 18);
@@ -159,31 +170,65 @@ public class MainActivity extends Activity {
     }
 
     private void refresh() {
+        show();
         XposedService service = sService;
+        new Thread(() -> {
+            Snapshot snapshot = snapshot(service);
+            runOnUiThread(() -> {
+                if (isDestroyed()) return;
+                shown = snapshot;
+                show();
+            });
+        }).start();
+    }
+
+    private static Snapshot snapshot(XposedService service) {
         Set<String> saved = new HashSet<>();
-        if (service == null) {
-            status.setText("Not connected to Vector. Enable Font Overlay in Vector, then open this again.");
-        } else {
-            try {
-                saved.addAll(Arrays.asList(service.listRemoteFiles()));
-                if (saved.remove(RETIRED_MEDIUM)) service.deleteRemoteFile(RETIRED_MEDIUM);
-                status.setText("Connected to Vector.");
-            } catch (RuntimeException e) {
-                status.setText("Vector didn't answer: " + e.getMessage());
-            }
-        }
         Set<String> flex = new HashSet<>();
+        Typeface[] previews = new Typeface[SLOTS.length];
+        if (service == null) {
+            return new Snapshot(false, "Not connected to Vector. Enable Font Overlay in Vector, then open this again.",
+                    saved, flex, previews);
+        }
+        try {
+            saved.addAll(Arrays.asList(service.listRemoteFiles()));
+            if (saved.remove(RETIRED_MEDIUM)) service.deleteRemoteFile(RETIRED_MEDIUM);
+        } catch (RuntimeException e) {
+            return new Snapshot(false, "Vector didn't answer: " + e.getMessage(), saved, flex, previews);
+        }
         for (int i = 0; i < SLOTS.length; i++) {
             Slot slot = SLOTS[i];
-            boolean has = saved.contains(slot.name());
-            Font font = has ? savedFont(service, slot) : null;
-            if (font != null && slot.standard() == null && Fonts.flex(font) != null) flex.add(slot.name());
-            states[i].setText(state(slot, has, saved, flex));
-            samples[i].setTypeface(font == null ? Typeface.DEFAULT
-                    : new Typeface.CustomFallbackBuilder(new FontFamily.Builder(font).build())
-                    .setSystemFallback("sans-serif").build());
-            chooses[i].setEnabled(service != null && !busy);
-            removes[i].setEnabled(service != null && has && !busy);
+            if (!saved.contains(slot.name())) continue;
+            try {
+                Font font = Fonts.font(service.openRemoteFile(slot.name()), slot.weight());
+                if (slot.standard() == null && Fonts.flex(font) != null) flex.add(slot.name());
+                previews[i] = new Typeface.CustomFallbackBuilder(new FontFamily.Builder(font).build())
+                        .setSystemFallback("sans-serif").build();
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+        return new Snapshot(true, "Connected to Vector.", saved, flex, previews);
+    }
+
+    private void show() {
+        result.setText(sResult);
+        Snapshot snapshot = shown;
+        if (snapshot == null) {
+            status.setText("Connecting to Vector…");
+            for (int i = 0; i < SLOTS.length; i++) {
+                chooses[i].setEnabled(false);
+                removes[i].setEnabled(false);
+            }
+            return;
+        }
+        status.setText(snapshot.connection());
+        for (int i = 0; i < SLOTS.length; i++) {
+            Slot slot = SLOTS[i];
+            boolean has = snapshot.saved().contains(slot.name());
+            states[i].setText(state(slot, has, snapshot.saved(), snapshot.flex()));
+            samples[i].setTypeface(snapshot.previews()[i] != null ? snapshot.previews()[i] : Typeface.DEFAULT);
+            chooses[i].setEnabled(snapshot.connected() && !sBusy);
+            removes[i].setEnabled(snapshot.connected() && has && !sBusy);
         }
     }
 
@@ -201,14 +246,6 @@ public class MainActivity extends Activity {
         return has ? "Saved" : "Not set: bold is drawn from the standard font";
     }
 
-    private static Font savedFont(XposedService service, Slot slot) {
-        try {
-            return Fonts.font(service.openRemoteFile(slot.name()), slot.weight());
-        } catch (IOException | RuntimeException e) {
-            return null;
-        }
-    }
-
     private void choose(int index) {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
@@ -222,14 +259,15 @@ public class MainActivity extends Activity {
         if (requestCode < 0 || requestCode >= SLOTS.length) return;
         Slot slot = SLOTS[requestCode];
         Uri uri = data.getData();
-        run(slot.label() + ": checking…", () -> save(slot, uri));
+        ContentResolver resolver = getApplicationContext().getContentResolver();
+        File cache = getCacheDir();
+        run(slot.label() + ": checking…", () -> save(slot, uri, resolver, cache));
     }
 
     private void remove(int index) {
         Slot slot = SLOTS[index];
         run(slot.label() + ": removing…", () -> {
-            XposedService service = requireService();
-            service.deleteRemoteFile(slot.name());
+            requireService().deleteRemoteFile(slot.name());
             return slot.label() + " removed.";
         });
     }
@@ -239,57 +277,72 @@ public class MainActivity extends Activity {
     }
 
     private void run(String working, Job job) {
-        busy = true;
-        status.setText(working);
-        refreshButtons();
+        if (sBusy) return;
+        sBusy = true;
+        sResult = working;
+        show();
         new Thread(() -> {
-            String result;
+            String message;
             try {
-                result = job.run();
+                message = job.run();
             } catch (Exception e) {
-                result = "Failed: " + e.getMessage();
+                message = "Failed: " + e.getMessage();
             }
-            String message = result;
+            String done = message;
             runOnUiThread(() -> {
-                busy = false;
-                refresh();
-                status.setText(message);
+                sBusy = false;
+                sResult = done;
+                refreshShown();
             });
         }).start();
     }
 
-    private void refreshButtons() {
-        for (int i = 0; i < SLOTS.length; i++) {
-            chooses[i].setEnabled(false);
-            removes[i].setEnabled(false);
-        }
-    }
-
-    private XposedService requireService() throws IOException {
+    /** After the picker, the process may be new and Vector's binder not here yet; it arrives within moments. */
+    private static XposedService requireService() throws IOException, InterruptedException {
+        for (int waited = 0; sService == null && waited < 5000; waited += 100) Thread.sleep(100);
         XposedService service = sService;
         if (service == null) throw new IOException("not connected to Vector");
         return service;
     }
 
-    private String save(Slot slot, Uri uri) throws Exception {
+    private static String save(Slot slot, Uri uri, ContentResolver resolver, File cache) throws Exception {
         XposedService service = requireService();
-        File copy = new File(getCacheDir(), slot.name());
+        File copy = new File(cache, slot.name());
         try {
-            try (InputStream in = getContentResolver().openInputStream(uri)) {
+            try (InputStream in = resolver.openInputStream(uri)) {
                 if (in == null) throw new IOException("the file couldn't be opened");
                 Files.copy(in, copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
             }
             String problem = problem(slot, copy);
             if (problem != null) return slot.label() + " not saved: " + problem;
-            try (ParcelFileDescriptor fd = service.openRemoteFile(slot.name());
-                 FileOutputStream out = new FileOutputStream(fd.getFileDescriptor());
-                 InputStream in = new FileInputStream(copy)) {
-                out.getChannel().truncate(0);
-                copy(in, out);
+            if (!store(service, slot.name(), copy)) {
+                deleteQuietly(service, slot.name());
+                return slot.label() + " not saved: copying it into Vector failed, so this slot is back to the system font.";
             }
             return slot.label() + " saved. You can delete the file you picked.";
         } finally {
             copy.delete();
+        }
+    }
+
+    /** Vector's storage has no rename, so the file is written in place and checked by size afterwards. */
+    private static boolean store(XposedService service, String name, File copy) {
+        try (ParcelFileDescriptor fd = service.openRemoteFile(name);
+             FileOutputStream out = new FileOutputStream(fd.getFileDescriptor());
+             InputStream in = new FileInputStream(copy)) {
+            out.getChannel().truncate(0);
+            copy(in, out);
+            out.getFD().sync();
+            return fd.getStatSize() == copy.length();
+        } catch (IOException | RuntimeException e) {
+            return false;
+        }
+    }
+
+    private static void deleteQuietly(XposedService service, String name) {
+        try {
+            service.deleteRemoteFile(name);
+        } catch (RuntimeException ignored) {
         }
     }
 
@@ -311,23 +364,38 @@ public class MainActivity extends Activity {
         paint.setTypeface(typeface);
         paint.setTextSize(96);
 
-        String probe = slot.probe();
-        PositionedGlyphs glyphs = TextRunShaper.shapeTextRun(probe, 0, probe.length(), 0, probe.length(),
-                0f, 0f, false, paint);
         boolean covered = false;
-        for (int i = 0; i < glyphs.glyphCount(); i++) {
-            if (font.equals(glyphs.getFont(i)) && glyphs.getGlyphId(i) != 0) covered = true;
+        String probe = slot.probe();
+        for (int offset = 0; offset < probe.length(); ) {
+            int length = Character.charCount(probe.codePointAt(offset));
+            String character = probe.substring(offset, offset + length);
+            offset += length;
+            if (!covers(font, paint, character)) continue;
+            covered = true;
+            if (draws(paint, character)) return null;
         }
         if (!covered) return "it has no " + slot.missing() + ".";
+        return "Android draws nothing with it. Colour fonts that only have SVG glyphs aren't supported.";
+    }
 
+    private static boolean covers(Font font, Paint paint, String text) {
+        PositionedGlyphs glyphs = TextRunShaper.shapeTextRun(text, 0, text.length(), 0, text.length(),
+                0f, 0f, false, paint);
+        for (int i = 0; i < glyphs.glyphCount(); i++) {
+            if (font.equals(glyphs.getFont(i)) && glyphs.getGlyphId(i) != 0) return true;
+        }
+        return false;
+    }
+
+    private static boolean draws(Paint paint, String text) {
         Bitmap bitmap = Bitmap.createBitmap(160, 160, Bitmap.Config.ARGB_8888);
-        new Canvas(bitmap).drawText(probe, 16, 120, paint);
+        new Canvas(bitmap).drawText(text, 16, 120, paint);
         int[] pixels = new int[bitmap.getWidth() * bitmap.getHeight()];
         bitmap.getPixels(pixels, 0, bitmap.getWidth(), 0, 0, bitmap.getWidth(), bitmap.getHeight());
         bitmap.recycle();
         for (int pixel : pixels) {
-            if ((pixel >>> 24) != 0) return null;
+            if ((pixel >>> 24) != 0) return true;
         }
-        return "Android draws nothing with it. Colour fonts that only have SVG glyphs aren't supported.";
+        return false;
     }
 }

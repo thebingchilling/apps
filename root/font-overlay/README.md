@@ -35,6 +35,8 @@ Each file is checked with Android's own font code before it's saved: it must
 open, have the slot's characters, and actually draw. Fonts that only have SVG
 colour glyphs draw nothing on Android and are refused, as are WOFF files.
 
+A CJK font needs Chinese, Japanese or Korean characters (any one of them).
+
 Saved fonts are copied into Vector's module storage, so you can delete the
 files you picked. **Remove** puts a slot back to the system font.
 
@@ -62,8 +64,14 @@ the system font map, so the module rebuilds that map once in the app's memory:
 
 It uses Android's hidden `Typeface.getSystemFontMap`/`setSystemFontMap` and
 `SystemFonts.buildSystemFallback`. Anything that fails is logged in Vector and
-the app keeps its stock fonts. Rebuilding the map reads the system font list
-once per app start.
+the app keeps its stock fonts; a saved font that can't be read is skipped on
+its own, and the others still apply. Rebuilding the map reads the system font
+list once per app start.
+
+If a font ever makes apps crash (a malformed file that passed the check but
+breaks Android's font engine on other characters), open Font Overlay and press
+**Remove** on that slot, or turn the module off in Vector, then restart the
+apps.
 
 The app has one screen, and ships the libxposed `service` library, whose
 exported provider is how Vector hands the app its file storage (see rule 0 in
@@ -76,6 +84,8 @@ exported provider is how Vector hands the app its file storage (see rule 0 in
   the like).
 - Apps that set their own font for text: they get your emoji and CJK fonts as
   fallback only.
+- Regional CJK forms: your one CJK font is used for Chinese, Japanese and
+  Korean alike, where Android normally picks a regional font for each.
 
 ## Tested on
 
