@@ -11,7 +11,8 @@ data class ScaleInput(
     val showSeconds: Boolean,
     val dateLadder: List<String>,
     val tempText: String,
-    val placeLadder: List<String>,
+    val placeLines: List<String>,
+    val placeShort: String?,
     val condition: String?,
     val homeTime: String?,
     val homeLabel: String?,
@@ -29,9 +30,8 @@ data class LayoutPlan(
     val vPadDp: Float,
     val colGapDp: Float,
     val rowGapDp: Float,
-    val homeGapDp: Float,
     val dateIndex: Int,
-    val place: String?,
+    val placeLines: List<String>,
     val showCondition: Boolean,
     val showHome: Boolean,
     val showHomeLabel: Boolean,
@@ -49,6 +49,8 @@ object TypeScale {
 
     private const val LINE_TIME = 1.18f
     private const val LINE_SMALL = 1.3f
+    private const val MIN_PLACE_EM = 4f
+    private const val KEEP_ROWS_SHRINK = 0.8f
 
     fun plan(input: ScaleInput): LayoutPlan {
         val fs = input.fontScale.coerceAtLeast(0.5f)
@@ -61,18 +63,29 @@ object TypeScale {
         val variants = variants(input)
         val start = t
         var last: LayoutPlan? = null
-        // A smaller clock beats an empty second row, so that is tried before dropping the date.
-        for (keepDate in listOf(input.dateLadder.isNotEmpty(), false)) {
+        val hasDate = input.dateLadder.isNotEmpty()
+        val hasHome = input.homeTime != null
+        val lineCount = variants.first().placeLines.size
+        // A slightly smaller clock beats losing a row, but not so small that the hierarchy flattens.
+        val keepFloor = maxOf(MIN_TIME_SP, KEEP_ROWS_SHRINK * start)
+        val passes = listOf(
+            keepFloor to { v: Variant ->
+                (!hasDate || v.dateIndex >= 0) && (!hasHome || v.showHome) && v.placeLines.size == lineCount
+            },
+            keepFloor to { v: Variant -> !hasDate || v.dateIndex >= 0 },
+            MIN_TIME_SP to { _: Variant -> true },
+        )
+        for ((floor, allowed) in passes) {
             t = start
             while (true) {
                 for (v in variants) {
-                    if (keepDate && v.dateIndex < 0) continue
+                    if (!allowed(v)) continue
                     val p = build(input, t, v, fs)
                     if (p.fits) return p
                     last = p
                 }
-                if (t <= MIN_TIME_SP) break
-                t = (t - 2f).coerceAtLeast(MIN_TIME_SP)
+                if (t - 2f < floor) break
+                t -= 2f
             }
         }
         return last!!.copy(fits = false)
@@ -80,8 +93,7 @@ object TypeScale {
 
     private data class Variant(
         val dateIndex: Int,
-        val placeIndex: Int, // -1 = hidden
-        val placeChars: Int, // shortens the chosen place with "…"
+        val placeLines: List<String>,
         val showCondition: Boolean,
         val showHome: Boolean,
         val showHomeLabel: Boolean,
@@ -89,12 +101,11 @@ object TypeScale {
 
     private fun variants(input: ScaleInput): List<Variant> {
         val out = mutableListOf<Variant>()
-        val places = input.placeLadder
+        val lines = input.placeLines.filter { it.isNotBlank() }.take(2)
         val hasHome = input.homeTime != null
         var v = Variant(
             dateIndex = if (input.dateLadder.isEmpty()) -1 else 0,
-            placeIndex = if (places.isEmpty()) -1 else 0,
-            placeChars = places.firstOrNull()?.length ?: 0,
+            placeLines = lines,
             showCondition = input.condition != null,
             showHome = hasHome,
             showHomeLabel = hasHome && !input.homeLabel.isNullOrBlank(),
@@ -103,29 +114,25 @@ object TypeScale {
         if (v.showCondition) {
             v = v.copy(showCondition = false); out += v
         }
-        // The last rung is the numeric date, which reads worse than a shortened place name.
+        // The last rung is the numeric date, which reads worse than a one-line place.
         while (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 2) {
             v = v.copy(dateIndex = v.dateIndex + 1); out += v
         }
         if (v.showHomeLabel) {
             v = v.copy(showHomeLabel = false); out += v
         }
-        while (v.placeIndex >= 0 && v.placeIndex < places.size - 1) {
-            v = v.copy(placeIndex = v.placeIndex + 1, placeChars = places[v.placeIndex + 1].length); out += v
+        val short = input.placeShort?.takeIf { it.isNotBlank() } ?: lines.lastOrNull()
+        if (v.placeLines.size > 1 && short != null) {
+            v = v.copy(placeLines = listOf(short)); out += v
         }
         if (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 1) {
             v = v.copy(dateIndex = input.dateLadder.size - 1); out += v
         }
-        if (v.placeIndex >= 0) {
-            var n = places[v.placeIndex].length - 2
-            while (n >= 4) {
-                v = v.copy(placeChars = n); out += v
-                n -= 2
-            }
-            v = v.copy(placeIndex = -1); out += v
-        }
         if (v.showHome) {
-            v = v.copy(showHome = false); out += v
+            v = v.copy(showHome = false, showHomeLabel = false); out += v
+        }
+        if (v.placeLines.isNotEmpty()) {
+            v = v.copy(placeLines = emptyList()); out += v
         }
         if (v.dateIndex >= 0) {
             v = v.copy(dateIndex = -1); out += v
@@ -144,34 +151,40 @@ object TypeScale {
         val vPad = 0.1f * t
         val colGap = 0.33f * t
         val rowGap = 0.08f * t
-        val homeGap = 0.3f * t
 
-        val place = if (v.placeIndex >= 0) shorten(input.placeLadder[v.placeIndex], v.placeChars) else null
         val condition = input.condition?.takeIf { v.showCondition }
+        val firstLine = listOfNotNull(condition, v.placeLines.getOrNull(0)).joinToString(" · ")
+        val secondLine = v.placeLines.getOrNull(1).orEmpty()
+
+        // The condition must fit whole; a place name may be cut short with "…" by its TextView.
+        fun placeNeed(text: String, whole: Boolean): Float = when {
+            text.isEmpty() -> 0f
+            whole -> width(text, smallSp, fs)
+            else -> minOf(width(text, smallSp, fs), MIN_PLACE_EM * smallSp * fs)
+        }
+        fun rowFits(left: Float, right: Float, avail: Float) =
+            left + (if (left > 0f && right > 0f) colGap else 0f) + right <= avail
 
         val timeW = width(input.timeText, t, fs) +
             if (input.showSeconds) 0.15f * t + width("00", secondsSp, fs) else 0f
         val tempW = iconDp + 0.12f * t + width(input.tempText, tempSp, fs)
-
         val dateW = if (v.dateIndex >= 0) width(input.dateLadder[v.dateIndex], smallSp, fs) else 0f
         val homeW = if (v.showHome) {
             homeIconDp + 0.12f * t + width(input.homeTime!!, homeSp, fs) +
                 if (v.showHomeLabel) 0.15f * t + width(input.homeLabel!!, homeSp, fs) else 0f
         } else 0f
-        val bottomLeftW = dateW + (if (dateW > 0 && homeW > 0) homeGap else 0f) + homeW
-        val placeLine = listOfNotNull(condition, place).joinToString(" · ")
-        val placeW = if (placeLine.isNotEmpty()) width(placeLine, smallSp, fs) else 0f
 
         val availW = input.widthDp - 2 * hPad
         val fitsW = timeW + colGap + tempW <= availW &&
-            bottomLeftW + (if (bottomLeftW > 0 && placeW > 0) colGap else 0f) + placeW <= availW
+            rowFits(dateW, placeNeed(firstLine, condition != null), availW) &&
+            rowFits(homeW, placeNeed(secondLine, false), availW)
 
+        val smallLine = smallSp * fs * LINE_SMALL
         var h = maxOf(t, tempSp) * fs * LINE_TIME
-        val bottomRowH = maxOf(
-            if (dateW > 0f || placeW > 0f) smallSp * fs * LINE_SMALL else 0f,
-            if (v.showHome) homeSp * fs * LINE_SMALL else 0f,
-        )
-        if (bottomRowH > 0f) h += rowGap + bottomRowH
+        if (dateW > 0f || firstLine.isNotEmpty()) h += rowGap + smallLine
+        if (v.showHome || secondLine.isNotEmpty()) {
+            h += rowGap + maxOf(if (v.showHome) homeSp * fs * LINE_SMALL else 0f, if (secondLine.isNotEmpty()) smallLine else 0f)
+        }
         val fitsH = h <= input.heightDp - 2 * vPad
 
         return LayoutPlan(
@@ -186,20 +199,13 @@ object TypeScale {
             vPadDp = vPad,
             colGapDp = colGap,
             rowGapDp = rowGap,
-            homeGapDp = homeGap,
             dateIndex = v.dateIndex,
-            place = place,
+            placeLines = v.placeLines,
             showCondition = condition != null,
             showHome = v.showHome,
             showHomeLabel = v.showHomeLabel,
             fits = fitsW && fitsH,
         )
-    }
-
-    private fun shorten(text: String, chars: Int): String? {
-        if (text.isBlank() || chars <= 0) return null
-        if (chars >= text.length) return text
-        return text.take(chars - 1).trimEnd() + "…"
     }
 
     fun width(text: String, sp: Float, fontScale: Float): Float = estimateWidthEm(text) * sp * fontScale

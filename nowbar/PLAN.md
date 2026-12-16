@@ -18,7 +18,8 @@ item on the same row.
 ```
 ┌────────────────────────────────────────────────────────────────┐
 │  14:32                                                  ☁ 7°   │
-│  Tue, 15 Dec  ⌂ 09:32 Tue  New York       Headingley, Leeds    │
+│  Tuesday, 15 December 2026                        Headingley   │
+│  ⌂ 09:32 Tue  New York                                 Leeds   │
 └────────────────────────────────────────────────────────────────┘
 ```
 
@@ -45,25 +46,26 @@ Typical results (from `TypeScale`):
 
 | Size | ~dp | T | Shows |
 |---|---|---|---|
-| 4×1 | 290×80 | 36 | time, "Tue, 15 Dec", home time, "Headingley, Leeds" |
-| 5×1 | 360×96 | 44 | same, larger |
-| 6×1 | 430×96 | 44 | + home label |
+| 4×1 | 290×80 | 32 | all three rows, full date, home label, both place lines |
+| 5×1 | 360×96 | 40 | same, larger |
 
-The place is shown in detail: district and city ("Headingley, Leeds") for where you are, or
-place and region for a fixed place, with the city alone as the shorter form.
+The place is shown in detail on two lines, specific over general: district over city
+("Headingley" / "Leeds") for where you are, or place over region for a fixed place. The first
+line shares the date's row, the second the home time's. A place that doesn't fit is cut with "…".
 
 **Drop order when space runs out.** The time is never cut.
-1. Condition
+1. Condition (shown before the first place line)
 2. Shorter date, down to Medium ("Tue, 15 Dec")
 3. Home label
-4. Place in its short form ("Leeds")
+4. Place on one line ("Leeds")
 5. Numeric date ("15/12/26")
-6. Shorten the place with "…", then hide it
-7. Home time
+6. Home time
+7. Place
 8. Date
 
-Only then does T shrink, by 2sp down to 20sp; it shrinks all the way before the date (the whole
-second row) is dropped. A larger system font makes parts drop sooner rather than overflow.
+To keep all three rows, T first shrinks by 2sp down to 80% of its starting size. Past that, rows
+drop in the order above, and only then does T shrink further, down to 20sp. A larger system font
+makes parts drop sooner rather than overflow.
 
 ### Colour
 

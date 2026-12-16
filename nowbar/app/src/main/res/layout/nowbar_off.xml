@@ -72,7 +72,7 @@
     </LinearLayout>
 
     <LinearLayout
-        android:id="@+id/row_bottom"
+        android:id="@+id/row_mid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
@@ -87,11 +87,31 @@
             android:format24Hour="EEEE, d MMMM"
             android:textSize="13sp" />
 
+        <TextView
+            android:id="@+id/place"
+            style="@style/Nowbar.Text.Off"
+            android:layout_width="0dp"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontVariationSettings="'wght' 500, 'opsz' 14"
+            android:gravity="end"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/row_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:baselineAligned="true"
+        android:orientation="horizontal">
+
         <LinearLayout
             android:id="@+id/home_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="11dp"
             android:baselineAlignedChildIndex="1"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -124,7 +144,7 @@
         </LinearLayout>
 
         <TextView
-            android:id="@+id/place"
+            android:id="@+id/place_detail"
             style="@style/Nowbar.Text.Off"
             android:layout_width="0dp"
             android:layout_marginStart="12dp"

@@ -54,7 +54,8 @@ object WidgetRenderer {
         val tempText: String,
         val iconRes: Int?,
         val condition: String?,
-        val places: List<String>,
+        val placeLines: List<String>,
+        val placeShort: String?,
         val homeZone: String?,
         val homePattern12: String,
         val homePattern24: String,
@@ -105,11 +106,14 @@ object WidgetRenderer {
         val reading = ForecastResolver.resolve(forecast, now, deviceFix)
         val cond = reading.code?.let { WeatherCodes.condition(it) }
         val fixed = s.fixedPlace?.takeIf { s.locationMode == LocationMode.FIXED }?.place
-        val places = when {
-            !s.showCity -> emptyList()
-            fixed != null -> listOf(fixed.full, fixed.short)
-            else -> listOfNotNull(forecast?.place, forecast?.placeShort)
-        }.filter { it.isNotBlank() }.distinct()
+        val placeFull = if (s.showCity) fixed?.full ?: forecast?.place else null
+        val placeShort = if (s.showCity) fixed?.short ?: forecast?.placeShort else null
+        val placeLines = when {
+            placeFull.isNullOrBlank() -> emptyList()
+            placeFull != placeShort && ", " in placeFull ->
+                listOf(placeFull.substringBefore(", "), placeFull.substringAfter(", "))
+            else -> listOf(placeFull)
+        }
 
         val homeZone = s.homeZoneId?.takeIf { s.homeEnabled }?.let { id ->
             runCatching { ZoneId.of(id) }.getOrNull()
@@ -138,7 +142,8 @@ object WidgetRenderer {
             tempText = ForecastResolver.format(reading, s.tempUnit),
             iconRes = cond?.let { iconFor(it, reading.isDay) },
             condition = cond?.takeIf { s.showCondition }?.let { context.getString(labelFor(it)) },
-            places = places,
+            placeLines = placeLines,
+            placeShort = placeShort,
             homeZone = homeZone?.id,
             homePattern12 = home12,
             homePattern24 = home24,
@@ -160,7 +165,8 @@ object WidgetRenderer {
                 showSeconds = s.showSeconds,
                 dateLadder = c.dateSamples,
                 tempText = c.tempText,
-                placeLadder = c.places,
+                placeLines = c.placeLines,
+                placeShort = c.placeShort,
                 condition = c.condition,
                 homeTime = c.homeSample,
                 homeLabel = c.homeLabel,
@@ -173,8 +179,12 @@ object WidgetRenderer {
 
         rv.setViewPadding(R.id.root, px(plan.hPadDp), px(plan.vPadDp), px(plan.hPadDp), px(plan.vPadDp))
         rv.setViewLayoutMargin(R.id.weather_group, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        rv.setViewLayoutMargin(R.id.place, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        rv.setViewLayoutMargin(R.id.row_bottom, RemoteViews.MARGIN_TOP, plan.rowGapDp, TypedValue.COMPLEX_UNIT_DIP)
+        for (id in listOf(R.id.place, R.id.place_detail)) {
+            rv.setViewLayoutMargin(id, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
+        }
+        for (id in listOf(R.id.row_mid, R.id.row_bottom)) {
+            rv.setViewLayoutMargin(id, RemoteViews.MARGIN_TOP, plan.rowGapDp, TypedValue.COMPLEX_UNIT_DIP)
+        }
 
         rv.setCharSequence(R.id.time, "setFormat12Hour", c.timePattern12)
         rv.setCharSequence(R.id.time, "setFormat24Hour", c.timePattern24)
@@ -214,20 +224,21 @@ object WidgetRenderer {
         rv.setTextViewTextSize(R.id.temp, TypedValue.COMPLEX_UNIT_SP, plan.tempSp)
         color(rv, R.id.temp, c, ALPHA_L2)
 
-        val placeLine = listOfNotNull(c.condition?.takeIf { plan.showCondition }, plan.place).joinToString(" · ")
-        if (placeLine.isNotEmpty()) {
-            rv.setViewVisibility(R.id.place, View.VISIBLE)
-            rv.setTextViewText(R.id.place, placeLine)
-            rv.setTextViewTextSize(R.id.place, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
-            color(rv, R.id.place, c, ALPHA_L3)
-        } else {
-            rv.setViewVisibility(R.id.place, View.GONE)
+        val firstLine = listOfNotNull(c.condition?.takeIf { plan.showCondition }, plan.placeLines.getOrNull(0))
+            .joinToString(" · ")
+        listOf(R.id.place to firstLine, R.id.place_detail to plan.placeLines.getOrNull(1).orEmpty()).forEach { (id, text) ->
+            if (text.isNotEmpty()) {
+                rv.setViewVisibility(id, View.VISIBLE)
+                rv.setTextViewText(id, text)
+                rv.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
+                color(rv, id, c, ALPHA_L3)
+            } else {
+                rv.setViewVisibility(id, View.GONE)
+            }
         }
 
         if (plan.showHome && c.homeZone != null) {
             rv.setViewVisibility(R.id.home_group, View.VISIBLE)
-            val homeGap = if (plan.dateIndex >= 0) plan.homeGapDp else 0f
-            rv.setViewLayoutMargin(R.id.home_group, RemoteViews.MARGIN_START, homeGap, TypedValue.COMPLEX_UNIT_DIP)
             rv.setString(R.id.home_time, "setTimeZone", c.homeZone)
             rv.setCharSequence(R.id.home_time, "setFormat12Hour", c.homePattern12)
             rv.setCharSequence(R.id.home_time, "setFormat24Hour", c.homePattern24)
@@ -260,7 +271,7 @@ object WidgetRenderer {
             Intent(context, NowbarWidgetProvider::class.java).setAction(NowbarWidgetProvider.ACTION_REFRESH),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        listOf(R.id.weather_group, R.id.place).forEach { rv.setOnClickPendingIntent(it, refresh) }
+        listOf(R.id.weather_group, R.id.place, R.id.place_detail).forEach { rv.setOnClickPendingIntent(it, refresh) }
         rv.setOnClickPendingIntent(
             R.id.home_group,
             activity(

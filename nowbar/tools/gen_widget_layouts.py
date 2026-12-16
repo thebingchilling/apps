@@ -21,9 +21,10 @@ VARIANTS = {
     "nowbar_auto_strong": "Auto.Strong",
 }
 
-# One row of widget, two lines of text, each right-hand item on the baseline of the left one:
+# One row of widget, three lines of text, each right-hand item on the baseline of the left one:
 #   [time (+seconds)]                  [icon temp]
-#   [date] [⌂ home time label]         [condition · place]
+#   [date]                             [condition · place]
+#   [⌂ home time label]                [place detail]
 # Every text uses Google Sans Flex (res/font); each line sets its own weight and optical size.
 # Sizes, margins, colours and visibility are all set at runtime from the type scale.
 TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
@@ -100,7 +101,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     </LinearLayout>
 
     <LinearLayout
-        android:id="@+id/row_bottom"
+        android:id="@+id/row_mid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="3dp"
@@ -115,11 +116,31 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:format24Hour="EEEE, d MMMM"
             android:textSize="13sp" />
 
+        <TextView
+            android:id="@+id/place"
+            style="@style/Nowbar.Text.{style}"
+            android:layout_width="0dp"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontVariationSettings="{small}"
+            android:gravity="end"
+            android:textSize="13sp"
+            android:visibility="gone" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/row_bottom"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="3dp"
+        android:baselineAligned="true"
+        android:orientation="horizontal">
+
         <LinearLayout
             android:id="@+id/home_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="11dp"
             android:baselineAlignedChildIndex="1"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -152,7 +173,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         </LinearLayout>
 
         <TextView
-            android:id="@+id/place"
+            android:id="@+id/place_detail"
             style="@style/Nowbar.Text.{style}"
             android:layout_width="0dp"
             android:layout_marginStart="12dp"
