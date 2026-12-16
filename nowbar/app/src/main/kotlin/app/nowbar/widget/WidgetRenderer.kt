@@ -16,7 +16,6 @@ import app.nowbar.core.Condition
 import app.nowbar.core.Contrast
 import app.nowbar.core.ForecastResolver
 import app.nowbar.core.LayoutPlan
-import app.nowbar.core.Quality
 import app.nowbar.core.ScaleInput
 import app.nowbar.core.TextTone
 import app.nowbar.core.TypeScale
@@ -55,8 +54,7 @@ object WidgetRenderer {
         val tempText: String,
         val iconRes: Int?,
         val condition: String?,
-        val city: String?,
-        val hiLo: String?,
+        val places: List<String>,
         val homeZone: String?,
         val homePattern12: String,
         val homePattern24: String,
@@ -106,21 +104,12 @@ object WidgetRenderer {
         val deviceFix = if (s.locationKey == WidgetSettings.DEVICE_KEY) TravelStore.latest(context)?.point else null
         val reading = ForecastResolver.resolve(forecast, now, deviceFix)
         val cond = reading.code?.let { WeatherCodes.condition(it) }
-        val city = if (!s.showCity) null else {
-            if (s.locationMode == LocationMode.FIXED) s.fixedPlace?.name ?: forecast?.place else forecast?.place
-        }?.takeIf { it.isNotBlank() }
-        val fetchedToday = forecast != null &&
-            Instant.ofEpochMilli(forecast.fetchedAtMs).atZone(ZoneId.systemDefault()).toLocalDate() ==
-            Instant.ofEpochMilli(now).atZone(ZoneId.systemDefault()).toLocalDate()
-        val hiLo = if (s.showHiLo && fetchedToday && reading.quality != Quality.MISSING &&
-            forecast?.todayMaxC != null && forecast.todayMinC != null
-        ) {
-            context.getString(
-                R.string.hi_lo,
-                ForecastResolver.convert(forecast.todayMaxC, s.tempUnit),
-                ForecastResolver.convert(forecast.todayMinC, s.tempUnit),
-            )
-        } else null
+        val fixed = s.fixedPlace?.takeIf { s.locationMode == LocationMode.FIXED }?.place
+        val places = when {
+            !s.showCity -> emptyList()
+            fixed != null -> listOf(fixed.full, fixed.short)
+            else -> listOfNotNull(forecast?.place, forecast?.placeShort)
+        }.filter { it.isNotBlank() }.distinct()
 
         val homeZone = s.homeZoneId?.takeIf { s.homeEnabled }?.let { id ->
             runCatching { ZoneId.of(id) }.getOrNull()
@@ -149,8 +138,7 @@ object WidgetRenderer {
             tempText = ForecastResolver.format(reading, s.tempUnit),
             iconRes = cond?.let { iconFor(it, reading.isDay) },
             condition = cond?.takeIf { s.showCondition }?.let { context.getString(labelFor(it)) },
-            city = city,
-            hiLo = hiLo,
+            places = places,
             homeZone = homeZone?.id,
             homePattern12 = home12,
             homePattern24 = home24,
@@ -172,9 +160,8 @@ object WidgetRenderer {
                 showSeconds = s.showSeconds,
                 dateLadder = c.dateSamples,
                 tempText = c.tempText,
-                city = c.city,
+                placeLadder = c.places,
                 condition = c.condition,
-                hiLo = c.hiLo,
                 homeTime = c.homeSample,
                 homeLabel = c.homeLabel,
             ),
@@ -186,10 +173,8 @@ object WidgetRenderer {
 
         rv.setViewPadding(R.id.root, px(plan.hPadDp), px(plan.vPadDp), px(plan.hPadDp), px(plan.vPadDp))
         rv.setViewLayoutMargin(R.id.weather_group, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        rv.setViewLayoutMargin(R.id.home_group, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        listOf(R.id.cond_line, R.id.hilo, R.id.row_bottom).forEach {
-            rv.setViewLayoutMargin(it, RemoteViews.MARGIN_TOP, plan.rowGapDp, TypedValue.COMPLEX_UNIT_DIP)
-        }
+        rv.setViewLayoutMargin(R.id.place, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.row_bottom, RemoteViews.MARGIN_TOP, plan.rowGapDp, TypedValue.COMPLEX_UNIT_DIP)
 
         rv.setCharSequence(R.id.time, "setFormat12Hour", c.timePattern12)
         rv.setCharSequence(R.id.time, "setFormat24Hour", c.timePattern24)
@@ -229,34 +214,20 @@ object WidgetRenderer {
         rv.setTextViewTextSize(R.id.temp, TypedValue.COMPLEX_UNIT_SP, plan.tempSp)
         color(rv, R.id.temp, c, ALPHA_L2)
 
-        val condCity = listOfNotNull(c.condition?.takeIf { plan.showCondition }, plan.city).joinToString(" · ")
-        val inline = !plan.tall && condCity.isNotEmpty()
-        val ownLine = plan.tall && condCity.isNotEmpty()
-        rv.setViewVisibility(R.id.city, if (inline) View.VISIBLE else View.GONE)
-        rv.setViewVisibility(R.id.cond_line, if (ownLine) View.VISIBLE else View.GONE)
-        if (inline) {
-            rv.setTextViewText(R.id.city, condCity)
-            rv.setTextViewTextSize(R.id.city, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
-            rv.setViewLayoutMargin(R.id.city, RemoteViews.MARGIN_START, 0.25f * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
-            color(rv, R.id.city, c, ALPHA_L3)
-        }
-        if (ownLine) {
-            rv.setTextViewText(R.id.cond_line, condCity)
-            rv.setTextViewTextSize(R.id.cond_line, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
-            color(rv, R.id.cond_line, c, ALPHA_L3)
-        }
-
-        if (plan.showHiLo && c.hiLo != null) {
-            rv.setViewVisibility(R.id.hilo, View.VISIBLE)
-            rv.setTextViewText(R.id.hilo, c.hiLo)
-            rv.setTextViewTextSize(R.id.hilo, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
-            color(rv, R.id.hilo, c, ALPHA_L3)
+        val placeLine = listOfNotNull(c.condition?.takeIf { plan.showCondition }, plan.place).joinToString(" · ")
+        if (placeLine.isNotEmpty()) {
+            rv.setViewVisibility(R.id.place, View.VISIBLE)
+            rv.setTextViewText(R.id.place, placeLine)
+            rv.setTextViewTextSize(R.id.place, TypedValue.COMPLEX_UNIT_SP, plan.smallSp)
+            color(rv, R.id.place, c, ALPHA_L3)
         } else {
-            rv.setViewVisibility(R.id.hilo, View.GONE)
+            rv.setViewVisibility(R.id.place, View.GONE)
         }
 
         if (plan.showHome && c.homeZone != null) {
             rv.setViewVisibility(R.id.home_group, View.VISIBLE)
+            val homeGap = if (plan.dateIndex >= 0) plan.homeGapDp else 0f
+            rv.setViewLayoutMargin(R.id.home_group, RemoteViews.MARGIN_START, homeGap, TypedValue.COMPLEX_UNIT_DIP)
             rv.setString(R.id.home_time, "setTimeZone", c.homeZone)
             rv.setCharSequence(R.id.home_time, "setFormat12Hour", c.homePattern12)
             rv.setCharSequence(R.id.home_time, "setFormat24Hour", c.homePattern24)
@@ -289,7 +260,7 @@ object WidgetRenderer {
             Intent(context, NowbarWidgetProvider::class.java).setAction(NowbarWidgetProvider.ACTION_REFRESH),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        listOf(R.id.weather_group, R.id.cond_line, R.id.hilo).forEach { rv.setOnClickPendingIntent(it, refresh) }
+        listOf(R.id.weather_group, R.id.place).forEach { rv.setOnClickPendingIntent(it, refresh) }
         rv.setOnClickPendingIntent(
             R.id.home_group,
             activity(

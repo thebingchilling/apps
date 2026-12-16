@@ -13,6 +13,7 @@ data class Forecast(
     val hourly: List<WeatherPoint>,
     val todayMaxC: Double?,
     val todayMinC: Double?,
+    val placeShort: String? = null,
 ) {
     val point: LatLon get() = LatLon(lat, lon)
 }

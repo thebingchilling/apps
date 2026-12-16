@@ -14,7 +14,7 @@ object OpenMeteo {
     private const val FORECAST = "https://api.open-meteo.com/v1/forecast"
     private const val GEOCODE = "https://geocoding-api.open-meteo.com/v1/search"
 
-    fun forecast(lat: Double, lon: Double, place: String?, nowMs: Long): Forecast {
+    fun forecast(lat: Double, lon: Double, place: PlaceName?, nowMs: Long): Forecast {
         val url = String.format(
             Locale.ROOT,
             "%s?latitude=%.2f&longitude=%.2f" + // ~1 km: enough for weather, less precise for privacy
@@ -53,7 +53,8 @@ object OpenMeteo {
         return Forecast(
             lat = lat,
             lon = lon,
-            place = place,
+            place = place?.full,
+            placeShort = place?.short,
             fetchedAtMs = nowMs,
             current = current,
             hourly = hourly,
@@ -62,7 +63,7 @@ object OpenMeteo {
         )
     }
 
-    data class Place(val name: String, val detail: String, val lat: Double, val lon: Double)
+    data class Place(val name: String, val region: String, val detail: String, val lat: Double, val lon: Double)
 
     fun searchPlaces(query: String, language: String = Locale.getDefault().language): List<Place> {
         val q = URLEncoder.encode(query.trim(), "UTF-8")
@@ -72,6 +73,7 @@ object OpenMeteo {
             val r = results.getJSONObject(i)
             Place(
                 name = r.getString("name"),
+                region = r.optString("admin1"),
                 detail = listOf(r.optString("admin1"), r.optString("country"))
                     .filter { it.isNotBlank() }.joinToString(", "),
                 lat = r.getDouble("latitude"),

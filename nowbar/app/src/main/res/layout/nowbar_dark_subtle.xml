@@ -28,7 +28,7 @@
             <TextClock
                 android:id="@+id/time"
                 style="@style/Nowbar.Text.Dark.Subtle"
-                android:fontFamily="sans-serif-light"
+                android:fontVariationSettings="'wght' 300, 'opsz' 72"
                 android:format12Hour="h:mm"
                 android:format24Hour="HH:mm"
                 android:textSize="36sp" />
@@ -36,6 +36,7 @@
             <TextClock
                 android:id="@+id/seconds"
                 style="@style/Nowbar.Text.Dark.Subtle"
+                android:fontVariationSettings="'wght' 400, 'opsz' 48"
                 android:format12Hour="ss"
                 android:format24Hour="ss"
                 android:textSize="14sp"
@@ -54,8 +55,8 @@
 
             <ImageView
                 android:id="@+id/weather_icon"
-                android:layout_width="18dp"
-                android:layout_height="18dp"
+                android:layout_width="24dp"
+                android:layout_height="24dp"
                 android:layout_gravity="center_vertical"
                 android:layout_marginEnd="4dp"
                 android:importantForAccessibility="no"
@@ -64,38 +65,11 @@
             <TextView
                 android:id="@+id/temp"
                 style="@style/Nowbar.Text.Dark.Subtle"
+                android:fontVariationSettings="'wght' 400, 'opsz' 48"
                 android:text="@string/temp_placeholder"
-                android:textSize="20sp" />
-
-            <TextView
-                android:id="@+id/city"
-                style="@style/Nowbar.Text.Dark.Subtle"
-                android:layout_marginStart="9dp"
-                android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
-                android:textSize="13sp"
-                android:visibility="gone" />
+                android:textSize="25sp" />
         </LinearLayout>
     </LinearLayout>
-
-    <TextView
-        android:id="@+id/cond_line"
-        style="@style/Nowbar.Text.Dark.Subtle"
-        android:layout_width="match_parent"
-        android:ellipsize="end"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="end"
-        android:textSize="13sp"
-        android:visibility="gone" />
-
-    <TextView
-        android:id="@+id/hilo"
-        style="@style/Nowbar.Text.Dark.Subtle"
-        android:layout_width="match_parent"
-        android:fontFamily="sans-serif-medium"
-        android:gravity="end"
-        android:textSize="13sp"
-        android:visibility="gone" />
 
     <LinearLayout
         android:id="@+id/row_bottom"
@@ -108,26 +82,25 @@
         <TextClock
             android:id="@+id/date"
             style="@style/Nowbar.Text.Dark.Subtle"
-            android:fontFamily="sans-serif-medium"
+            android:fontVariationSettings="'wght' 500, 'opsz' 14"
             android:format12Hour="EEEE, d MMMM"
             android:format24Hour="EEEE, d MMMM"
             android:textSize="13sp" />
 
         <LinearLayout
             android:id="@+id/home_group"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
+            android:layout_marginStart="11dp"
             android:baselineAlignedChildIndex="1"
-            android:gravity="end|center_vertical"
+            android:gravity="center_vertical"
             android:orientation="horizontal"
             android:visibility="gone">
 
             <ImageView
                 android:id="@+id/home_icon"
-                android:layout_width="12dp"
-                android:layout_height="12dp"
+                android:layout_width="11dp"
+                android:layout_height="11dp"
                 android:layout_gravity="center_vertical"
                 android:layout_marginEnd="4dp"
                 android:importantForAccessibility="no"
@@ -136,7 +109,7 @@
             <TextClock
                 android:id="@+id/home_time"
                 style="@style/Nowbar.Text.Dark.Subtle"
-                android:fontFamily="sans-serif-medium"
+                android:fontVariationSettings="'wght' 500, 'opsz' 14"
                 android:format12Hour="h:mm EEE"
                 android:format24Hour="HH:mm EEE"
                 android:textSize="12sp" />
@@ -146,8 +119,20 @@
                 style="@style/Nowbar.Text.Dark.Subtle"
                 android:layout_marginStart="5dp"
                 android:ellipsize="end"
-                android:fontFamily="sans-serif-medium"
+                android:fontVariationSettings="'wght' 500, 'opsz' 14"
                 android:textSize="12sp" />
         </LinearLayout>
+
+        <TextView
+            android:id="@+id/place"
+            style="@style/Nowbar.Text.Dark.Subtle"
+            android:layout_width="0dp"
+            android:layout_marginStart="12dp"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:fontVariationSettings="'wght' 500, 'opsz' 14"
+            android:gravity="end"
+            android:textSize="13sp"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>

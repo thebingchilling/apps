@@ -17,32 +17,26 @@ item on the same row.
 
 ```
 ┌────────────────────────────────────────────────────────────────┐
-│  14:32                                          ☁  7°  Leeds   │
-│  Tuesday, 15 December                   ⌂  09:32 Tue  New York │
+│  14:32                                                  ☁ 7°   │
+│  Tue, 15 Dec  ⌂ 09:32 Tue  New York       Headingley, Leeds    │
 └────────────────────────────────────────────────────────────────┘
 ```
 
-Tall sizes (2 rows) add the condition and today's high/low on their own lines on the right:
-
-```
-14:32                          ☁  7°
-                       Cloudy · Leeds
-                           H 9°  L 3°
-Tue, 15 Dec        ⌂  09:32 Tue
-```
+Only one-row sizes exist: 4×1, and wider (5×1 and up). The widget can't be made taller.
 
 ### Visual hierarchy
 
 | Level | Element | Size | Weight | Opacity |
 |---|---|---|---|---|
-| 1 | Time | T | Light | 100% |
-| 2 | Temperature and icon | 0.55T | Regular | 100% |
-| 3 | Date, city, condition, high/low | 0.36T (min 11sp) | Medium | 80% |
-| 4 | Home time and label | 0.32T (min 11sp) | Medium | 70% |
+| 1 | Time | T | Light 300, opsz 72 | 100% |
+| 2 | Temperature and icon | 0.7T | Regular 400, opsz 48 | 100% |
+| 3 | Date, place, condition | 0.32T (min 11sp) | Medium 500, opsz 14 | 80% |
+| 4 | Home time and label | 0.28T (min 11sp) | Medium 500, opsz 14 | 70% |
 
-- `T = clamp(0.46 × height, 28, 72)` sp. On tall sizes it uses `0.30 × height`, to leave room
-  for the extra rows. The text-size setting (×0.85 / 1 / 1.15) is applied, T is rounded to 2sp,
-  and it's capped so the time takes at most ~55% of the width.
+- Everything is Google Sans Flex (variable, bundled under the OFL, `OFL-GoogleSansFlex.txt`).
+  Each level sets its own weight and optical size through `fontVariationSettings`.
+- `T = clamp(0.46 × height, 28, 72)` sp. The text-size setting (×0.85 / 1 / 1.15) is applied,
+  T is rounded to 2sp, and it's capped so the time takes at most ~55% of the width.
 - Spacing is proportional too: padding 0.25T, column gap 0.33T, line gap 0.08T.
 - Numbers are tabular (`tnum`). Seconds, if on, are 0.4T on the time's baseline.
 - One RemoteViews is built for each size the launcher reports, each with its own scale.
@@ -51,23 +45,25 @@ Typical results (from `TypeScale`):
 
 | Size | ~dp | T | Shows |
 |---|---|---|---|
-| 2×1 | 130×60 | 28 | time, short date, temperature |
-| 3×1 | 200×64 | 30 | + city, home time and label |
-| 4×1 | 290×80 | 36 | + longer date ("Tuesday, 15 December") |
+| 4×1 | 290×80 | 36 | time, "Tue, 15 Dec", home time, "Headingley, Leeds" |
 | 5×1 | 360×96 | 44 | same, larger |
-| 4×2 | 290×170 | 52 | + condition, high/low on their own lines |
+| 6×1 | 430×96 | 44 | + home label |
+
+The place is shown in detail: district and city ("Headingley, Leeds") for where you are, or
+place and region for a fixed place, with the city alone as the shorter form.
 
 **Drop order when space runs out.** The time is never cut.
-1. Condition (one-row sizes)
-2. Shorter date (Full → Long → Medium → Short)
+1. Condition
+2. Shorter date, down to Medium ("Tue, 15 Dec")
 3. Home label
-4. Shorten the city with "…", then hide it
-5. Home-time row
-6. Condition and high/low (tall sizes)
-7. Date
+4. Place in its short form ("Leeds")
+5. Numeric date ("15/12/26")
+6. Shorten the place with "…", then hide it
+7. Home time
+8. Date
 
-Only then does T shrink, by 2sp down to 20sp. A larger system font makes parts drop sooner
-rather than overflow.
+Only then does T shrink, by 2sp down to 20sp; it shrinks all the way before the date (the whole
+second row) is dropped. A larger system font makes parts drop sooner rather than overflow.
 
 ### Colour
 
@@ -100,7 +96,7 @@ rather than overflow.
 | Backup | periodic WorkManager: 30 min moving, 60 still, 120 overnight or Battery Saver | low |
 | Tap weather | refresh now | on demand |
 
-- One wake-up does location, then place name (cached per ~5 km cell), then weather (one ~2 KB
+- One wake-up does location, then place name (cached per ~1 km cell), then weather (one ~2 KB
   request), then redraw.
 - No GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
@@ -115,7 +111,7 @@ transparent, so the live preview (the real RemoteViews) sits over the real wallp
 
 - **Time:** System / 12h / 24h, seconds
 - **Date:** Full / Long / Medium / Short / Custom pattern / Off
-- **Weather:** where I am / fixed place (city search), °C / °F, place name, condition, high/low
+- **Weather:** where I am / fixed place (city search), °C / °F, place name, condition
 - **Home time:** on/off, timezone, label, hide when in the same timezone
 - **Look:** text colour, shadow, text size
 - **Status rows:** location access, and the Samsung battery restriction if it applies

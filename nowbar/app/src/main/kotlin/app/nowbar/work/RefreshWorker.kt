@@ -11,6 +11,7 @@ import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationMode
 import app.nowbar.data.LocationTracker
 import app.nowbar.data.OpenMeteo
+import app.nowbar.data.PlaceName
 import app.nowbar.data.PlaceNamer
 import app.nowbar.data.TravelStore
 import app.nowbar.data.WidgetSettings
@@ -30,7 +31,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
         val now = System.currentTimeMillis()
 
-        val targets = linkedMapOf<String, Pair<LatLon, String?>>()
+        val targets = linkedMapOf<String, Pair<LatLon, PlaceName?>>()
         val usesDevice = widgets.values.any { it.locationMode == LocationMode.DEVICE || it.fixedPlace == null }
         if (usesDevice) {
             LocationTracker.start(ctx) // re-register; harmless if already registered
@@ -44,7 +45,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         widgets.values.forEach { s ->
             val place = s.fixedPlace
             if (s.locationMode == LocationMode.FIXED && place != null) {
-                targets[s.locationKey] = LatLon(place.lat, place.lon) to place.name
+                targets[s.locationKey] = LatLon(place.lat, place.lon) to place.place
             }
         }
 

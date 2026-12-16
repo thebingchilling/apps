@@ -15,7 +15,9 @@ enum class ShadowStrength { OFF, SUBTLE, STRONG }
 
 enum class TextSize(val multiplier: Float) { COMPACT(0.85f), DEFAULT(1f), LARGE(1.15f) }
 
-data class FixedPlace(val name: String, val lat: Double, val lon: Double)
+data class FixedPlace(val name: String, val lat: Double, val lon: Double, val region: String = "") {
+    val place: PlaceName get() = PlaceName.of(name, region)
+}
 
 data class WidgetSettings(
     val timeFormat: TimeFormat = TimeFormat.SYSTEM,
@@ -27,7 +29,6 @@ data class WidgetSettings(
     val fixedPlace: FixedPlace? = null,
     val showCity: Boolean = true,
     val showCondition: Boolean = true,
-    val showHiLo: Boolean = true,
     val homeEnabled: Boolean = false,
     val homeZoneId: String? = null,
     val homeLabel: String = "",
@@ -49,11 +50,10 @@ data class WidgetSettings(
         put("tempUnit", tempUnit.name)
         put("locationMode", locationMode.name)
         fixedPlace?.let {
-            put("fixedName", it.name); put("fixedLat", it.lat); put("fixedLon", it.lon)
+            put("fixedName", it.name); put("fixedLat", it.lat); put("fixedLon", it.lon); put("fixedRegion", it.region)
         }
         put("showCity", showCity)
         put("showCondition", showCondition)
-        put("showHiLo", showHiLo)
         put("homeEnabled", homeEnabled)
         homeZoneId?.let { put("homeZoneId", it) }
         put("homeLabel", homeLabel)
@@ -82,11 +82,10 @@ data class WidgetSettings(
                 tempUnit = o.enum("tempUnit", d.tempUnit),
                 locationMode = o.enum("locationMode", d.locationMode),
                 fixedPlace = if (o.has("fixedLat") && o.has("fixedLon")) {
-                    FixedPlace(o.optString("fixedName"), o.getDouble("fixedLat"), o.getDouble("fixedLon"))
+                    FixedPlace(o.optString("fixedName"), o.getDouble("fixedLat"), o.getDouble("fixedLon"), o.optString("fixedRegion"))
                 } else null,
                 showCity = o.optBoolean("showCity", d.showCity),
                 showCondition = o.optBoolean("showCondition", d.showCondition),
-                showHiLo = o.optBoolean("showHiLo", d.showHiLo),
                 homeEnabled = o.optBoolean("homeEnabled", d.homeEnabled),
                 homeZoneId = if (o.has("homeZoneId")) o.getString("homeZoneId") else null,
                 homeLabel = o.optString("homeLabel", d.homeLabel),

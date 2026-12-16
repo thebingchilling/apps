@@ -1,12 +1,12 @@
 # nowbar
 
-A 4×1 home-screen widget for Android 12+. It shows the time and date on the left and the
-weather, place and an optional home-timezone clock on the right, directly on the wallpaper,
-like At a Glance.
+A one-row home-screen widget for Android 12+, set in Google Sans Flex. A large clock sits over a
+small date and a mini clock for your home timezone; on the right are a large temperature and
+weather icon over the place in detail. It sits directly on the wallpaper, like At a Glance.
 
 ```
-14:32                                     ☁  7°  Leeds
-Tuesday, 15 December               ⌂  09:32 Tue  New York
+14:32                                        ☁ 7°
+Tue, 15 Dec  ⌂ 09:32 Tue           Headingley, Leeds
 ```
 
 There is no app to open and no launcher icon. You only see the widget and its settings.
@@ -37,8 +37,8 @@ There is no app to open and no launcher icon. You only see the widget and its se
 | Weather | Refreshes it now |
 | Home time | Opens settings |
 
-Resize it from 2×1 up to about 5×2. The text scales with the size, and the least important
-parts drop out first when space runs short.
+It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
+with the size, and the least important parts drop out first when space runs short.
 
 ## Battery and accuracy
 

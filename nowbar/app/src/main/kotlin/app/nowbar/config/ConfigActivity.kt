@@ -175,7 +175,6 @@ private fun SettingsScreen(widgetId: Int, resumeTick: Int, onDone: () -> Unit) {
                 }
                 Toggle("Place name", s.showCity) { s = s.copy(showCity = it) }
                 Toggle("Condition (when there's room)", s.showCondition) { s = s.copy(showCondition = it) }
-                Toggle("High / low (taller sizes)", s.showHiLo) { s = s.copy(showHiLo = it) }
 
                 Header("Home time")
                 Toggle("Show home time", s.homeEnabled) { s = s.copy(homeEnabled = it) }
@@ -358,7 +357,7 @@ private fun PlacePicker(onDismiss: () -> Unit, onPick: (FixedPlace) -> Unit) {
                     items(results) { p ->
                         Column(
                             Modifier.fillMaxWidth()
-                                .clickable { onPick(FixedPlace(p.name, p.lat, p.lon)) }
+                                .clickable { onPick(FixedPlace(p.name, p.lat, p.lon, p.region)) }
                                 .padding(vertical = 8.dp),
                         ) {
                             Text(p.name)

@@ -45,6 +45,7 @@ object ForecastCache {
     private fun encode(f: Forecast): String = JSONObject().apply {
         put("lat", f.lat); put("lon", f.lon)
         f.place?.let { put("place", it) }
+        f.placeShort?.let { put("placeShort", it) }
         put("fetchedAt", f.fetchedAtMs)
         put("current", point(f.current))
         put("hourly", JSONArray().apply { f.hourly.forEach { put(point(it)) } })
@@ -68,6 +69,7 @@ object ForecastCache {
             hourly = (0 until hourly.length()).map { unpoint(hourly.getJSONArray(it)) },
             todayMaxC = if (o.has("max")) o.getDouble("max") else null,
             todayMinC = if (o.has("min")) o.getDouble("min") else null,
+            placeShort = if (o.has("placeShort")) o.getString("placeShort") else null,
         )
     }.getOrNull()
 

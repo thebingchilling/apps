@@ -24,9 +24,9 @@ object Geo {
         return 2 * EARTH_RADIUS_M * asin(sqrt(h.coerceIn(0.0, 1.0)))
     }
 
-    fun gridKey(p: LatLon): String {
-        val lat = (p.lat / 0.05).roundToInt()
-        val lon = (p.lon / 0.05).roundToInt()
+    fun gridKey(p: LatLon, step: Double = 0.05): String {
+        val lat = (p.lat / step).roundToInt()
+        val lon = (p.lon / step).roundToInt()
         return "$lat:$lon"
     }
 }

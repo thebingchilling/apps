@@ -15,9 +15,8 @@ class TypeScaleTest {
         showSeconds = false,
         dateLadder = listOf("Tuesday, 15 December 2026", "Tuesday, 15 December", "Tue, 15 Dec", "15/12/26"),
         tempText = "7°",
-        city = "Leeds",
+        placeLadder = listOf("Headingley, Leeds", "Leeds"),
         condition = "Cloudy",
-        hiLo = "H 9°  L 3°",
         homeTime = if (home) "00:00 Wed" else null,
         homeLabel = if (home) "New York" else null,
     )
@@ -25,64 +24,68 @@ class TypeScaleTest {
     @Test fun `4x1 uses T=36 with the hierarchy ratios`() {
         val p = TypeScale.plan(input(290f, 80f))
         assertTrue(p.fits)
-        assertFalse(p.tall)
         assertEquals(36f, p.timeSp)
-        assertEquals(0.55f * 36, p.tempSp, 0.01f)
-        assertEquals(0.36f * 36, p.smallSp, 0.01f)
-        assertEquals(0.32f * 36, p.homeSp, 0.01f)
+        assertEquals(TypeScale.TEMP_RATIO * 36, p.tempSp, 0.01f)
+        assertEquals(maxOf(TypeScale.SMALL_RATIO * 36, TypeScale.MIN_SMALL_SP), p.smallSp, 0.01f)
+        assertEquals(maxOf(TypeScale.HOME_RATIO * 36, TypeScale.MIN_SMALL_SP), p.homeSp, 0.01f)
     }
 
-    @Test fun `hierarchy holds at every size`() {
-        listOf(130f to 60f, 200f to 64f, 290f to 80f, 360f to 96f, 290f to 170f).forEach { (w, h) ->
+    @Test fun `hierarchy holds at every one-row size`() {
+        listOf(290f to 80f, 360f to 96f, 430f to 96f).forEach { (w, h) ->
             val p = TypeScale.plan(input(w, h))
             assertTrue("time > temp at $w x $h", p.timeSp > p.tempSp)
-            assertTrue("temp >= small at $w x $h", p.tempSp >= p.smallSp)
+            assertTrue("temp > small at $w x $h", p.tempSp > p.smallSp)
             assertTrue("small >= home at $w x $h", p.smallSp >= p.homeSp)
             assertTrue("min legible size at $w x $h", p.homeSp >= TypeScale.MIN_SMALL_SP)
         }
     }
 
-    @Test fun `5x1 keeps everything`() {
+    @Test fun `4x1 keeps the home clock and a place`() {
+        val p = TypeScale.plan(input(290f, 80f))
+        assertTrue(p.showHome)
+        assertTrue(p.place != null)
+    }
+
+    @Test fun `5x1 shows the detailed place`() {
         val p = TypeScale.plan(input(360f, 96f))
         assertTrue(p.fits)
         assertEquals(44f, p.timeSp)
         assertTrue(p.showHome)
-        assertEquals("Leeds", p.city)
+        assertEquals("Headingley, Leeds", p.place)
     }
 
-    @Test fun `narrow sizes drop date length before the home label`() {
-        val p = TypeScale.plan(input(200f, 64f))
-        assertTrue(p.fits)
-        assertTrue(p.dateIndex > 0)
+    @Test fun `the place falls back to its short form before it is cut`() {
+        val p = TypeScale.plan(input(290f, 80f))
+        val place = p.place
+        if (place != null && place != "Headingley, Leeds") {
+            assertTrue(place == "Leeds" || place.endsWith("…"))
+        }
     }
 
-    @Test fun `2x1 keeps the time and temperature`() {
-        val p = TypeScale.plan(input(130f, 60f))
-        assertTrue(p.timeSp >= TypeScale.MIN_TIME_SP)
-        assertNull(p.city)
-        assertFalse(p.showHome)
-    }
-
-    @Test fun `tall layouts show high-low`() {
-        val p = TypeScale.plan(input(290f, 170f))
-        assertTrue(p.tall)
-        assertTrue(p.fits)
-        assertTrue(p.showHiLo)
-        assertTrue(p.timeSp > 50f)
+    @Test fun `the condition goes before the date is shortened`() {
+        val p = TypeScale.plan(input(290f, 80f))
+        if (p.dateIndex > 0) assertFalse(p.showCondition)
     }
 
     @Test fun `bigger system font drops things sooner rather than overflowing`() {
         val normal = TypeScale.plan(input(290f, 80f, fontScale = 1f))
         val big = TypeScale.plan(input(290f, 80f, fontScale = 1.4f))
         assertTrue(big.fits)
-        val shown = { p: LayoutPlan -> listOf(p.showHome, p.showHomeLabel, p.city != null, p.dateIndex == 0).count { it } }
+        val shown = { p: LayoutPlan -> listOf(p.showHome, p.showHomeLabel, p.place != null, p.dateIndex == 0).count { it } }
         assertTrue(shown(big) <= shown(normal))
     }
 
-    @Test fun `city is shortened with an ellipsis before it is hidden`() {
-        val long = input(250f, 70f).copy(city = "Llanfairpwllgwyngyll", condition = null, homeTime = null, homeLabel = null)
+    @Test fun `without a home zone nothing is reserved for it`() {
+        val p = TypeScale.plan(input(290f, 80f, home = false))
+        assertFalse(p.showHome)
+        assertTrue(p.fits)
+    }
+
+    @Test fun `a long place is shortened with an ellipsis before it is hidden`() {
+        val long = input(290f, 80f).copy(placeLadder = listOf("Llanfairpwllgwyngyll"), condition = null)
         val p = TypeScale.plan(long)
-        val city = p.city
-        if (city != null && city != long.city) assertTrue(city.endsWith("…"))
+        val place = p.place
+        if (place != null && place != "Llanfairpwllgwyngyll") assertTrue(place.endsWith("…"))
+        assertNull(TypeScale.plan(long.copy(placeLadder = emptyList())).place)
     }
 }
