@@ -66,7 +66,6 @@ object TypeScale {
         val hasDate = input.dateLadder.isNotEmpty()
         val hasHome = input.homeTime != null
         val lineCount = variants.first().placeLines.size
-        // A slightly smaller clock beats losing a row, but not so small that the hierarchy flattens.
         val keepFloor = maxOf(MIN_TIME_SP, KEEP_ROWS_SHRINK * start)
         val passes = listOf(
             keepFloor to { v: Variant ->
@@ -114,7 +113,6 @@ object TypeScale {
         if (v.showCondition) {
             v = v.copy(showCondition = false); out += v
         }
-        // The last rung is the numeric date, which reads worse than a one-line place.
         while (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 2) {
             v = v.copy(dateIndex = v.dateIndex + 1); out += v
         }
