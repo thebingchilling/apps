@@ -9,12 +9,12 @@ data class ScaleInput(
     val sizeMultiplier: Float = 1f,
     val timeText: String,
     val showSeconds: Boolean,
+    val showAmPm: Boolean = false,
     val dateLadder: List<String>,
     val tempText: String,
     val placeLines: List<String>,
     val placeShort: String?,
     val homeTime: String?,
-    val homeLabel: String?,
 )
 
 data class LayoutPlan(
@@ -37,7 +37,6 @@ data class LayoutPlan(
     val dateIndex: Int,
     val placeLines: List<String>,
     val showHome: Boolean,
-    val showHomeLabel: Boolean,
     val fits: Boolean,
 )
 
@@ -48,6 +47,9 @@ object TypeScale {
 
     const val TEMP_RATIO = 0.667f
     const val SMALL_RATIO = 0.4f
+    const val SECONDS_RATIO = 0.4f
+    const val AFTER_TIME_GAP = 0.15f
+    private const val AM_PM_SAMPLE = "PM"
 
     // Typical sans metrics (measured on Google Sans Flex; Roboto and One UI's fonts are close):
     // ascent and descent, cap height, and the digits' mean left bearing, in em.
@@ -70,7 +72,8 @@ object TypeScale {
         val fs = input.fontScale.coerceAtLeast(0.5f)
         var t = round2((0.46f * input.heightDp).coerceIn(28f, 72f) * input.sizeMultiplier)
         val leftMaxDp = 0.55f * input.widthDp
-        val timeChars = estimateWidthEm(input.timeText).coerceAtLeast(2.2f)
+        val timeChars = estimateWidthEm(input.timeText).coerceAtLeast(2.2f) +
+            if (input.showAmPm) AFTER_TIME_GAP + SECONDS_RATIO * estimateWidthEm(AM_PM_SAMPLE) else 0f
         t = minOf(t, round2Down(leftMaxDp / (timeChars * fs)))
         t = t.coerceAtLeast(MIN_TIME_SP)
 
@@ -108,7 +111,6 @@ object TypeScale {
         val dateIndex: Int,
         val placeLines: List<String>,
         val showHome: Boolean,
-        val showHomeLabel: Boolean,
     )
 
     private fun variants(input: ScaleInput): List<Variant> {
@@ -119,14 +121,10 @@ object TypeScale {
             dateIndex = if (input.dateLadder.isEmpty()) -1 else 0,
             placeLines = lines,
             showHome = hasHome,
-            showHomeLabel = hasHome && !input.homeLabel.isNullOrBlank(),
         )
         out += v
         while (v.dateIndex >= 0 && v.dateIndex < input.dateLadder.size - 2) {
             v = v.copy(dateIndex = v.dateIndex + 1); out += v
-        }
-        if (v.showHomeLabel) {
-            v = v.copy(showHomeLabel = false); out += v
         }
         val short = input.placeShort?.takeIf { it.isNotBlank() } ?: lines.lastOrNull()
         if (v.placeLines.size > 1 && short != null) {
@@ -136,7 +134,7 @@ object TypeScale {
             v = v.copy(dateIndex = input.dateLadder.size - 1); out += v
         }
         if (v.showHome) {
-            v = v.copy(showHome = false, showHomeLabel = false); out += v
+            v = v.copy(showHome = false); out += v
         }
         if (v.placeLines.isNotEmpty()) {
             v = v.copy(placeLines = emptyList()); out += v
@@ -150,7 +148,7 @@ object TypeScale {
     private fun build(input: ScaleInput, t: Float, v: Variant, fs: Float): LayoutPlan {
         val tempSp = TEMP_RATIO * t
         val smallSp = (SMALL_RATIO * t).coerceAtLeast(MIN_SMALL_SP)
-        val secondsSp = 0.4f * t
+        val secondsSp = SECONDS_RATIO * t
         val iconDp = 0.9f * tempSp * fs
         val homeIconDp = 0.9f * smallSp * fs
         val iconGap = 0.2f * tempSp * fs
@@ -169,12 +167,12 @@ object TypeScale {
             left + (if (left > 0f && right > 0f) colGap else 0f) + right <= avail
 
         val timeW = width(input.timeText, t, fs) +
-            if (input.showSeconds) 0.15f * t + width("00", secondsSp, fs) else 0f
+            (if (input.showSeconds) AFTER_TIME_GAP * t + width("00", secondsSp, fs) else 0f) +
+            if (input.showAmPm) AFTER_TIME_GAP * t + width(AM_PM_SAMPLE, secondsSp, fs) else 0f
         val tempW = iconDp + iconGap + width(input.tempText, tempSp, fs)
         val dateW = if (v.dateIndex >= 0) width(input.dateLadder[v.dateIndex], smallSp, fs) else 0f
         val homeW = if (v.showHome) {
-            homeIconDp + homeIconGap + width(input.homeTime!!, smallSp, fs) +
-                if (v.showHomeLabel) 0.3f * smallSp * fs + width(input.homeLabel!!, smallSp, fs) else 0f
+            homeIconDp + homeIconGap + width(input.homeTime!!, smallSp, fs)
         } else 0f
 
         val availW = input.widthDp - 2 * hPad
@@ -191,7 +189,6 @@ object TypeScale {
         val midText = (if (v.dateIndex >= 0) input.dateLadder[v.dateIndex] else "") + firstLine
         val bottomText = listOfNotNull(
             input.homeTime?.takeIf { v.showHome },
-            input.homeLabel?.takeIf { v.showHomeLabel },
             secondLine,
         ).joinToString("")
         var content = (ASC + DESC) * t * fs
@@ -222,7 +219,6 @@ object TypeScale {
             dateIndex = v.dateIndex,
             placeLines = v.placeLines,
             showHome = v.showHome,
-            showHomeLabel = v.showHomeLabel,
             fits = fitsW && fitsH,
         )
     }

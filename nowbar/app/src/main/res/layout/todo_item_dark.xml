@@ -4,7 +4,7 @@
     android:id="@+id/todo_item"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:gravity="center_vertical"
+    android:gravity="top"
     android:minHeight="36dp"
     android:orientation="horizontal"
     android:paddingTop="4dp"
@@ -26,8 +26,8 @@
         style="@style/Nowbar.Text.Dark.Subtle"
         android:layout_width="0dp"
         android:layout_weight="1"
-        android:ellipsize="end"
         android:fontVariationSettings="'wght' 400, 'opsz' 18"
-        android:maxLines="3"
+        android:maxLines="100"
+        android:paddingTop="9dp"
         android:textSize="15sp" />
 </LinearLayout>

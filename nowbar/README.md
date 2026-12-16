@@ -6,9 +6,9 @@ temperature and weather icon over the place on two lines. It sits directly on th
 At a Glance.
 
 ```
-14:32                                ☁ 7°
+2:32 PM                              ☁ 7°
 Tuesday, 15 December 2026      Headingley
-⌂ 09:32 Tue  New York               Leeds
+⌂ 9:32 AM Tue                       Leeds
 ```
 
 There is no app to open and no launcher icon. You only see the widget and its settings.
@@ -57,6 +57,7 @@ the wallpaper. Each widget is its own list.
 
 - Tap a task's circle to tick it off; ticked tasks are struck through, dimmed and moved to the
   bottom.
+- Long tasks wrap onto as many lines as they need.
 - Tap a task itself to edit it in a bar above the keyboard, with a **delete** and a **save**
   button.
 - Tap **+** for the same bar, empty: type a task and press Enter to add it, and the bar stays

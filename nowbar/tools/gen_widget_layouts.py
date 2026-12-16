@@ -24,7 +24,7 @@ VARIANTS = {
 # One row of widget, three lines of text, each right-hand item on the baseline of the left one:
 #   [time (+seconds)]                  [icon temp]
 #   [date]                             [place]
-#   [⌂ home time label]                [place detail]
+#   [⌂ home time AM/PM day]            [place detail]
 # Text is in the phone's own font (widgets can't load bundled fonts). Each line sets a weight and
 # optical size, which apply when that font is variable.
 # Sizes, margins, colours and visibility are all set at runtime from the type scale.
@@ -70,6 +70,15 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:fontVariationSettings="{temp}"
                 android:format12Hour="ss"
                 android:format24Hour="ss"
+                android:textSize="{sec_sp}sp"
+                android:visibility="gone" />
+
+            <TextClock
+                android:id="@+id/am_pm"
+                style="@style/Nowbar.Text.{style}"
+                android:fontVariationSettings="{temp}"
+                android:format12Hour="a"
+                android:format24Hour="a"
                 android:textSize="{sec_sp}sp"
                 android:visibility="gone" />
         </LinearLayout>
@@ -172,16 +181,8 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:id="@+id/home_time"
                 style="@style/Nowbar.Text.{style}"
                 android:fontVariationSettings="{small}"
-                android:format12Hour="h:mm EEE"
+                android:format12Hour="h:mm a EEE"
                 android:format24Hour="HH:mm EEE"
-                android:textSize="{small_sp}sp" />
-
-            <TextView
-                android:id="@+id/home_label"
-                style="@style/Nowbar.Text.{style}"
-                android:layout_marginStart="{home_gap}dp"
-                android:ellipsize="end"
-                android:fontVariationSettings="{small}"
                 android:textSize="{small_sp}sp" />
         </LinearLayout>
 
@@ -272,7 +273,7 @@ TODO_ITEM_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     android:id="@+id/todo_item"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:gravity="center_vertical"
+    android:gravity="top"
     android:minHeight="36dp"
     android:orientation="horizontal"
     android:paddingTop="4dp"
@@ -294,9 +295,9 @@ TODO_ITEM_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         style="@style/Nowbar.Text.{style}"
         android:layout_width="0dp"
         android:layout_weight="1"
-        android:ellipsize="end"
         android:fontVariationSettings="{item}"
-        android:maxLines="3"
+        android:maxLines="100"
+        android:paddingTop="9dp"
         android:textSize="15sp" />
 </LinearLayout>
 """

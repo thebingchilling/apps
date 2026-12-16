@@ -57,7 +57,7 @@ object WidgetRenderer {
         val homePattern12: String,
         val homePattern24: String,
         val homeSample: String?,
-        val homeLabel: String?,
+        val twelveHour: Boolean,
     )
 
     fun build(context: Context, widgetId: Int, settings: WidgetSettings, sizes: List<SizeF>): RemoteViews {
@@ -92,6 +92,11 @@ object WidgetRenderer {
             }
         }
 
+        val twelveHour = when (s.timeFormat) {
+            TimeFormat.SYSTEM -> !DateFormat.is24HourFormat(context)
+            TimeFormat.H12 -> true
+            TimeFormat.H24 -> false
+        }
         val (time12, time24) = when (s.timeFormat) {
             TimeFormat.SYSTEM -> "h:mm" to "HH:mm"
             TimeFormat.H12 -> "h:mm" to "h:mm"
@@ -120,12 +125,9 @@ object WidgetRenderer {
                 zone.rules.getOffset(instant) != ZoneId.systemDefault().rules.getOffset(instant)
         }
         val (home12, home24) = when (s.timeFormat) {
-            TimeFormat.SYSTEM -> "h:mm EEE" to "HH:mm EEE"
-            TimeFormat.H12 -> "h:mm EEE" to "h:mm EEE"
+            TimeFormat.SYSTEM -> "h:mm a EEE" to "HH:mm EEE"
+            TimeFormat.H12 -> "h:mm a EEE" to "h:mm a EEE"
             TimeFormat.H24 -> "HH:mm EEE" to "HH:mm EEE"
-        }
-        val homeLabel = homeZone?.let { z ->
-            s.homeLabel.ifBlank { z.id.substringAfterLast('/').replace('_', ' ') }
         }
 
         return Content(
@@ -144,8 +146,8 @@ object WidgetRenderer {
             homeZone = homeZone?.id,
             homePattern12 = home12,
             homePattern24 = home24,
-            homeSample = homeZone?.let { "00:00 Wed" },
-            homeLabel = homeLabel,
+            homeSample = homeZone?.let { if (twelveHour) "00:00 PM Wed" else "00:00 Wed" },
+            twelveHour = twelveHour,
         )
     }
 
@@ -160,12 +162,12 @@ object WidgetRenderer {
                 sizeMultiplier = s.textSize.multiplier,
                 timeText = "00:00",
                 showSeconds = s.showSeconds,
+                showAmPm = c.twelveHour,
                 dateLadder = c.dateSamples,
                 tempText = c.tempText,
                 placeLines = c.placeLines,
                 placeShort = c.placeShort,
                 homeTime = c.homeSample,
-                homeLabel = c.homeLabel,
             ),
         )
 
@@ -189,10 +191,18 @@ object WidgetRenderer {
         if (s.showSeconds) {
             rv.setViewVisibility(R.id.seconds, View.VISIBLE)
             rv.setTextViewTextSize(R.id.seconds, TypedValue.COMPLEX_UNIT_SP, plan.secondsSp)
-            rv.setViewLayoutMargin(R.id.seconds, RemoteViews.MARGIN_START, 0.15f * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
+            rv.setViewLayoutMargin(R.id.seconds, RemoteViews.MARGIN_START, TypeScale.AFTER_TIME_GAP * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
             color(rv, R.id.seconds, c, ALPHA_L3)
         } else {
             rv.setViewVisibility(R.id.seconds, View.GONE)
+        }
+        if (c.twelveHour) {
+            rv.setViewVisibility(R.id.am_pm, View.VISIBLE)
+            rv.setTextViewTextSize(R.id.am_pm, TypedValue.COMPLEX_UNIT_SP, plan.secondsSp)
+            rv.setViewLayoutMargin(R.id.am_pm, RemoteViews.MARGIN_START, TypeScale.AFTER_TIME_GAP * plan.timeSp, TypedValue.COMPLEX_UNIT_DIP)
+            color(rv, R.id.am_pm, c, ALPHA_L3)
+        } else {
+            rv.setViewVisibility(R.id.am_pm, View.GONE)
         }
 
         if (plan.dateIndex >= 0) {
@@ -255,15 +265,6 @@ object WidgetRenderer {
             rv.setViewLayoutHeight(R.id.home_icon, plan.homeIconDp, TypedValue.COMPLEX_UNIT_DIP)
             rv.setViewLayoutMargin(R.id.home_icon, RemoteViews.MARGIN_END, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
             tint(rv, R.id.home_icon, c, ALPHA_L4)
-            if (plan.showHomeLabel && c.homeLabel != null) {
-                rv.setViewVisibility(R.id.home_label, View.VISIBLE)
-                rv.setTextViewText(R.id.home_label, c.homeLabel)
-                rv.setTextViewTextSize(R.id.home_label, TypedValue.COMPLEX_UNIT_SP, plan.homeSp)
-                rv.setViewLayoutMargin(R.id.home_label, RemoteViews.MARGIN_START, plan.homeIconGapDp, TypedValue.COMPLEX_UNIT_DIP)
-                color(rv, R.id.home_label, c, ALPHA_L4)
-            } else {
-                rv.setViewVisibility(R.id.home_label, View.GONE)
-            }
         } else {
             rv.setViewVisibility(R.id.home_group, View.GONE)
         }

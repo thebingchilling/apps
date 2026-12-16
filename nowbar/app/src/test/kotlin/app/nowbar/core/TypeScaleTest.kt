@@ -17,7 +17,6 @@ class TypeScaleTest {
         placeLines = listOf("Headingley", "Leeds"),
         placeShort = "Leeds",
         homeTime = if (home) "00:00 Wed" else null,
-        homeLabel = if (home) "New York" else null,
     )
 
     @Test fun `hierarchy holds at every one-row size`() {

@@ -42,6 +42,15 @@
                 android:format24Hour="ss"
                 android:textSize="12.8sp"
                 android:visibility="gone" />
+
+            <TextClock
+                android:id="@+id/am_pm"
+                style="@style/Nowbar.Text.Light.Subtle"
+                android:fontVariationSettings="'wght' 400, 'opsz' 48"
+                android:format12Hour="a"
+                android:format24Hour="a"
+                android:textSize="12.8sp"
+                android:visibility="gone" />
         </LinearLayout>
 
         <!-- baselineAlignedChildIndex must point at the temperature: aimed at a view with no
@@ -142,16 +151,8 @@
                 android:id="@+id/home_time"
                 style="@style/Nowbar.Text.Light.Subtle"
                 android:fontVariationSettings="'wght' 500, 'opsz' 14"
-                android:format12Hour="h:mm EEE"
+                android:format12Hour="h:mm a EEE"
                 android:format24Hour="HH:mm EEE"
-                android:textSize="12.8sp" />
-
-            <TextView
-                android:id="@+id/home_label"
-                style="@style/Nowbar.Text.Light.Subtle"
-                android:layout_marginStart="3.8dp"
-                android:ellipsize="end"
-                android:fontVariationSettings="'wght' 500, 'opsz' 14"
                 android:textSize="12.8sp" />
         </LinearLayout>
 

@@ -156,7 +156,8 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
                     value = field,
                     onValueChange = { field = it },
                     placeholder = { Text(if (mode == Mode.Settings) "List name" else "New task") },
-                    singleLine = true,
+                    singleLine = mode == Mode.Settings,
+                    maxLines = if (mode == Mode.Settings) 1 else 6,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
