@@ -130,7 +130,9 @@ public class FontOverlay extends XposedModule {
             }
         } catch (ReflectiveOperationException | RuntimeException e) {
             log(Log.WARN, TAG, "emoji font not tagged as emoji in " + pkg, e);
+            return new FontFamily.Builder(font).build();
         }
+        log(Log.WARN, TAG, "emoji font not tagged as emoji in " + pkg + ": no tagging build() visible");
         return new FontFamily.Builder(font).build();
     }
 

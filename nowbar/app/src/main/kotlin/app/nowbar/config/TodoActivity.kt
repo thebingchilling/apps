@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
@@ -41,6 +42,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -88,27 +90,39 @@ class TodoActivity : ComponentActivity() {
 private fun TodoScreen(widgetId: Int, focusAdd: Boolean, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var list by remember { mutableStateOf(TodoStore.load(ctx, widgetId)) }
+    var title by remember { mutableStateOf(list.title) }
     var draft by remember { mutableStateOf("") }
     var editing by remember { mutableStateOf<Task?>(null) }
     val addFocus = remember { FocusRequester() }
 
-    fun commit(next: TodoList) {
+    // Reloaded first: the widget may have ticked a task while this sheet was open.
+    fun commit(change: (TodoList) -> TodoList) {
+        val next = change(TodoStore.load(ctx, widgetId))
         list = next
         TodoStore.save(ctx, widgetId, next)
         TodoRenderer.update(ctx, AppWidgetManager.getInstance(ctx), widgetId)
     }
+    fun saveTitle() {
+        if (title != list.title) commit { it.copy(title = title) }
+    }
+    fun close() {
+        saveTitle()
+        commit { it.added(draft) }
+        onDone()
+    }
     LaunchedEffect(Unit) { if (focusAdd) addFocus.requestFocus() }
+    BackHandler(onBack = ::close)
 
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
-        Spacer(Modifier.weight(0.25f).fillMaxWidth().clickable(onClick = onDone))
+        Spacer(Modifier.weight(0.25f).fillMaxWidth().clickable(onClick = ::close))
         Surface(Modifier.weight(1f).fillMaxWidth(), shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)) {
             Column(Modifier.padding(16.dp)) {
                 OutlinedTextField(
-                    value = list.title,
-                    onValueChange = { commit(list.copy(title = it)) },
+                    value = title,
+                    onValueChange = { title = it },
                     label = { Text("List name") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().onFocusChanged { if (!it.isFocused) saveTitle() },
                 )
                 OutlinedTextField(
                     value = draft,
@@ -117,7 +131,8 @@ private fun TodoScreen(widgetId: Int, focusAdd: Boolean, onDone: () -> Unit) {
                     singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(onDone = {
-                        commit(list.added(draft))
+                        val text = draft
+                        commit { it.added(text) }
                         draft = ""
                     }),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp).focusRequester(addFocus),
@@ -125,7 +140,7 @@ private fun TodoScreen(widgetId: Int, focusAdd: Boolean, onDone: () -> Unit) {
                 LazyColumn(Modifier.weight(1f).padding(top = 8.dp)) {
                     items(list.ordered, key = { it.id }) { task ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = task.done, onCheckedChange = { commit(list.toggled(task.id)) })
+                            Checkbox(checked = task.done, onCheckedChange = { commit { it.toggled(task.id) } })
                             Text(
                                 task.text,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -136,14 +151,11 @@ private fun TodoScreen(widgetId: Int, focusAdd: Boolean, onDone: () -> Unit) {
                     }
                 }
                 Row {
-                    TextButton(onClick = { commit(list.clearedDone()) }, enabled = list.tasks.any { it.done }) {
+                    TextButton(onClick = { commit { it.clearedDone() } }, enabled = list.tasks.any { it.done }) {
                         Text("Clear completed")
                     }
                     Spacer(Modifier.weight(1f))
-                    TextButton(onClick = {
-                        commit(list.added(draft))
-                        onDone()
-                    }) { Text("Done") }
+                    TextButton(onClick = ::close) { Text("Done") }
                 }
             }
         }
@@ -156,13 +168,13 @@ private fun TodoScreen(widgetId: Int, focusAdd: Boolean, onDone: () -> Unit) {
             text = { OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true) },
             confirmButton = {
                 TextButton(onClick = {
-                    commit(list.edited(task.id, text))
+                    commit { it.edited(task.id, text) }
                     editing = null
                 }) { Text("Save") }
             },
             dismissButton = {
                 TextButton(onClick = {
-                    commit(list.removed(task.id))
+                    commit { it.removed(task.id) }
                     editing = null
                 }) { Text("Delete") }
             },

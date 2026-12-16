@@ -41,6 +41,8 @@ class TodoTapReceiver : BroadcastReceiver() {
 }
 
 object TodoRenderer {
+    private const val MAX_ROWS = 100
+
     fun update(context: Context, mgr: AppWidgetManager, id: Int) {
         val list = TodoStore.load(context, id)
         val sample = WallpaperContrast.sample(context)
@@ -72,7 +74,8 @@ object TodoRenderer {
         )
 
         val items = RemoteViews.RemoteCollectionItems.Builder().setHasStableIds(true).setViewTypeCount(1)
-        list.ordered.forEach { task ->
+        // The whole collection goes to the launcher in one binder call, which has a hard size limit.
+        list.ordered.take(MAX_ROWS).forEach { task ->
             val row = RemoteViews(context.packageName, itemLayout)
             val text = if (!task.done) task.text else SpannableString(task.text).apply {
                 setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
