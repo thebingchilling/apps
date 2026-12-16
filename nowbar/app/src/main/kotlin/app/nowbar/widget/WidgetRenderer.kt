@@ -178,7 +178,7 @@ object WidgetRenderer {
             rv.setViewLayoutMargin(id, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
         }
         rv.setViewLayoutMargin(R.id.row_mid, RemoteViews.MARGIN_TOP, plan.midRowTopDp, TypedValue.COMPLEX_UNIT_DIP)
-        rv.setViewLayoutMargin(R.id.row_bottom, RemoteViews.MARGIN_TOP, plan.bottomRowTopDp, TypedValue.COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.place_detail, RemoteViews.MARGIN_TOP, plan.bottomRowTopDp, TypedValue.COMPLEX_UNIT_DIP)
 
         rv.setCharSequence(R.id.time, "setFormat12Hour", c.timePattern12)
         rv.setCharSequence(R.id.time, "setFormat24Hour", c.timePattern24)
