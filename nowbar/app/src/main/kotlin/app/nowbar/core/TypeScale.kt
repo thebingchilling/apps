@@ -60,6 +60,10 @@ object TypeScale {
     // Visible gap from a baseline to the next row's cap top, in small-text sizes; the clock needs more air.
     private const val ROW_GAP = 0.6f
     private const val CLOCK_GAP = 0.8f
+
+    // Text outside the font's Latin falls back to fonts with taller lines (CJK about 1.45 em);
+    // Android grows the line to fit them, so such a row is budgeted at this extra height.
+    private const val FALLBACK_EXTRA = 0.25f
     private const val MIN_PLACE_EM = 4f
     private const val KEEP_ROWS_SHRINK = 0.8f
 
@@ -193,9 +197,16 @@ object TypeScale {
         val midTop = CLOCK_GAP * smallSp * fs - (DESC * t + (ASC - CAP) * smallSp) * fs
         val bottomTop = ROW_GAP * smallSp * fs - (DESC + ASC - CAP) * smallSp * fs
         val smallBox = (ASC + DESC) * smallSp * fs
+        val extra = FALLBACK_EXTRA * smallSp * fs
+        val midText = (if (v.dateIndex >= 0) input.dateLadder[v.dateIndex] else "") + firstLine
+        val bottomText = listOfNotNull(
+            input.homeTime?.takeIf { v.showHome },
+            input.homeLabel?.takeIf { v.showHomeLabel },
+            secondLine,
+        ).joinToString("")
         var content = (ASC + DESC) * t * fs
-        if (hasMid) content += midTop + smallBox
-        if (hasBottom) content += (if (hasMid) bottomTop else midTop) + smallBox
+        if (hasMid) content += midTop + smallBox + if (inFont(midText)) 0f else extra
+        if (hasBottom) content += (if (hasMid) bottomTop else midTop) + smallBox + if (inFont(bottomText)) 0f else extra
         val emptyTop = (ASC - CAP) * t * fs
         val emptyBottom = (if (hasMid || hasBottom) DESC * smallSp else DESC * t) * fs
         val shift = emptyTop - emptyBottom
@@ -227,11 +238,17 @@ object TypeScale {
         )
     }
 
+    /** Google Sans Flex covers Latin only: no Greek, Cyrillic or anything further. */
+    fun inFont(text: String): Boolean = text.all { c ->
+        c.code < 0x250 || c.code in 0x1E00..0x1EFF || c.code in 0x2000..0x206F
+    }
+
     fun width(text: String, sp: Float, fontScale: Float): Float = estimateWidthEm(text) * sp * fontScale
 
     /** Advance widths of Google Sans Flex (Medium, the widest weight used), in em. */
     fun estimateWidthEm(text: String): Float = text.sumOf { c ->
         when {
+            c.code >= 0x2E80 -> 1.0 // CJK and other full-width text
             c.isDigit() -> 0.65
             c == ':' || c == '.' || c == ',' || c == '·' || c == '\'' -> 0.25
             c == ' ' -> 0.23

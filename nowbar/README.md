@@ -34,7 +34,7 @@ There is no app to open and no launcher icon. You only see the widget and its se
    settings). Nothing else opens them.
 
 Taps are ignored, except a **double tap on the weather**, which gets a fresh location and
-refreshes the temperature.
+refreshes the temperature. With TalkBack on, one activation of the weather is enough.
 
 It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
 with the size, and the least important parts drop out first when space runs short.

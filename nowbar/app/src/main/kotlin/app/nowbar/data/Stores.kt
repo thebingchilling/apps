@@ -29,6 +29,8 @@ object SettingsStore {
 
 object ForecastCache {
     private const val FILE = "nowbar_forecast"
+    private const val PLACE_ORDER = "places.order"
+    private const val PLACE_LIMIT = 200
 
     fun load(context: Context, key: String): Forecast? =
         context.prefs(FILE).getString("f.$key", null)?.let { decode(it) }
@@ -39,8 +41,20 @@ object ForecastCache {
     fun placeName(context: Context, gridKey: String): String? =
         context.prefs(FILE).getString("p.$gridKey", null)
 
-    fun savePlaceName(context: Context, gridKey: String, name: String) =
-        context.prefs(FILE).edit { putString("p.$gridKey", name) }
+    // Names are cached per ~1 km cell, so a traveller would grow this file without end: keep the newest.
+    fun savePlaceName(context: Context, gridKey: String, name: String) {
+        val prefs = context.prefs(FILE)
+        val stored = prefs.getString(PLACE_ORDER, null)
+        val order = stored.orEmpty().split('|').filter { it.isNotEmpty() && it != gridKey } + gridKey
+        prefs.edit {
+            if (stored == null) {
+                prefs.all.keys.filter { it.startsWith("p.") }.forEach { remove(it) }
+            }
+            order.dropLast(PLACE_LIMIT).forEach { remove("p.$it") }
+            putString("p.$gridKey", name)
+            putString(PLACE_ORDER, order.takeLast(PLACE_LIMIT).joinToString("|"))
+        }
+    }
 
     private fun encode(f: Forecast): String = JSONObject().apply {
         put("lat", f.lat); put("lon", f.lon)

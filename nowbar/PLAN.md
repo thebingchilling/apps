@@ -47,6 +47,8 @@ size, so the text on each row matches; the home time steps down by opacity alone
   the clock and 0.6× between the small rows.
 - Optical corrections: the block is centred from the clock's cap top to the last baseline, and
   the clock moves left by the digits' side bearing so its edge lines up with the date's.
+- Google Sans Flex covers Latin only. A small row with any other script (CJK, Cyrillic, Thai…)
+  is budgeted 0.25 em taller, because Android grows the line to fit the fallback font.
 - Icons are 0.9× their text size, so their drawn area matches the cap height, with a gap of
   0.2× (weather) or 0.3× (home) the text size.
 - Numbers are tabular (`tnum`). Seconds, if on, are 0.4T on the time's baseline.
@@ -108,7 +110,7 @@ makes parts drop sooner rather than overflow.
 | Backup | periodic WorkManager: 30 min moving, 60 still, 120 overnight or Battery Saver | low |
 | Double-tap weather | fresh location, then refresh now | on demand |
 
-- One wake-up does location, then place name (cached per ~1 km cell), then weather (one ~2 KB
+- One wake-up does location, then place name (cached per ~1 km cell, newest 200 kept), then weather (one ~2 KB
   request), then redraw.
 - No GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.

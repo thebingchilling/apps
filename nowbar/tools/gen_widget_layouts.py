@@ -35,10 +35,10 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     android:layout_height="match_parent"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:paddingStart="9dp"
-    android:paddingTop="4dp"
-    android:paddingEnd="9dp"
-    android:paddingBottom="4dp">
+    android:paddingStart="{hpad}dp"
+    android:paddingTop="{top}dp"
+    android:paddingEnd="{hpad}dp"
+    android:paddingBottom="{bottom}dp">
 
     <LinearLayout
         android:id="@+id/row_top"
@@ -51,6 +51,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:id="@+id/time_group"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
+            android:layout_marginStart="{time_start}dp"
             android:baselineAlignedChildIndex="0"
             android:orientation="horizontal">
 
@@ -60,7 +61,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:fontVariationSettings="{time}"
                 android:format12Hour="h:mm"
                 android:format24Hour="HH:mm"
-                android:textSize="36sp" />
+                android:textSize="{time_sp}sp" />
 
             <TextClock
                 android:id="@+id/seconds"
@@ -68,7 +69,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:fontVariationSettings="{temp}"
                 android:format12Hour="ss"
                 android:format24Hour="ss"
-                android:textSize="14sp"
+                android:textSize="{sec_sp}sp"
                 android:visibility="gone" />
         </LinearLayout>
 
@@ -76,7 +77,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:id="@+id/weather_group"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="{col}dp"
             android:layout_weight="1"
             android:baselineAlignedChildIndex="1"
             android:gravity="end|center_vertical"
@@ -84,10 +85,10 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 
             <ImageView
                 android:id="@+id/weather_icon"
-                android:layout_width="24dp"
-                android:layout_height="24dp"
+                android:layout_width="{icon}dp"
+                android:layout_height="{icon}dp"
                 android:layout_gravity="center_vertical"
-                android:layout_marginEnd="4dp"
+                android:layout_marginEnd="{icon_gap}dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_w_cloudy" />
 
@@ -96,7 +97,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 style="@style/Nowbar.Text.{style}"
                 android:fontVariationSettings="{temp}"
                 android:text="@string/temp_placeholder"
-                android:textSize="25sp" />
+                android:textSize="{temp_sp}sp" />
         </LinearLayout>
     </LinearLayout>
 
@@ -104,7 +105,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         android:id="@+id/row_mid"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="{mid_top}dp"
         android:baselineAligned="true"
         android:orientation="horizontal">
 
@@ -114,18 +115,18 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:fontVariationSettings="{small}"
             android:format12Hour="EEEE, d MMMM"
             android:format24Hour="EEEE, d MMMM"
-            android:textSize="13sp" />
+            android:textSize="{small_sp}sp" />
 
         <TextView
             android:id="@+id/place"
             style="@style/Nowbar.Text.{style}"
             android:layout_width="0dp"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="{col}dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:fontVariationSettings="{small}"
             android:gravity="end"
-            android:textSize="13sp"
+            android:textSize="{small_sp}sp"
             android:visibility="gone" />
     </LinearLayout>
 
@@ -133,7 +134,7 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         android:id="@+id/row_bottom"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="3dp"
+        android:layout_marginTop="{bottom_top}dp"
         android:baselineAligned="true"
         android:orientation="horizontal">
 
@@ -148,10 +149,10 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
 
             <ImageView
                 android:id="@+id/home_icon"
-                android:layout_width="11dp"
-                android:layout_height="11dp"
+                android:layout_width="{home_icon}dp"
+                android:layout_height="{home_icon}dp"
                 android:layout_gravity="center_vertical"
-                android:layout_marginEnd="4dp"
+                android:layout_marginEnd="{home_gap}dp"
                 android:importantForAccessibility="no"
                 android:src="@drawable/ic_home" />
 
@@ -161,27 +162,27 @@ TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
                 android:fontVariationSettings="{small}"
                 android:format12Hour="h:mm EEE"
                 android:format24Hour="HH:mm EEE"
-                android:textSize="12sp" />
+                android:textSize="{small_sp}sp" />
 
             <TextView
                 android:id="@+id/home_label"
                 style="@style/Nowbar.Text.{style}"
-                android:layout_marginStart="5dp"
+                android:layout_marginStart="{home_gap}dp"
                 android:ellipsize="end"
                 android:fontVariationSettings="{small}"
-                android:textSize="12sp" />
+                android:textSize="{small_sp}sp" />
         </LinearLayout>
 
         <TextView
             android:id="@+id/place_detail"
             style="@style/Nowbar.Text.{style}"
             android:layout_width="0dp"
-            android:layout_marginStart="12dp"
+            android:layout_marginStart="{col}dp"
             android:layout_weight="1"
             android:ellipsize="end"
             android:fontVariationSettings="{small}"
             android:gravity="end"
-            android:textSize="13sp"
+            android:textSize="{small_sp}sp"
             android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>
@@ -196,12 +197,29 @@ AXES = {
 }
 
 
+# The 4x1 plan (T = 34) from core/TypeScale.kt, so the widget picker's preview and the first frame
+# match the placed widget. The app sets every one of these again at runtime.
+def preview_dims(t: float = 34, small: float = 11) -> dict:
+    temp = 0.667 * t
+    asc, desc, cap = 0.966, 0.286, 0.716
+    dims = {
+        "hpad": 0.25 * t, "top": 0.1 * t, "bottom": 0.1 * t + (asc - cap) * t - desc * small,
+        "time_start": -(0.08 * t - 0.04 * small), "col": 0.33 * t,
+        "time_sp": t, "sec_sp": 0.4 * t, "temp_sp": temp, "small_sp": small,
+        "icon": 0.9 * temp, "icon_gap": 0.2 * temp, "home_icon": 0.9 * small, "home_gap": 0.3 * small,
+        "mid_top": 0.8 * small - (desc * t + (asc - cap) * small), "bottom_top": (0.6 - desc - asc + cap) * small,
+    }
+    return {k: f"{v:.1f}".rstrip("0").rstrip(".") for k, v in dims.items()}
+
+
 def main() -> None:
     OUT.mkdir(parents=True, exist_ok=True)
     for name, style in VARIANTS.items():
         xml = TEMPLATE.replace("{style}", style)
         for role, axes in AXES.items():
             xml = xml.replace("{" + role + "}", axes)
+        for key, value in preview_dims().items():
+            xml = xml.replace("{" + key + "}", value)
         (OUT / f"{name}.xml").write_text(xml)
     print(f"wrote {len(VARIANTS)} layouts to {OUT}")
 

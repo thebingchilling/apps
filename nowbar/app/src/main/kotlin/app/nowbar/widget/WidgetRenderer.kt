@@ -1,9 +1,7 @@
 package app.nowbar.widget
 
 import android.app.PendingIntent
-import android.appwidget.AppWidgetManager
 import android.content.Context
-import android.content.Intent
 import android.text.format.DateFormat
 import android.util.SizeF
 import android.util.TypedValue
@@ -52,6 +50,7 @@ object WidgetRenderer {
         val tempText: String,
         val iconRes: Int?,
         val condition: String?,
+        val conditionLabel: String?,
         val placeLines: List<String>,
         val placeShort: String?,
         val homeZone: String?,
@@ -140,6 +139,7 @@ object WidgetRenderer {
             tempText = ForecastResolver.format(reading, s.tempUnit),
             iconRes = cond?.let { iconFor(it, reading.isDay) },
             condition = cond?.takeIf { s.showCondition }?.let { context.getString(labelFor(it)) },
+            conditionLabel = cond?.let { context.getString(labelFor(it)) },
             placeLines = placeLines,
             placeShort = placeShort,
             homeZone = homeZone?.id,
@@ -260,13 +260,11 @@ object WidgetRenderer {
         }
 
         val weatherTap = PendingIntent.getBroadcast(
-            context, widgetId,
-            Intent(context, NowbarWidgetProvider::class.java)
-                .setAction(NowbarWidgetProvider.ACTION_WEATHER_TAP)
-                .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId),
+            context, widgetId, WeatherTapReceiver.intent(context, widgetId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         rv.setOnClickPendingIntent(R.id.weather_group, weatherTap)
+        rv.setContentDescription(R.id.weather_group, listOfNotNull(c.tempText, c.conditionLabel).joinToString(", "))
         return rv
     }
 

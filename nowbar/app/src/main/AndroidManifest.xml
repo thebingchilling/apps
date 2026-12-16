@@ -34,6 +34,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".widget.WeatherTapReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".widget.SystemEventReceiver"
             android:exported="true">
             <intent-filter>

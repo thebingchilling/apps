@@ -70,4 +70,24 @@ class TypeScaleTest {
         val p = TypeScale.plan(input(290f, 80f).copy(placeLines = listOf("Leeds")))
         assertEquals(listOf("Leeds"), p.placeLines)
     }
+
+    @Test fun `non-Latin rows get room for taller fallback lines`() {
+        val latin = TypeScale.plan(input(290f, 80f))
+        val japanese = TypeScale.plan(
+            input(290f, 80f).copy(
+                dateLadder = listOf("2026年12月15日火曜日", "12月15日(火)"),
+                placeLines = listOf("中区", "横浜市"),
+                placeShort = "横浜市",
+            ),
+        )
+        assertTrue(japanese.fits)
+        assertTrue(japanese.timeSp < latin.timeSp)
+        assertEquals(2, japanese.placeLines.size)
+    }
+
+    @Test fun `only Latin text counts as in the font`() {
+        assertTrue(TypeScale.inFont("Tuesday, 15 December · Zürich"))
+        assertFalse(TypeScale.inFont("Москва"))
+        assertFalse(TypeScale.inFont("横浜市"))
+    }
 }
