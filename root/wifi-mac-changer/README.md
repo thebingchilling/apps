@@ -56,6 +56,11 @@ This module follows the rules in [`root/README.md`](../README.md):
   `/persist`, system properties, `/data/adb` files or Android settings are
   written. Your real hardware MAC is never changed. The only stored data is the
   network list, kept by Vector.
+- **Never holds up Android's Wi-Fi.** Hooks on Android's Wi-Fi thread only
+  read memory. Settings are loaded on the module's own thread; until they
+  load, Android behaves normally.
+- **No reconnect storms.** Rotations are at least 15 seconds apart, and a
+  rotation never pulls you back if you've moved to another network.
 - **Nothing for the root setup to conflict with.** No Zygisk module, no
   SELinux policy, no `system/` overlay. Scope is the system process only.
 - **Undo:** remove the network from the list (applies on the next connect), or

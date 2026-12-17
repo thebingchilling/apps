@@ -74,6 +74,9 @@ final class WifiCore {
     private static final int RECEIVER_MAX_TRIES = 80;
     private static final long CALL_RECHECK_MS = 60_000;
     private static final long RECONNECT_DELAY_MS = 1_500;
+    private static final long MIN_ROTATE_GAP_MS = 15_000;
+    private static final long PREFS_RETRY_MS = 5_000;
+    private static final int PREFS_MAX_TRIES = 120;
     private static final Object ROTATE_TOKEN = new Object();
 
     private static volatile WifiCore sInstance;
@@ -93,6 +96,8 @@ final class WifiCore {
     private volatile Config config = Config.EMPTY;
     private volatile boolean prefsLoaded;
     private boolean prefsWarned; // guarded by this
+    private int prefsTries; // handler thread only
+    private long lastRotateAt; // handler thread only, elapsedRealtime
     private SharedPreferences prefs; // guarded by this; kept so the listener stays registered
     private final SharedPreferences.OnSharedPreferenceChangeListener prefsListener;
 
@@ -209,6 +214,7 @@ final class WifiCore {
         }
         if (!wifiSeen.compareAndSet(false, true)) return;
         installWifiHooks(wifiClassLoader);
+        handler.post(this::loadPrefsWithRetry);
         handler.postDelayed(this::initAfterBoot, INIT_DELAY_MS);
     }
 
@@ -446,6 +452,12 @@ final class WifiCore {
     private void reconnectWithNewMac(int netId) {
         WifiManager wm = wifi();
         if (wm == null) return;
+        long now = SystemClock.elapsedRealtime();
+        if (lastRotateAt != 0 && now - lastRotateAt < MIN_ROTATE_GAP_MS) {
+            mod.log(Log.INFO, TAG, "Ignoring rotation: the last one was moments ago");
+            return;
+        }
+        lastRotateAt = now;
         synchronized (sessionLock) {
             forceNew = true;
         }
@@ -457,6 +469,12 @@ final class WifiCore {
 
     /** Reconnect to the same saved network. Android picks the MAC again, through our hook. */
     private void connect(WifiManager wm, int netId) {
+        int now = connectedNetworkId();
+        if (now != -1 && now != netId) {
+            // The user (or Android) moved to another network meanwhile: leave it alone.
+            mod.log(Log.INFO, TAG, "Skipping reconnect: now on a different network");
+            return;
+        }
         try {
             Class<?> listenerClass = Class.forName("android.net.wifi.WifiManager$ActionListener");
             InvocationHandler noop = (proxy, method, args) -> {
@@ -487,9 +505,21 @@ final class WifiCore {
     // Config, app channel and status.
     // =====================================================================================
 
+    /**
+     * Called on Android's Wi-Fi thread: only reads memory, never calls out to Vector, so the
+     * Wi-Fi thread can't be held up. Until settings have loaded the list is empty and Android
+     * behaves normally.
+     */
     private Config currentConfig() {
-        if (!prefsLoaded) loadPrefs();
         return config;
+    }
+
+    /** Our thread only. Retries until Vector's settings service answers. */
+    private void loadPrefsWithRetry() {
+        loadPrefs();
+        if (!prefsLoaded && ++prefsTries < PREFS_MAX_TRIES) {
+            handler.postDelayed(this::loadPrefsWithRetry, PREFS_RETRY_MS);
+        }
     }
 
     private synchronized void loadPrefs() {
@@ -524,7 +554,6 @@ final class WifiCore {
     }
 
     private void initAfterBoot() {
-        loadPrefs();
         if (context == null) {
             try {
                 Class<?> at = Class.forName("android.app.ActivityThread");
