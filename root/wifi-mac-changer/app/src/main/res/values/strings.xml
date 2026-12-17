@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Wi-Fi MAC Changer</string>
+    <string name="xposed_description">Gives chosen Wi-Fi networks a new random (or custom) MAC on every connection, with optional timed rotation. Scope: System Framework.</string>
+</resources>

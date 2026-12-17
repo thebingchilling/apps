@@ -87,3 +87,9 @@ root/
 
 Each module's own README should say which root frameworks, Android versions
 and brands it has been tested on.
+
+## Modules
+
+| Folder | Type | What it does |
+| --- | --- | --- |
+| [`wifi-mac-changer/`](wifi-mac-changer/) | Vector (LSPosed) module | New random MAC on every connect for chosen Wi-Fi networks, with optional timed rotation |
