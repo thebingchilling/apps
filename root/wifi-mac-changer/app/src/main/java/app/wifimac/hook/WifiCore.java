@@ -24,9 +24,7 @@ import android.util.Log;
 import org.json.JSONObject;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
-import java.lang.reflect.Proxy;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
@@ -488,37 +486,22 @@ final class WifiCore {
         handler.postDelayed(() -> connect(wm, netId), RECONNECT_DELAY_MS);
     }
 
-    /** Reconnect to the same saved network. Android picks the MAC again, through our hook. */
+    /**
+     * Ask Android to scan and auto-join again (the same as after any Wi-Fi drop), so the
+     * connect goes through our hook and gets a new MAC. Deliberately not WifiManager.connect():
+     * that acts like the user tapping the network in Settings and saves a "user connect
+     * choice" into Android's Wi-Fi settings. disconnect() + reconnect() change no settings.
+     */
     private void connect(WifiManager wm, int netId) {
         int now = connectedNetworkId();
-        if (now != -1 && now != netId) {
-            // The user (or Android) moved to another network meanwhile: leave it alone.
-            mod.log(Log.INFO, TAG, "Skipping reconnect: now on a different network");
+        if (now != -1) {
+            // Already back on a network (Android auto-joined, or the user picked one).
             return;
         }
         try {
-            Class<?> listenerClass = Class.forName("android.net.wifi.WifiManager$ActionListener");
-            InvocationHandler noop = (proxy, method, args) -> {
-                if (method.getDeclaringClass() == Object.class) {
-                    switch (method.getName()) {
-                        case "hashCode": return System.identityHashCode(proxy);
-                        case "equals": return proxy == args[0];
-                        default: return "WifiMacChangerListener";
-                    }
-                }
-                return null;
-            };
-            Object listener = Proxy.newProxyInstance(listenerClass.getClassLoader(),
-                    new Class<?>[]{listenerClass}, noop);
-            WifiManager.class.getMethod("connect", int.class, listenerClass)
-                    .invoke(wm, netId, listener);
+            wm.reconnect();
         } catch (Throwable t) {
-            mod.log(Log.WARN, TAG, "Direct reconnect unavailable, asking Wi-Fi to reconnect", t);
-            try {
-                wm.reconnect();
-            } catch (Throwable t2) {
-                recordError("reconnecting", t2);
-            }
+            recordError("reconnecting", t);
         }
     }
 
@@ -728,9 +711,23 @@ final class WifiCore {
                 trustedCert = signers[0].toByteArray();
                 return;
             }
-            mod.log(Log.WARN, TAG, "Module signature unreadable; app channel stays closed");
+        } catch (Throwable ignored) {
+            // Vector may load the module from a copy the system can't read; try below.
+        }
+        try {
+            // Fallback: the installed app, read shortly after boot. Vector loaded this module
+            // from that same installed package, so at this point it is the genuine one.
+            PackageInfo pi = c.getPackageManager().getPackageInfo(Protocol.APP_PACKAGE,
+                    PackageManager.GET_SIGNING_CERTIFICATES);
+            Signature[] signers = pi.signingInfo == null
+                    ? null : pi.signingInfo.getApkContentsSigners();
+            if (signers != null && signers.length == 1) {
+                trustedCert = signers[0].toByteArray();
+                return;
+            }
+            mod.log(Log.WARN, TAG, "App signature unreadable; app channel stays closed");
         } catch (Throwable t) {
-            mod.log(Log.WARN, TAG, "Reading module signature failed; app channel stays closed", t);
+            mod.log(Log.WARN, TAG, "Reading app signature failed; app channel stays closed", t);
         }
         trustFailed = true;
     }

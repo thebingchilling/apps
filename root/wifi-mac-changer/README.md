@@ -107,9 +107,13 @@ If the network is set to "Phone MAC" in Wi-Fi settings, Android calls
 `ClientModeImpl.setCurrentMacToFactoryMac()` instead. For listed networks the
 module sends that through the random path too.
 
-Rotation disconnects and reconnects the same saved network from inside the
-system process, so the hook picks a new MAC on the way back in. The timer runs
-in the system process, so brands that kill background apps can't stop it.
+Rotation disconnects and asks Android to scan and auto-join again, the same as
+after any Wi-Fi drop, so the reconnect goes through the hook and gets a new
+MAC. It deliberately doesn't use the "connect to this network" call that
+Settings uses, because that saves a connect preference into Android's Wi-Fi
+settings. If another saved network is stronger at that moment, Android may join
+that one instead. The timer runs in the system process, so brands that kill
+background apps can't stop it.
 
 These methods were checked against Google's Wi-Fi source for Android 12, 13,
 14, 15 and 16 QPR2: names and signatures match in all of them. Brands that
