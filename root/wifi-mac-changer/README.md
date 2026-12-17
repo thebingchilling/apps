@@ -78,6 +78,11 @@ to turn modules off without the phone fully booted: your root framework's safe
 mode or disable option, or ADB enabled and authorized on your computer. If the
 phone keeps restarting, disable the module (or Vector) that way.
 
+If the system process crashes several times in a row, Android may restart into
+a recovery screen offering **Try again** or **Factory data reset**. Choose
+**Try again**, never factory reset, and disable the module as above. This
+screen comes from Android itself and doesn't touch your partitions.
+
 ### Undo
 
 Disable the module in Vector and restart. Networks saved while it was active
