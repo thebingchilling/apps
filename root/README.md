@@ -92,4 +92,4 @@ and brands it has been tested on.
 
 | Folder | Type | What it does |
 | --- | --- | --- |
-| [`wifi-mac-changer/`](wifi-mac-changer/) | Vector (LSPosed) module | New random MAC on every connect for chosen Wi-Fi networks, with optional timed rotation |
+| [`wifi-mac-changer/`](wifi-mac-changer/) | Vector (LSPosed) module | Forgetting a Wi-Fi network and rejoining it gives a fresh random MAC |

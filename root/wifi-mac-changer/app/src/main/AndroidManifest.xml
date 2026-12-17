@@ -1,26 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- No screen and no permissions: this APK only carries the Vector module. -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <!-- Private channel between this app and its hook in the system process. -->
-    <permission
-        android:name="app.wifimac.permission.CONTROL"
-        android:protectionLevel="signature" />
-    <uses-permission android:name="app.wifimac.permission.CONTROL" />
 
     <application
         android:allowBackup="false"
         android:description="@string/xposed_description"
         android:icon="@drawable/ic_launcher"
-        android:label="@string/app_name"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
-
-        <activity
-            android:name=".ui.MainActivity"
-            android:exported="true">
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
-        </activity>
-    </application>
+        android:label="@string/app_name" />
 </manifest>

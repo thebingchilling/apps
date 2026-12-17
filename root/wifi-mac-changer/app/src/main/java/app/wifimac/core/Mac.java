@@ -4,16 +4,16 @@ import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Random;
 
-/** MAC address helpers. Pure Java so it can be unit tested off-device. */
+/** MAC address helpers. Pure Java so they can be unit tested off-device. */
 public final class Mac {
-    /** Android's "no MAC" placeholder. Android refuses to apply it, so we never produce it. */
+    /** Android's "no MAC yet" placeholder, stored on a network that has just been saved. */
     public static final String ANDROID_PLACEHOLDER = "02:00:00:00:00:00";
 
     private static final Random RNG = new SecureRandom();
 
     private Mac() {}
 
-    /** Parses "aa:bb:cc:dd:ee:ff", "aa-bb-...", or "aabbccddeeff". Returns 6 bytes or null. */
+    /** Parses "aa:bb:cc:dd:ee:ff" (also with '-' or no separators). Returns 6 bytes or null. */
     public static byte[] parse(String s) {
         if (s == null) return null;
         String hex = s.trim().replace(":", "").replace("-", "");
@@ -37,30 +37,16 @@ public final class Mac {
         return sb.toString();
     }
 
-    /** Lower-case, colon-separated form, or null if it doesn't parse. */
-    public static String normalize(String s) {
-        byte[] b = parse(s);
-        return b == null ? null : format(b);
-    }
-
     /**
-     * Checks a MAC the user typed. Returns null if Android will accept it for a connection,
-     * otherwise a short reason. Android only applies MACs that are unicast and locally
-     * administered (see WifiConfiguration.isValidMacAddressForRandomization).
+     * True if Android would use this as a random MAC: unicast, locally administered, and not
+     * the placeholder (same rule as WifiConfiguration.isValidMacAddressForRandomization).
      */
-    public static String validateCustom(String s) {
+    public static boolean isUsableRandom(String s) {
         byte[] b = parse(s);
-        if (b == null) return "Not a MAC address (use aa:bb:cc:dd:ee:ff)";
-        if ((b[0] & 0x01) != 0) return "Multicast address: first byte must be even";
-        if ((b[0] & 0x02) == 0) {
-            return "Must be locally administered: 2nd hex digit must be 2, 6, A or E";
-        }
-        if (format(b).equals(ANDROID_PLACEHOLDER)) return "02:00:00:00:00:00 is reserved by Android";
-        return null;
-    }
-
-    public static boolean isValidCustom(String s) {
-        return validateCustom(s) == null;
+        if (b == null) return false;
+        if ((b[0] & 0x01) != 0) return false; // multicast
+        if ((b[0] & 0x02) == 0) return false; // not locally administered
+        return !format(b).equals(ANDROID_PLACEHOLDER);
     }
 
     /** A random unicast, locally administered MAC that Android will accept. */
@@ -73,7 +59,7 @@ public final class Mac {
         String s;
         do {
             rng.nextBytes(b);
-            b[0] = (byte) ((b[0] & 0xfc) | 0x02); // clear multicast bit, set locally administered bit
+            b[0] = (byte) ((b[0] & 0xfc) | 0x02); // unicast + locally administered
             s = format(b);
         } while (s.equals(ANDROID_PLACEHOLDER));
         return s;

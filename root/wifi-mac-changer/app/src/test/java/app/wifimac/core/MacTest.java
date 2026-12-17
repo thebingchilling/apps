@@ -1,8 +1,8 @@
 package app.wifimac.core;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
-import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
@@ -15,32 +15,33 @@ import org.junit.Test;
 public class MacTest {
     @Test
     public void parsesCommonForms() {
-        assertEquals("02:1a:2b:3c:4d:5e", Mac.normalize("02:1A:2B:3C:4D:5E"));
-        assertEquals("02:1a:2b:3c:4d:5e", Mac.normalize("02-1a-2b-3c-4d-5e"));
-        assertEquals("02:1a:2b:3c:4d:5e", Mac.normalize(" 021a2b3c4d5e "));
-        assertNull(Mac.normalize("02:1a:2b:3c:4d"));
-        assertNull(Mac.normalize("zz:1a:2b:3c:4d:5e"));
-        assertNull(Mac.normalize(null));
+        assertEquals("02:1a:2b:3c:4d:5e", Mac.format(Mac.parse("02:1A:2B:3C:4D:5E")));
+        assertEquals("02:1a:2b:3c:4d:5e", Mac.format(Mac.parse("02-1a-2b-3c-4d-5e")));
+        assertEquals("02:1a:2b:3c:4d:5e", Mac.format(Mac.parse(" 021a2b3c4d5e ")));
+        assertNull(Mac.parse("02:1a:2b:3c:4d"));
+        assertNull(Mac.parse("zz:1a:2b:3c:4d:5e"));
+        assertNull(Mac.parse(null));
     }
 
     @Test
-    public void customMustBeWhatAndroidAccepts() {
-        assertNull(Mac.validateCustom("02:11:22:33:44:55"));
-        assertNull(Mac.validateCustom("de:ad:be:ef:00:01"));
-        assertNotNull("multicast", Mac.validateCustom("03:11:22:33:44:55"));
-        assertNotNull("not locally administered", Mac.validateCustom("00:11:22:33:44:55"));
-        assertNotNull("Android placeholder", Mac.validateCustom("02:00:00:00:00:00"));
-        assertNotNull("broadcast", Mac.validateCustom("ff:ff:ff:ff:ff:ff"));
-        assertNotNull(Mac.validateCustom("hello"));
+    public void usableMatchesAndroidsRule() {
+        assertTrue(Mac.isUsableRandom("02:11:22:33:44:55"));
+        assertTrue(Mac.isUsableRandom("de:ad:be:ef:00:01"));
+        assertFalse("multicast", Mac.isUsableRandom("03:11:22:33:44:55"));
+        assertFalse("not locally administered", Mac.isUsableRandom("00:11:22:33:44:55"));
+        assertFalse("placeholder", Mac.isUsableRandom("02:00:00:00:00:00"));
+        assertFalse("broadcast", Mac.isUsableRandom("ff:ff:ff:ff:ff:ff"));
+        assertFalse(Mac.isUsableRandom(null));
+        assertFalse(Mac.isUsableRandom("hello"));
     }
 
     @Test
-    public void randomIsAlwaysValidAndVaries() {
+    public void randomIsAlwaysUsableAndVaries() {
         Random rng = new Random(42);
         Set<String> seen = new HashSet<>();
         for (int i = 0; i < 10_000; i++) {
             String m = Mac.random(rng);
-            assertNull(m, Mac.validateCustom(m));
+            assertTrue(m, Mac.isUsableRandom(m));
             seen.add(m);
         }
         assertTrue(seen.size() > 9_990);
