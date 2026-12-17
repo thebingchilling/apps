@@ -21,18 +21,13 @@ public final class MacPolicy {
 
     /**
      * @param storedMac the MAC Android has stored for this network, or null
-     * @param refreshSeed Android 16's own "refresh MAC" counter for the network (0 if unused
-     *                    or not present on this Android version)
      * @param managedByAndroid true for networks the user didn't save themselves: Passpoint
      *                         (carrier Wi-Fi), app-suggested networks and app-requested
      *                         connections. Android re-creates those itself, so they're left
      *                         exactly as Android handles them.
      */
-    public static Action decide(String storedMac, int refreshSeed, boolean managedByAndroid) {
+    public static Action decide(String storedMac, boolean managedByAndroid) {
         if (managedByAndroid) return Action.ANDROID_DEFAULT;
-        // Android 16 QPR2 has its own "refresh MAC" feature that changes this counter. If it
-        // has been used on this network, let Android pick the MAC exactly as it normally would.
-        if (refreshSeed != 0) return Action.ANDROID_DEFAULT;
         if (Mac.isUsableRandom(storedMac)) return Action.KEEP_STORED;
         return Action.NEW_RANDOM;
     }

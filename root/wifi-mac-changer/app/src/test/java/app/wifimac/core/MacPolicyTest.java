@@ -11,25 +11,19 @@ public class MacPolicyTest {
     @Test
     public void newlySavedNetworkGetsFreshRandom() {
         // Android stores the placeholder on a network it has just saved.
-        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide(PLACEHOLDER, 0, false));
-        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide(null, 0, false));
-        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide("garbage", 0, false));
+        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide(PLACEHOLDER, false));
+        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide(null, false));
+        assertEquals(MacPolicy.Action.NEW_RANDOM, MacPolicy.decide("garbage", false));
     }
 
     @Test
     public void savedNetworkKeepsItsMac() {
-        assertEquals(MacPolicy.Action.KEEP_STORED, MacPolicy.decide(STORED, 0, false));
-    }
-
-    @Test
-    public void androidsOwnRefreshIsLeftAlone() {
-        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(STORED, 1, false));
-        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(PLACEHOLDER, 3, false));
+        assertEquals(MacPolicy.Action.KEEP_STORED, MacPolicy.decide(STORED, false));
     }
 
     @Test
     public void androidManagedNetworksAreLeftAlone() {
-        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(PLACEHOLDER, 0, true));
-        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(STORED, 0, true));
+        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(PLACEHOLDER, true));
+        assertEquals(MacPolicy.Action.ANDROID_DEFAULT, MacPolicy.decide(STORED, true));
     }
 }

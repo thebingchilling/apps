@@ -24,11 +24,16 @@ that: a newly saved network gets a truly random MAC.
 | Network stays saved | Same MAC every time | Same MAC every time (unchanged) |
 | Forget, then rejoin | Same MAC as before | **New random MAC** |
 | Network set to "Phone MAC" in Wi-Fi settings | Real MAC | Real MAC (unchanged) |
-| Android 16's own "refresh MAC" option, where the ROM has it | New MAC | New MAC (left to Android) |
 | Passpoint / carrier Wi-Fi, networks suggested or requested by apps | Android's choice | Android's choice (unchanged) |
 
 Networks already saved when you install the module keep the MAC they have.
 Forget one once to give it a random MAC.
+
+**After a reboot, forget and rejoin again.** Android re-checks a network's MAC
+at every connect and resets it if Android's own answer differs. Until root and
+Vector are back after a reboot, that answer is the old name-based MAC, so a
+network that auto-connects early goes back to it and keeps it. Forgetting and
+rejoining once the module is running gives a fresh MAC again.
 
 ## Requirements
 
@@ -48,14 +53,22 @@ Forget one once to give it a random MAC.
 4. Check Vector's log for `WifiMacChanger: Ready`. If it says
    `Not supported, doing nothing`, your ROM's Wi-Fi code differs and the module
    stays inactive.
+5. **Confirm it works:** forget a network, rejoin it, and look for
+   `Newly saved network: fresh random MAC` in the log. `Ready` only means the
+   method was found; this line means Android really asked the module for a MAC.
+   No line means this ROM picks MACs another way and the module does nothing.
 
 ## Safety
 
 This module follows the rules in [`root/README.md`](../README.md).
 
-- **One hook, one method:** `WifiConfigManager.getPersistentMacAddress`,
+- **One working hook:** `WifiConfigManager.getPersistentMacAddress`,
   Android's own "which random MAC does this saved network use" method. It's
   only installed if that method exists with the exact expected signature.
+  Two more hooks, on `SystemServiceManager.startServiceFromJar` and
+  `loadClassFromLoader`, only watch for Android loading its Wi-Fi code (which
+  has its own class loader) so the first hook can be placed; they pass every
+  call straight through.
 - **Android does everything else:** it applies the MAC, stores it with the
   saved network and keeps it, exactly as it does its own random MACs. The
   module makes no reconnects and has no timers, background work, app screen or
@@ -85,9 +98,8 @@ screen comes from Android itself and doesn't touch your partitions.
 
 ### Undo
 
-Disable the module in Vector and restart. Networks saved while it was active
-keep the random MAC Android stored for them. That's harmless, and forgetting
-and rejoining such a network brings back Android's usual name-based MAC.
+Disable the module in Vector and restart. Each network goes back to Android's
+usual name-based MAC the next time it connects.
 
 ## How it works
 
@@ -98,9 +110,11 @@ Android's own `WifiConfigManager`:
    network starts with Android's placeholder `02:00:00:00:00:00`. The module
    returns a fresh random MAC instead of the name-based one.
 2. At each connect, to check the stored MAC is still right. The module returns
-   the stored MAC, so Android keeps it.
+   the stored MAC, so Android keeps it. Without the module, Android's answer
+   wins and replaces the stored MAC (see "After a reboot" above).
 
-Checked against Google's Wi-Fi source for Android 12, 13, 14, 15 and 16 QPR2:
+Checked against Google's Wi-Fi source for Android 12, 13, 14, 15 and the current
+development branch:
 the method, its callers and the "new network starts with the placeholder"
 behaviour are the same in all of them. Brands that change Google's Wi-Fi code
 may differ, which is what the start-up check is for.

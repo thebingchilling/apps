@@ -48,8 +48,6 @@ final class WifiCore {
     private final AtomicBoolean wifiSeen = new AtomicBoolean();
     private final AtomicInteger errors = new AtomicInteger();
     private volatile boolean active;
-    /** WifiConfiguration.persistentMacRandomizationSeed (Android 16 QPR2+), or null. */
-    private volatile Field seedField;
     /** Hidden WifiConfiguration flags for networks Android or apps create, or null. */
     private volatile Field[] managedFlags = new Field[0];
 
@@ -134,13 +132,6 @@ final class WifiCore {
             return;
         }
 
-        try {
-            Field f = WifiConfiguration.class.getField("persistentMacRandomizationSeed");
-            seedField = f.getType() == int.class ? f : null;
-        } catch (Throwable ignored) {
-            seedField = null; // Not on this Android version: treated as 0.
-        }
-
         java.util.List<Field> flags = new java.util.ArrayList<>();
         for (String name : new String[]{
                 "ephemeral", "fromWifiNetworkSuggestion", "fromWifiNetworkSpecifier"}) {
@@ -177,14 +168,18 @@ final class WifiCore {
             if (cfg != null) {
                 MacAddress stored = cfg.getRandomizedMacAddress();
                 String storedText = stored == null ? null : stored.toString();
-                switch (MacPolicy.decide(storedText, refreshSeed(cfg), managedByAndroid(cfg))) {
+                switch (MacPolicy.decide(storedText, managedByAndroid(cfg))) {
                     case KEEP_STORED:
                         ours = stored;
                         break;
                     case NEW_RANDOM:
                         ours = MacAddress.fromString(Mac.random());
-                        mod.log(Log.INFO, TAG, "Newly saved network " + cfg.SSID
-                                + ": fresh random MAC");
+                        // "Phone MAC" networks get one too (unused until switched back), so
+                        // only log the ones that will really connect with it. No SSID: the log
+                        // would otherwise keep a list of every network joined.
+                        if (cfg.macRandomizationSetting != WifiConfiguration.RANDOMIZATION_NONE) {
+                            mod.log(Log.INFO, TAG, "Newly saved network: fresh random MAC");
+                        }
                         break;
                     default:
                         break;
@@ -208,16 +203,6 @@ final class WifiCore {
             }
         }
         return false;
-    }
-
-    private int refreshSeed(WifiConfiguration cfg) {
-        Field f = seedField;
-        if (f == null) return 0;
-        try {
-            return f.getInt(cfg);
-        } catch (Throwable t) {
-            return 0;
-        }
     }
 
     private void recordError(Throwable t) {
