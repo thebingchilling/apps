@@ -2,11 +2,6 @@ plugins {
     id 'com.android.application'
 }
 
-// Release signing comes from environment variables set by the GitHub workflow
-// (from repository secrets). Without them, only the debug build is produced.
-def ks = System.getenv('SIGNING_KEYSTORE')
-def hasSigning = ks != null && !ks.isEmpty() && file(ks).exists()
-
 android {
     namespace 'app.wifimac'
     compileSdk 36
@@ -20,22 +15,12 @@ android {
         versionName '1.0.0'
     }
 
-    signingConfigs {
-        if (hasSigning) {
-            release {
-                storeFile file(ks)
-                storePassword System.getenv('SIGNING_STORE_PASSWORD')
-                keyAlias System.getenv('SIGNING_KEY_ALIAS')
-                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
-            }
-        }
-    }
-
     buildTypes {
         release {
             // No shrinking: the hook finds Android classes by name at runtime.
             minifyEnabled false
-            if (hasSigning) signingConfig signingConfigs.release
+            // The repo's shared key, so each build installs over the last one.
+            signingConfig signingConfigs.debug
         }
     }
 

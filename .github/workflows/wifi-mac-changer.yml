@@ -1,27 +1,36 @@
-name: wifi-mac-changer
+name: Build wifi-mac-changer
 
 on:
   push:
+    branches: [main]
     paths:
       - 'root/wifi-mac-changer/**'
+      - '!root/wifi-mac-changer/**.md'
       - '.github/workflows/wifi-mac-changer.yml'
-  pull_request:
-    paths:
-      - 'root/wifi-mac-changer/**'
-      - '.github/workflows/wifi-mac-changer.yml'
+      - 'tools/checks/root-rules.sh'
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: wifi-mac-changer
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: root/wifi-mac-changer
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: root/wifi-mac-changer
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
+
+      - name: Root module rules
+        working-directory: .
+        run: tools/checks/root-rules.sh root/wifi-mac-changer
 
       - uses: actions/setup-java@v4
         with:
@@ -32,36 +41,31 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      # The fixed key lets each build install over the last one.
+      - name: Debug signing key
+        working-directory: .
+        run: mkdir -p ~/.android && cp .github/signing/debug.keystore ~/.android/debug.keystore
+
       # Retry once: Maven Central sometimes rate-limits shared CI runners (HTTP 429).
-      - name: Unit tests
-        run: gradle --no-daemon testDebugUnitTest || (sleep 90 && gradle --no-daemon testDebugUnitTest)
+      - name: Test and build
+        run: gradle --no-daemon testDebugUnitTest assembleRelease || (sleep 90 && gradle --no-daemon testDebugUnitTest assembleRelease)
 
-      - name: Set up release signing (only if secrets exist)
-        env:
-          KEYSTORE_BASE64: ${{ secrets.WIFIMAC_KEYSTORE_BASE64 }}
+      - name: No permissions
         run: |
-          if [ -n "$KEYSTORE_BASE64" ]; then
-            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.jks"
-            echo "SIGNING_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
-            echo "Release signing enabled"
-          else
-            echo "No signing secrets: building debug APK only"
-          fi
+          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          perms=$("$aapt2" dump permissions "$apk" | grep '^uses-permission' | grep -v DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION || true)
+          if [ -n "$perms" ]; then echo "::error::the module must hold no permissions: $perms"; exit 1; fi
+          echo "APK: $(du -h "$apk" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Build APK
+      - name: Publish a release
+        if: github.ref == 'refs/heads/main'
         env:
-          SIGNING_STORE_PASSWORD: ${{ secrets.WIFIMAC_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.WIFIMAC_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.WIFIMAC_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [ -n "$SIGNING_KEYSTORE" ]; then
-            gradle --no-daemon assembleRelease
-          else
-            gradle --no-daemon assembleDebug
-          fi
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: wifi-mac-changer-apk
-          path: root/wifi-mac-changer/app/build/outputs/apk/**/*.apk
-          if-no-files-found: error
+          version=$(sed -n "s/^ *versionName '\(.*\)'/\1/p" app/build.gradle)
+          cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" wifi-mac-changer.apk
+          git log -1 --format=%B "$GITHUB_SHA" | grep -viE '^(co-authored-by|claude-session):' > notes.md
+          gh release create "wifi-mac-changer-$version-$GITHUB_RUN_NUMBER" wifi-mac-changer.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Wi-Fi MAC Changer $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md

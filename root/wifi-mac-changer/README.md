@@ -122,29 +122,14 @@ may differ, which is what the start-up check is for.
 
 The APK is built by GitHub Actions
 ([`.github/workflows/wifi-mac-changer.yml`](../../.github/workflows/wifi-mac-changer.yml))
-on every push that changes this folder. Download it from the run's
-**Artifacts**. Unit tests run first.
+on every push to `main` that changes this folder, or by hand (*Actions → Build
+wifi-mac-changer → Run workflow*). Unit tests run first. Each successful build
+publishes a **GitHub Release**, `wifi-mac-changer-<version>-<build>`, with
+`wifi-mac-changer.apk` attached: install the newest from the repo's
+*Releases* page.
 
-**Signing:** without signing secrets, the workflow builds a **debug** APK
-signed with a throwaway key that changes every run. You then have to uninstall
-before each update. For a stable key, add these repository secrets:
-
-| Secret | Value |
-| --- | --- |
-| `WIFIMAC_KEYSTORE_BASE64` | your keystore, base64-encoded |
-| `WIFIMAC_STORE_PASSWORD` | keystore password |
-| `WIFIMAC_KEY_ALIAS` | key alias |
-| `WIFIMAC_KEY_PASSWORD` | key password |
-
-A keystore can be made on any computer with a JDK:
-
-```bash
-keytool -genkeypair -v -keystore wifimac.jks -alias wifimac -keyalg RSA -keysize 4096 -validity 10000
-```
-
-```bash
-base64 -w0 wifimac.jks
-```
+Builds are signed with the repo's shared key (`.github/signing/debug.keystore`),
+so each APK installs over the previous one.
 
 ## Tested on
 
