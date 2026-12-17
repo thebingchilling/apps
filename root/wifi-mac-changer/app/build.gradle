@@ -1,0 +1,57 @@
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing comes from environment variables set by the GitHub workflow
+// (from repository secrets). Without them, only the debug build is produced.
+def ks = System.getenv('SIGNING_KEYSTORE')
+def hasSigning = ks != null && !ks.isEmpty() && file(ks).exists()
+
+android {
+    namespace 'app.wifimac'
+    compileSdk 36
+
+    defaultConfig {
+        applicationId 'app.wifimac'
+        // Wi-Fi code checked against Android 12 to 16. Tested range goes in the README.
+        minSdk 31
+        targetSdk 36
+        versionCode 1
+        versionName '1.0.0'
+    }
+
+    signingConfigs {
+        if (hasSigning) {
+            release {
+                storeFile file(ks)
+                storePassword System.getenv('SIGNING_STORE_PASSWORD')
+                keyAlias System.getenv('SIGNING_KEY_ALIAS')
+                keyPassword System.getenv('SIGNING_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // No shrinking: the hook finds Android classes by name at runtime.
+            minifyEnabled false
+            if (hasSigning) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        abortOnError false
+    }
+}
+
+dependencies {
+    // Provided by Vector at runtime; never bundled.
+    compileOnly 'io.github.libxposed:api:101.0.1'
+
+    testImplementation 'junit:junit:4.13.2'
+}
