@@ -4,18 +4,21 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StrikethroughSpan
+import android.util.TypedValue
 import android.widget.RemoteViews
 import app.nowbar.R
 import app.nowbar.config.TodoActivity
 import app.nowbar.core.Contrast
-import app.nowbar.core.TextColorMode
 import app.nowbar.core.TextTone
+import app.nowbar.data.SettingsStore
+import app.nowbar.data.ShadowStrength
 import app.nowbar.data.TodoStore
 
 class TodoWidgetProvider : AppWidgetProvider() {
@@ -51,17 +54,22 @@ class TodoTapActivity : Activity() {
 
 object TodoRenderer {
     private const val MAX_ROWS = 100
+    private const val TITLE_SP = 13f
+    private const val ITEM_SP = 15f
+
+    fun updateAll(context: Context) {
+        val mgr = AppWidgetManager.getInstance(context)
+        mgr.getAppWidgetIds(ComponentName(context, TodoWidgetProvider::class.java)).forEach { update(context, mgr, it) }
+    }
 
     fun update(context: Context, mgr: AppWidgetManager, id: Int) {
         val list = TodoStore.load(context, id)
+        val settings = SettingsStore.load(context)
         val sample = WallpaperContrast.sample(context)
-        val day = Contrast.pickTone(TextColorMode.AUTO, sample, nightMode = false)
-        val night = Contrast.pickTone(TextColorMode.AUTO, sample, nightMode = true)
-        val (layout, itemLayout) = when {
-            day == night && day == TextTone.DARK -> R.layout.todo_dark to R.layout.todo_item_dark
-            day != night && day == TextTone.DARK -> R.layout.todo_auto to R.layout.todo_item_auto
-            else -> R.layout.todo_light to R.layout.todo_item_light
-        }
+        val day = Contrast.pickTone(settings.textColor, sample, nightMode = false)
+        val night = Contrast.pickTone(settings.textColor, sample, nightMode = true)
+        val (layout, itemLayout) = layoutsFor(settings.shadow, day, night)
+        val scale = settings.textSize.multiplier
         fun color(rv: RemoteViews, view: Int, alpha: Float) = rv.setColorInt(
             view, "setTextColor", WidgetRenderer.toneColor(day, alpha), WidgetRenderer.toneColor(night, alpha),
         )
@@ -71,6 +79,8 @@ object TodoRenderer {
 
         val rv = RemoteViews(context.packageName, layout)
         rv.setTextViewText(R.id.todo_title, list.title.ifBlank { context.getString(R.string.todo_default_title) })
+        rv.setTextViewTextSize(R.id.todo_title, TypedValue.COMPLEX_UNIT_SP, TITLE_SP * scale)
+        rv.setTextViewTextSize(R.id.todo_empty, TypedValue.COMPLEX_UNIT_SP, ITEM_SP * scale)
         color(rv, R.id.todo_title, 0.8f)
         tint(rv, R.id.todo_add, 0.8f)
         color(rv, R.id.todo_empty, 0.7f)
@@ -90,6 +100,7 @@ object TodoRenderer {
                 setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             row.setTextViewText(R.id.todo_text, text)
+            row.setTextViewTextSize(R.id.todo_text, TypedValue.COMPLEX_UNIT_SP, ITEM_SP * scale)
             row.setImageViewResource(R.id.todo_check, if (task.done) R.drawable.ic_task_done else R.drawable.ic_task_open)
             color(row, R.id.todo_text, if (task.done) 0.5f else 1f)
             tint(row, R.id.todo_check, if (task.done) 0.5f else 0.8f)
@@ -118,5 +129,31 @@ object TodoRenderer {
             ),
         )
         mgr.updateAppWidget(id, rv)
+    }
+
+    // Same tone choice as the bar's layoutFor; shadows and the scrollbar colour only come from XML.
+    private fun layoutsFor(shadow: ShadowStrength, day: TextTone, night: TextTone): Pair<Int, Int> {
+        val tone = when {
+            day == night -> day
+            day == TextTone.DARK -> null
+            else -> TextTone.LIGHT
+        }
+        return when (tone) {
+            TextTone.LIGHT -> when (shadow) {
+                ShadowStrength.OFF -> R.layout.todo_light_off to R.layout.todo_item_light_off
+                ShadowStrength.SUBTLE -> R.layout.todo_light_subtle to R.layout.todo_item_light_subtle
+                ShadowStrength.STRONG -> R.layout.todo_light_strong to R.layout.todo_item_light_strong
+            }
+            TextTone.DARK -> when (shadow) {
+                ShadowStrength.OFF -> R.layout.todo_dark_off to R.layout.todo_item_dark_off
+                ShadowStrength.SUBTLE -> R.layout.todo_dark_subtle to R.layout.todo_item_dark_subtle
+                ShadowStrength.STRONG -> R.layout.todo_dark_strong to R.layout.todo_item_dark_strong
+            }
+            null -> when (shadow) {
+                ShadowStrength.OFF -> R.layout.todo_auto_off to R.layout.todo_item_auto_off
+                ShadowStrength.SUBTLE -> R.layout.todo_auto_subtle to R.layout.todo_item_auto_subtle
+                ShadowStrength.STRONG -> R.layout.todo_auto_strong to R.layout.todo_item_auto_strong
+            }
+        }
     }
 }

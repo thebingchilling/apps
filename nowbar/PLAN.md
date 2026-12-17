@@ -46,12 +46,14 @@ TalkBack still reads it.
   which take effect when the system font is variable.
 - `T = clamp(0.46 × height, 28, 72)` sp. The text-size setting (×0.85 / 1 / 1.15) is applied,
   T is rounded to 2sp, and it's capped so the time takes at most ~55% of the width.
-- Spacing is proportional too: side padding 0.25T, top and bottom 0.05T, column gap 0.33T.
+- Spacing is proportional too: top and bottom 0.05T, column gap 0.33T. Side padding is a fixed
+  12dp, the same as the to-do widget's, so the two line up when stacked in one column.
 - Rows are spaced by what you see, not by line boxes, using typical sans metrics (ascent 0.966,
-  descent 0.286, cap height 0.716 em, measured on Google Sans Flex): baseline to the next cap top is 0.8× the small size under
-  the clock and 0.6× between the small rows.
+  descent 0.286, cap height 0.716 em, measured on Google Sans Flex): baseline to the next cap top is 0.7× the small size under
+  every row, so the gaps between the three lines are equal.
 - Optical corrections: the block is centred from the clock's cap top to the last baseline, and
-  the clock moves left by the digits' side bearing so its edge lines up with the date's.
+  the clock moves left by the digits' side bearing, and the home row by the icon's inset, so all
+  three left edges line up with the date's.
 - A small row with a non-Latin script (CJK, Cyrillic, Thai…) is budgeted 0.25 em taller,
   because Android grows the line to fit the fallback font.
 - Icons are 0.9× their text size, so their drawn area matches the cap height, with a gap of
@@ -126,8 +128,10 @@ makes parts drop sooner rather than overflow.
 
 ## Settings
 
-All settings are per widget, open from long-press → Settings, and save instantly. The window is
-transparent, so the live preview (the real RemoteViews) sits over the real wallpaper.
+One set of settings is shared by every Nowbar and To-do widget. It opens from either widget's
+long-press → Settings and saves instantly (settings saved per widget by older builds are taken
+over from the first one found). Opened from a to-do widget, it adds that list's name and
+**Clear completed** at the top. The window is transparent, so the live preview (the real RemoteViews) sits over the real wallpaper.
 
 - **Time:** System / 12h / 24h, seconds
 - **Date:** Full / Long / Medium / Short / Custom pattern / Off
@@ -160,14 +164,15 @@ service. A collection has one click template, so the circle and the row each fil
 (and, for the circle, a tick flag) into one mutable template aimed at `TodoTapActivity`: a
 non-exported activity with no window (`Theme.NoDisplay`). A tick toggles and redraws there;
 a row tap opens the edit bar, which needs an activity, so a broadcast receiver wouldn't do.
-Text tone follows the wallpaper (auto) with the subtle shadow, so it has three generated
-layouts. The list shows a 3dp scrollbar in the text tone (`fadeScrollbars=false`, so it stays
-while the list overflows and is absent otherwise).
+Text colour, shadow and text size follow the shared settings, so it has a generated layout for
+each tone and shadow strength (nine, since the scrollbar colour can only come from XML). Its
+edges match the bar's 12dp: the title, the circles' drawn edge and the **+** glyph's drawn edge. The title sits close over the list: the list is pulled 4dp up into the
+title row. The list shows a 3dp scrollbar in the text tone (`fadeScrollbars=false`, so it
+stays while the list overflows and is absent otherwise).
 
 `TodoActivity` is a see-through window over the launcher with one rounded bar above the keyboard:
 - edit (row tap): the task's text, a delete button and a save button.
 - add (**+**): an empty field and a done button. Enter adds and keeps the bar open.
-- Settings (long-press): the list name and **Clear completed**.
 
 ## Not done / later
 

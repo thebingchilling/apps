@@ -12,7 +12,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -32,7 +31,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
@@ -72,11 +70,13 @@ class TodoActivity : ComponentActivity() {
             finish()
             return
         }
-        setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id))
         val mode = when {
             intent.getBooleanExtra(EXTRA_ADD, false) -> Mode.Add
             intent.hasExtra(EXTRA_TASK) -> Mode.Edit(intent.getLongExtra(EXTRA_TASK, -1))
-            else -> Mode.Settings
+            else -> {
+                finish()
+                return
+            }
         }
         setContent {
             val ctx = LocalContext.current
@@ -106,7 +106,6 @@ class TodoActivity : ComponentActivity() {
 private sealed interface Mode {
     data object Add : Mode
     data class Edit(val taskId: Long) : Mode
-    data object Settings : Mode
 }
 
 @Composable
@@ -125,7 +124,6 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
     val initial = when (mode) {
         is Mode.Edit -> list.tasks.firstOrNull { it.id == mode.taskId }?.text
         Mode.Add -> ""
-        Mode.Settings -> list.title
     }
     if (initial == null) {
         LaunchedEffect(Unit) { onDone() }
@@ -138,7 +136,6 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
         when (mode) {
             Mode.Add -> commit { it.added(text) }
             is Mode.Edit -> if (text != initial) commit { it.edited(mode.taskId, text) }
-            Mode.Settings -> if (text != list.title) commit { it.copy(title = text) }
         }
         onDone()
     }
@@ -155,9 +152,8 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
                 TextField(
                     value = field,
                     onValueChange = { field = it },
-                    placeholder = { Text(if (mode == Mode.Settings) "List name" else "New task") },
-                    singleLine = mode == Mode.Settings,
-                    maxLines = if (mode == Mode.Settings) 1 else 6,
+                    placeholder = { Text("New task") },
+                    maxLines = 6,
                     textStyle = MaterialTheme.typography.bodyLarge,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Sentences,
@@ -188,16 +184,11 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
                         Icon(painterResource(R.drawable.ic_bar_delete), contentDescription = "Delete")
                     }
                 }
-                FilledIconButton(onClick = ::save, enabled = mode == Mode.Settings || text.isNotBlank()) {
+                FilledIconButton(onClick = ::save, enabled = text.isNotBlank()) {
                     Icon(
                         painterResource(R.drawable.ic_bar_done),
                         contentDescription = if (mode is Mode.Edit) "Save" else "Done",
                     )
-                }
-            }
-            if (mode == Mode.Settings && list.tasks.any { it.done }) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    TextButton(onClick = { commit { it.clearedDone() } }) { Text("Clear completed") }
                 }
             }
             LaunchedEffect(Unit) { focus.requestFocus() }

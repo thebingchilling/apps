@@ -6,13 +6,10 @@ import android.content.Context
 import android.util.SizeF
 import androidx.core.os.BundleCompat
 import app.nowbar.data.SettingsStore
-import app.nowbar.data.WidgetSettings
 
 object WidgetUpdater {
     fun widgetIds(context: Context): IntArray = AppWidgetManager.getInstance(context)
         .getAppWidgetIds(ComponentName(context, NowbarWidgetProvider::class.java))
-
-    fun settings(context: Context, id: Int): WidgetSettings = SettingsStore.load(context, id)
 
     fun updateAll(context: Context) {
         val mgr = AppWidgetManager.getInstance(context)
@@ -20,7 +17,7 @@ object WidgetUpdater {
     }
 
     fun update(context: Context, mgr: AppWidgetManager, id: Int) {
-        val views = WidgetRenderer.build(context, id, settings(context, id), sizes(mgr, id))
+        val views = WidgetRenderer.build(context, id, SettingsStore.load(context), sizes(mgr, id))
         mgr.updateAppWidget(id, views)
     }
 

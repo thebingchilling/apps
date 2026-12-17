@@ -13,6 +13,7 @@ import app.nowbar.data.LocationTracker
 import app.nowbar.data.OpenMeteo
 import app.nowbar.data.PlaceName
 import app.nowbar.data.PlaceNamer
+import app.nowbar.data.SettingsStore
 import app.nowbar.data.TravelStore
 import app.nowbar.data.WidgetSettings
 import app.nowbar.widget.RefreshIndicator
@@ -25,7 +26,7 @@ import java.util.Calendar
 class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val ctx = applicationContext
-        val widgets = WidgetUpdater.widgetIds(ctx).associateWith { WidgetUpdater.settings(ctx, it) }
+        val widgets = WidgetUpdater.widgetIds(ctx).associateWith { SettingsStore.load(ctx) }
         if (widgets.isEmpty()) {
             Scheduler.cancelAll(ctx)
             return@withContext Result.success()

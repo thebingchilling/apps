@@ -32,6 +32,7 @@ data class LayoutPlan(
     val midRowTopDp: Float,
     val bottomRowTopDp: Float,
     val timeStartDp: Float,
+    val homeStartDp: Float,
     val iconGapDp: Float,
     val homeIconGapDp: Float,
     val dateIndex: Int,
@@ -58,9 +59,13 @@ object TypeScale {
     private const val CAP = 0.716f
     private const val DIGIT_LSB = 0.08f
     private const val LETTER_LSB = 0.04f
-    // Visible gap from a baseline to the next row's cap top, in small-text sizes; the clock needs more air.
-    private const val ROW_GAP = 0.6f
-    private const val CLOCK_GAP = 0.8f
+    // Visible gap from a baseline to the next row's cap top, in small-text sizes, the same under every row.
+    private const val ROW_GAP = 0.7f
+    // Where the home icon's stroke starts, as a fraction of its width (ic_home.xml: x 3.5 - stroke 0.9, of 24).
+    private const val HOME_ICON_INSET = 0.108f
+
+    /** Side padding shared with the to-do widget, so the two line up when stacked. */
+    const val EDGE_DP = 12f
 
     // Text outside Latin falls back to fonts with taller lines (CJK about 1.45 em);
     // Android grows the line to fit them, so such a row is budgeted at this extra height.
@@ -153,7 +158,7 @@ object TypeScale {
         val homeIconDp = 0.9f * smallSp * fs
         val iconGap = 0.2f * tempSp * fs
         val homeIconGap = 0.3f * smallSp * fs
-        val hPad = 0.25f * t
+        val hPad = EDGE_DP
         val vPad = 0.05f * t
         val colGap = 0.33f * t
 
@@ -182,7 +187,7 @@ object TypeScale {
 
         val hasMid = dateW > 0f || firstLine.isNotEmpty()
         val hasBottom = v.showHome || secondLine.isNotEmpty()
-        val midTop = CLOCK_GAP * smallSp * fs - (DESC * t + (ASC - CAP) * smallSp) * fs
+        val midTop = ROW_GAP * smallSp * fs - (DESC * t + (ASC - CAP) * smallSp) * fs
         val bottomTop = ROW_GAP * smallSp * fs - (DESC + ASC - CAP) * smallSp * fs
         val smallBox = (ASC + DESC) * smallSp * fs
         val extra = FALLBACK_EXTRA * smallSp * fs
@@ -214,6 +219,7 @@ object TypeScale {
             midRowTopDp = midTop,
             bottomRowTopDp = if (hasMid) bottomTop else midTop,
             timeStartDp = -(DIGIT_LSB * t - LETTER_LSB * smallSp) * fs,
+            homeStartDp = -(HOME_ICON_INSET * homeIconDp - LETTER_LSB * smallSp * fs),
             iconGapDp = iconGap,
             homeIconGapDp = homeIconGap,
             dateIndex = v.dateIndex,

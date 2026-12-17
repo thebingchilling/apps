@@ -1,14 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Long-press -> Settings opens the list; reconfigurable keeps that entry after placing. -->
+<!-- Long-press -> Settings opens the shared settings; reconfigurable keeps that entry after placing. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
-    android:configure="app.nowbar.config.TodoActivity"
+    android:configure="app.nowbar.config.ConfigActivity"
     android:description="@string/todo_widget_description"
-    android:initialLayout="@layout/todo_light"
+    android:initialLayout="@layout/todo_light_subtle"
     android:minHeight="110dp"
     android:minResizeHeight="80dp"
     android:minResizeWidth="110dp"
     android:minWidth="180dp"
-    android:previewLayout="@layout/todo_light"
+    android:previewLayout="@layout/todo_light_subtle"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="3"

@@ -7,16 +7,16 @@
     android:gravity="top"
     android:minHeight="36dp"
     android:orientation="horizontal"
+    android:paddingStart="1dp"
     android:paddingTop="4dp"
     android:paddingEnd="8dp"
     android:paddingBottom="4dp">
 
-    <!-- 36dp touch target around an 18dp circle, pulled back so the circle keeps its place. -->
+    <!-- 36dp touch target around an 18dp circle whose stroke starts 2dp in: 1 + 9 + 2 = 12dp. -->
     <ImageView
         android:id="@+id/todo_check"
         android:layout_width="36dp"
         android:layout_height="36dp"
-        android:layout_marginStart="-9dp"
         android:layout_marginEnd="1dp"
         android:padding="9dp"
         android:src="@drawable/ic_task_open" />

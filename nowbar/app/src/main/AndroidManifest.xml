@@ -81,13 +81,9 @@
         <activity
             android:name=".config.TodoActivity"
             android:excludeFromRecents="true"
-            android:exported="true"
+            android:exported="false"
             android:taskAffinity=""
             android:theme="@style/Theme.Nowbar.Popup"
-            android:windowSoftInputMode="adjustResize">
-            <intent-filter>
-                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
-            </intent-filter>
-        </activity>
+            android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

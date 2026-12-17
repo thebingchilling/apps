@@ -31,7 +31,8 @@ There is no app to open and no launcher icon. You only see the widget and its se
 2. The settings open. Allow location (approximate is enough). To have the widget follow you
    while you travel, choose **Allow all the time**.
 3. To change settings later, **long-press the widget → Settings** (or the launcher's widget
-   settings). Nothing else opens them.
+   settings). Nothing else opens them. Both widgets share one settings screen: the time, date,
+   weather and look settings apply to every Nowbar and To-do widget.
 
 Taps are ignored, except a **double tap on the weather**, which gets a fresh location and
 refreshes the temperature. A spinner replaces the weather icon until it's done (offline, the
@@ -63,7 +64,9 @@ the wallpaper. Each widget is its own list.
 - Tap **+** for the same bar, empty: type a task and press Enter to add it, and the bar stays
   open for the next one. Tap outside or Back to close.
 - A long list scrolls, with a thin scrollbar that only shows when it doesn't all fit.
-- Long-press → **Settings**: rename the list, and **Clear completed**.
+- Long-press → **Settings**: the shared settings, with a **This list** section on top to rename
+  the list and **Clear completed**. Text colour, shadow and text size follow the bar's.
+- Both widgets keep 12dp from their sides, so stacked in one column their text lines up.
 
 Kept small on purpose: no reminders, dates, sorting, multiple lists per widget or themes.
 

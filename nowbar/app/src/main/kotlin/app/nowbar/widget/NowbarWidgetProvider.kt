@@ -15,9 +15,7 @@ class NowbarWidgetProvider : AppWidgetProvider() {
         ids.forEach { WidgetUpdater.update(context, mgr, it) }
         Scheduler.ensureBackup(context)
         // Only when the backup timer has clearly been missed, e.g. the app was put to sleep.
-        val oldest = ids.toList().mapNotNull {
-            ForecastCache.load(context, WidgetUpdater.settings(context, it).locationKey)?.fetchedAtMs
-        }.minOrNull()
+        val oldest = ForecastCache.load(context, SettingsStore.load(context).locationKey)?.fetchedAtMs
         val intervalMin = TravelStore.backupIntervalMin(context).takeIf { it > 0 } ?: 60L
         val limitMs = (intervalMin + 30) * 60_000L
         if (oldest == null || System.currentTimeMillis() - oldest > limitMs) {
@@ -41,7 +39,6 @@ class NowbarWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onDeleted(context: Context, ids: IntArray) {
-        ids.forEach { SettingsStore.delete(context, it) }
         WeatherTapReceiver.forget(context, ids)
     }
 }

@@ -53,10 +53,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import app.nowbar.R
 import app.nowbar.core.TempUnit
 import app.nowbar.core.TextColorMode
+import app.nowbar.core.TodoList
 import app.nowbar.data.DateStyle
 import app.nowbar.data.FixedPlace
 import app.nowbar.data.LocationMode
@@ -66,8 +69,11 @@ import app.nowbar.data.SettingsStore
 import app.nowbar.data.ShadowStrength
 import app.nowbar.data.TextSize
 import app.nowbar.data.TimeFormat
+import app.nowbar.data.TodoStore
 import app.nowbar.data.WidgetSettings
 import app.nowbar.widget.NowbarWidgetProvider
+import app.nowbar.widget.TodoRenderer
+import app.nowbar.widget.TodoWidgetProvider
 import app.nowbar.widget.WidgetRenderer
 import app.nowbar.widget.WidgetUpdater
 import app.nowbar.work.Scheduler
@@ -86,8 +92,9 @@ class ConfigActivity : ComponentActivity() {
         val id = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
         val provider = AppWidgetManager.getInstance(this).getAppWidgetInfo(id)?.provider
-        val ours = provider?.packageName == packageName && provider.className == NowbarWidgetProvider::class.java.name
-        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || !ours) {
+        val kind = provider?.className.takeIf { provider?.packageName == packageName }
+        val isBar = kind == NowbarWidgetProvider::class.java.name
+        if (id == AppWidgetManager.INVALID_APPWIDGET_ID || (!isBar && kind != TodoWidgetProvider::class.java.name)) {
             finish()
             return
         }
@@ -96,7 +103,7 @@ class ConfigActivity : ComponentActivity() {
             val ctx = LocalContext.current
             val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
             MaterialTheme(colorScheme = scheme) {
-                SettingsScreen(id, resumeTick) { finish() }
+                SettingsScreen(id, isBar, resumeTick) { finish() }
             }
         }
     }
@@ -108,8 +115,7 @@ class ConfigActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
-        val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
+        if (WidgetUpdater.widgetIds(this).isNotEmpty()) {
             Scheduler.ensureBackup(this)
             Scheduler.refreshNow(this, "settings")
         }
@@ -117,23 +123,26 @@ class ConfigActivity : ComponentActivity() {
 }
 
 @Composable
-private fun SettingsScreen(widgetId: Int, resumeTick: Int, onDone: () -> Unit) {
+private fun SettingsScreen(widgetId: Int, isBar: Boolean, resumeTick: Int, onDone: () -> Unit) {
     val ctx = LocalContext.current
-    var s by remember { mutableStateOf(SettingsStore.load(ctx, widgetId)) }
+    var s by remember { mutableStateOf(SettingsStore.load(ctx)) }
     var dialog by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(s) {
-        SettingsStore.save(ctx, widgetId, s)
-        WidgetUpdater.update(ctx, AppWidgetManager.getInstance(ctx), widgetId)
+        SettingsStore.save(ctx, s)
+        WidgetUpdater.updateAll(ctx)
+        TodoRenderer.updateAll(ctx)
     }
 
     Column(Modifier.fillMaxSize().safeDrawingPadding()) {
-        WidgetPreview(widgetId, s, resumeTick)
+        WidgetPreview(widgetId.takeIf { isBar }, s, resumeTick)
         Surface(
             modifier = Modifier.weight(1f).fillMaxWidth(),
             shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         ) {
             Column(Modifier.verticalScroll(rememberScrollState()).padding(vertical = 8.dp)) {
+                if (!isBar) TodoListSettings(widgetId)
+
                 Header("Time")
                 Choice(
                     "Format",
@@ -224,11 +233,11 @@ private fun SettingsScreen(widgetId: Int, resumeTick: Int, onDone: () -> Unit) {
 }
 
 @Composable
-private fun WidgetPreview(widgetId: Int, s: WidgetSettings, resumeTick: Int) {
+private fun WidgetPreview(widgetId: Int?, s: WidgetSettings, resumeTick: Int) {
     val ctx = LocalContext.current
-    val opts = AppWidgetManager.getInstance(ctx).getAppWidgetOptions(widgetId)
-    val w = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH).takeIf { it > 0 } ?: 290
-    val h = opts.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT).takeIf { it > 0 } ?: 80
+    val opts = widgetId?.let { AppWidgetManager.getInstance(ctx).getAppWidgetOptions(it) }
+    val w = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)?.takeIf { it > 0 } ?: 290
+    val h = opts?.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)?.takeIf { it > 0 } ?: 80
     Box(Modifier.fillMaxWidth().padding(vertical = 24.dp), contentAlignment = Alignment.Center) {
         AndroidView(
             factory = { FrameLayout(it) },
@@ -237,11 +246,43 @@ private fun WidgetPreview(widgetId: Int, s: WidgetSettings, resumeTick: Int) {
                 frame.tag = resumeTick // re-render after returning (wallpaper may have changed)
                 frame.removeAllViews()
                 runCatching {
-                    val rv = WidgetRenderer.build(frame.context, widgetId, s, listOf(SizeF(w.toFloat(), h.toFloat())))
+                    val rv = WidgetRenderer.build(
+                        frame.context, widgetId ?: AppWidgetManager.INVALID_APPWIDGET_ID, s,
+                        listOf(SizeF(w.toFloat(), h.toFloat())),
+                    )
                     frame.addView(rv.apply(frame.context, frame))
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun TodoListSettings(widgetId: Int) {
+    val ctx = LocalContext.current
+    var list by remember { mutableStateOf(TodoStore.load(ctx, widgetId)) }
+
+    // Reloaded first: the widget may have ticked a task while settings were open.
+    fun commit(change: (TodoList) -> TodoList) {
+        list = change(TodoStore.load(ctx, widgetId))
+        TodoStore.save(ctx, widgetId, list)
+        TodoRenderer.update(ctx, AppWidgetManager.getInstance(ctx), widgetId)
+    }
+
+    Header("This list")
+    OutlinedTextField(
+        value = list.title,
+        onValueChange = { name -> commit { it.copy(title = name) } },
+        label = { Text("List name") },
+        placeholder = { Text(stringResource(R.string.todo_default_title)) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+    )
+    val done = list.tasks.count { it.done }
+    if (done > 0) {
+        Action("Clear completed", if (done == 1) "1 ticked task" else "$done ticked tasks") {
+            commit { it.clearedDone() }
+        }
     }
 }
 

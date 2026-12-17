@@ -177,6 +177,7 @@ object WidgetRenderer {
 
         rv.setViewPadding(R.id.root, px(plan.hPadDp), px(plan.topPadDp), px(plan.hPadDp), px(plan.bottomPadDp))
         rv.setViewLayoutMargin(R.id.time_group, RemoteViews.MARGIN_START, plan.timeStartDp, TypedValue.COMPLEX_UNIT_DIP)
+        rv.setViewLayoutMargin(R.id.home_group, RemoteViews.MARGIN_START, plan.homeStartDp, TypedValue.COMPLEX_UNIT_DIP)
         rv.setViewLayoutMargin(R.id.weather_group, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)
         for (id in listOf(R.id.place, R.id.place_detail)) {
             rv.setViewLayoutMargin(id, RemoteViews.MARGIN_START, plan.colGapDp, TypedValue.COMPLEX_UNIT_DIP)

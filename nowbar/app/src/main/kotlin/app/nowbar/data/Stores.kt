@@ -12,19 +12,26 @@ import org.json.JSONObject
 private fun Context.prefs(name: String): SharedPreferences =
     applicationContext.getSharedPreferences(name, Context.MODE_PRIVATE)
 
+/** One set of settings, shared by every Nowbar and To-do widget. */
 object SettingsStore {
     private const val FILE = "nowbar_widgets"
+    private const val KEY = "shared"
 
-    fun load(context: Context, widgetId: Int): WidgetSettings =
-        WidgetSettings.fromJson(context.prefs(FILE).getString(key(widgetId), null))
+    // Settings used to be per widget ("w.<id>"); the first one found becomes the shared set.
+    fun load(context: Context): WidgetSettings {
+        val prefs = context.prefs(FILE)
+        val json = prefs.getString(KEY, null)
+            ?: prefs.all.entries.firstOrNull { it.key.startsWith("w.") }?.value as? String
+        return WidgetSettings.fromJson(json)
+    }
 
-    fun save(context: Context, widgetId: Int, settings: WidgetSettings) =
-        context.prefs(FILE).edit { putString(key(widgetId), settings.toJson()) }
-
-    fun delete(context: Context, widgetId: Int) =
-        context.prefs(FILE).edit { remove(key(widgetId)) }
-
-    private fun key(id: Int) = "w.$id"
+    fun save(context: Context, settings: WidgetSettings) {
+        val prefs = context.prefs(FILE)
+        prefs.edit {
+            prefs.all.keys.filter { it.startsWith("w.") }.forEach { remove(it) }
+            putString(KEY, settings.toJson())
+        }
+    }
 }
 
 object ForecastCache {
