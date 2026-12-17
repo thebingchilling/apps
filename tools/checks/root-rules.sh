@@ -40,6 +40,29 @@ if [ -f "$dir/module.prop" ]; then
   done
 fi
 
+# LSPosed modules all share one layout (root/README.md, "Every LSPosed module is built the same way").
+xposed="$dir/src/main/resources/META-INF/xposed"
+if [ -d "$dir/app" ] || [ -d "$dir/src/main/res" ] || [ -d "$xposed" ]; then
+  lsposed_rule() { echo "::error file=$1::$2 (LSPosed layout)"; fail=1; }
+  [ -d "$dir/app" ] && lsposed_rule "$dir/app" "no app/ folder: the project sits at the module's top level"
+  [ -d "$dir/src/main/res" ] && lsposed_rule "$dir/src/main/res" "no res/ folder: no icon, strings or other resources"
+  for f in .gitignore README.md build.gradle proguard-rules.pro settings.gradle \
+           src/main/AndroidManifest.xml src/main/resources/META-INF/xposed/java_init.list \
+           src/main/resources/META-INF/xposed/scope.list; do
+    [ -f "$dir/$f" ] || lsposed_rule "$dir/$f" "missing $f"
+  done
+  manifest="$dir/src/main/AndroidManifest.xml"
+  if [ -f "$manifest" ]; then
+    grep -q 'android:icon' "$manifest" && lsposed_rule "$manifest" "no android:icon"
+    grep -q 'android:description="@android:string/unknownName"' "$manifest" \
+      || lsposed_rule "$manifest" 'android:description must be @android:string/unknownName (no summary)'
+    grep -qE 'android:label="[^@"][^"]*"' "$manifest" || lsposed_rule "$manifest" "android:label must be written inline"
+  fi
+  expected=$'minApiVersion=101\ntargetApiVersion=102\nstaticScope=true'
+  [ "$(cat "$xposed/module.prop" 2>/dev/null)" = "$expected" ] \
+    || lsposed_rule "$xposed/module.prop" "module.prop must be exactly: ${expected//$'\n'/, }"
+fi
+
 mapfile -t scripts < <(find "$dir" -name '*.sh' -not -path '*/build/*' -not -path '*/.gradle/*')
 if [ "${#scripts[@]}" -gt 0 ] && ! shellcheck -s sh "${scripts[@]}"; then
   echo "::error::shellcheck failed (rule 6)"

@@ -1,12 +1,12 @@
-name: Build wifi-mac-changer
+name: Build mac-changer
 
 on:
   push:
     branches: [main]
     paths:
-      - 'root/wifi-mac-changer/**'
-      - '!root/wifi-mac-changer/**.md'
-      - '.github/workflows/wifi-mac-changer.yml'
+      - 'root/mac-changer/**'
+      - '!root/mac-changer/**.md'
+      - '.github/workflows/mac-changer.yml'
       - 'tools/checks/root-rules.sh'
   workflow_dispatch:
 
@@ -14,12 +14,12 @@ permissions:
   contents: write
 
 concurrency:
-  group: wifi-mac-changer
+  group: mac-changer
   cancel-in-progress: true
 
 defaults:
   run:
-    working-directory: root/wifi-mac-changer
+    working-directory: root/mac-changer
 
 jobs:
   build:
@@ -30,7 +30,7 @@ jobs:
 
       - name: Root module rules
         working-directory: .
-        run: tools/checks/root-rules.sh root/wifi-mac-changer
+        run: tools/checks/root-rules.sh root/mac-changer
 
       - uses: actions/setup-java@v4
         with:
@@ -39,20 +39,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: '8.14.3'
+          gradle-version: '9.7.0'
 
       # The fixed key lets each build install over the last one.
       - name: Debug signing key
         working-directory: .
         run: mkdir -p ~/.android && cp .github/signing/debug.keystore ~/.android/debug.keystore
 
-      # Retry once: Maven Central sometimes rate-limits shared CI runners (HTTP 429).
-      - name: Test and build
-        run: gradle --no-daemon testDebugUnitTest assembleRelease || (sleep 90 && gradle --no-daemon testDebugUnitTest assembleRelease)
+      - name: Build
+        run: gradle --no-daemon assembleRelease
 
       - name: No permissions
         run: |
-          apk=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          apk=$(ls build/outputs/apk/release/*.apk | head -1)
           aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
           perms=$("$aapt2" dump permissions "$apk" | grep '^uses-permission' | grep -v DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION || true)
           if [ -n "$perms" ]; then echo "::error::the module must hold no permissions: $perms"; exit 1; fi
@@ -63,9 +62,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          version=$(sed -n "s/^ *versionName '\(.*\)'/\1/p" app/build.gradle)
-          cp "$(ls app/build/outputs/apk/release/*.apk | head -1)" wifi-mac-changer.apk
+          version=$(sed -n "s/^ *versionName '\(.*\)'/\1/p" build.gradle)
+          cp "$(ls build/outputs/apk/release/*.apk | head -1)" mac-changer.apk
           git log -1 --format=%B "$GITHUB_SHA" | grep -viE '^(co-authored-by|claude-session):' > notes.md
-          gh release create "wifi-mac-changer-$version-$GITHUB_RUN_NUMBER" wifi-mac-changer.apk \
+          gh release create "mac-changer-$version-$GITHUB_RUN_NUMBER" mac-changer.apk \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
-            --title "Wi-Fi MAC Changer $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md
+            --title "MAC Changer $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md

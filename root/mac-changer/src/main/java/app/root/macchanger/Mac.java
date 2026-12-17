@@ -1,19 +1,16 @@
-package app.wifimac.core;
+package app.root.macchanger;
 
 import java.security.SecureRandom;
 import java.util.Locale;
 import java.util.Random;
 
-/** MAC address helpers. Pure Java so they can be unit tested off-device. */
 public final class Mac {
-    /** Android's "no MAC yet" placeholder, stored on a network that has just been saved. */
     public static final String ANDROID_PLACEHOLDER = "02:00:00:00:00:00";
 
     private static final Random RNG = new SecureRandom();
 
     private Mac() {}
 
-    /** Parses "aa:bb:cc:dd:ee:ff" (also with '-' or no separators). Returns 6 bytes or null. */
     public static byte[] parse(String s) {
         if (s == null) return null;
         String hex = s.trim().replace(":", "").replace("-", "");
@@ -37,10 +34,6 @@ public final class Mac {
         return sb.toString();
     }
 
-    /**
-     * True if Android would use this as a random MAC: unicast, locally administered, and not
-     * the placeholder (same rule as WifiConfiguration.isValidMacAddressForRandomization).
-     */
     public static boolean isUsableRandom(String s) {
         byte[] b = parse(s);
         if (b == null) return false;
@@ -49,7 +42,6 @@ public final class Mac {
         return !format(b).equals(ANDROID_PLACEHOLDER);
     }
 
-    /** A random unicast, locally administered MAC that Android will accept. */
     public static String random() {
         return random(RNG);
     }

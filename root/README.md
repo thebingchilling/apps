@@ -205,8 +205,44 @@ root/
 Each module's own README should say which root frameworks, Android versions
 and brands it has been tested on.
 
-## Modules
+## Every LSPosed module is built the same way
 
-| Folder | Type | What it does |
-| --- | --- | --- |
-| [`wifi-mac-changer/`](wifi-mac-changer/) | Vector (LSPosed) module | Forgetting a Wi-Fi network and rejoining it gives a fresh random MAC |
+Copy an existing module (`allow-screenshots/` is the smallest) and change only
+the names. A new module that looks different from the others is wrong, however
+well it works. CI checks the parts marked ✓.
+
+- **Name:** short and plain, what it does in two or three words: folder
+  `mac-changer`, label `MAC Changer`. No brand or tech prefixes (not
+  `wifi-mac-changer`, not "Wi-Fi MAC Changer"), no version or "module" in it.
+- **Ids:** package and `applicationId` `app.root.<name without dashes>`; the
+  entry class's name (`MacChanger`) is also its log tag.
+- **One Gradle project, no `app/` folder** ✓: `.gitignore`, `README.md`,
+  `build.gradle`, `proguard-rules.pro`, `settings.gradle` and `src/main/` at the
+  module's top level. Java in one package, `src/main/java/app/root/<name>/`.
+- **Manifest** ✓: only `<application>` with `android:label` written inline,
+  `android:description="@android:string/unknownName"` (no summary text in
+  Vector) and `tools:ignore="MissingApplicationIcon"`. No icon, no `res/`
+  folder, no strings, no activities, no permissions.
+- **`META-INF/xposed/`** ✓: `java_init.list` (the entry class),
+  `scope.list`, and a `module.prop` of exactly `minApiVersion=101`,
+  `targetApiVersion=102`, `staticScope=true`.
+- **`build.gradle`:** the same as the other modules: the same Android Gradle
+  plugin and `io.github.libxposed:api` versions, R8 with `minifyEnabled` and
+  `shrinkResources`, signed with `signingConfigs.debug` (the repo's shared
+  key), `vcsInfo.include false`, `dependenciesInfo.includeInApk false`,
+  `enableKotlin = false`. The only dependency is the `compileOnly` libxposed API.
+  When one module moves to a newer version, all of them do.
+- **No unit tests or extra tooling:** nothing beyond what the other modules
+  have.
+- **Workflow:** `.github/workflows/<name>.yml`, a copy of another module's with
+  the names changed: `Build <name>`, root rules, build, no-permissions check,
+  and a release `<name>-<version>-<build>` holding `<name>.apk`. Add it to
+  `cleanup.yml`.
+- **Version:** `versionName` is two numbers (`'1.2'`); bump it and
+  `versionCode` with each change.
+- **README:** the same sections as the others, kept short: a title and a
+  paragraph starting "Vector (LSPosed) module.", **Install** (from the
+  releases, scope, soft reboot after root arrives), **What it changes** (one
+  table row per hook: hook, where, why), **Not covered**, **Tested on**. No
+  module list in this file or the top-level README.
+- **Commits:** `<name>: what changed`, lowercase after the colon.

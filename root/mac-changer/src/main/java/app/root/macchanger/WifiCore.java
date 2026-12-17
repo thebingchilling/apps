@@ -1,4 +1,4 @@
-package app.wifimac.hook;
+package app.root.macchanger;
 
 import android.net.MacAddress;
 import android.net.wifi.WifiConfiguration;
@@ -9,33 +9,12 @@ import java.lang.reflect.Method;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-import app.wifimac.core.Mac;
-import app.wifimac.core.MacPolicy;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
 import io.github.libxposed.api.XposedModule;
 
-/**
- * Everything that runs inside the system process. One hook, one rule:
- * forgetting a Wi-Fi network and rejoining it gives it a fresh random MAC.
- *
- * Android stores one random MAC on every saved network. It comes from
- * WifiConfigManager.getPersistentMacAddress(config), which normally works it out from the
- * network's name, so forgetting and rejoining gives the same MAC again. This hook changes only
- * that method's answer:
- *  - network already saved: return the MAC it already has (what Android does anyway);
- *  - newly saved network (stored MAC is Android's placeholder): return a fresh random MAC.
- * Android then stores, applies and keeps that MAC exactly as it does its own.
- *
- * Safety:
- *  - The hook is installed only if the method exists with the exact expected signature.
- *  - On any error, Android's own answer is used. After 3 errors the hook stops acting.
- *  - Nothing is written by this module: no files, partitions, properties or settings.
- *    (Android saves the network's MAC in its own Wi-Fi store, as it always does.)
- *  - The hook only reads memory and never blocks Android's Wi-Fi thread.
- */
 final class WifiCore {
-    static final String TAG = "WifiMacChanger";
+    static final String TAG = "MacChanger";
 
     private static final String SYSTEM_SERVICE_MANAGER = "com.android.server.SystemServiceManager";
     private static final String WIFI_SERVICE = "com.android.server.wifi.WifiService";
@@ -48,9 +27,7 @@ final class WifiCore {
     private final AtomicBoolean wifiSeen = new AtomicBoolean();
     private final AtomicInteger errors = new AtomicInteger();
     private volatile boolean active;
-    /** Hidden WifiConfiguration flags for networks Android or apps create, or null. */
     private volatile Field[] managedFlags = new Field[0];
-    /** Hidden WifiConfiguration.macRandomizationSetting, or null. */
     private volatile Field macSetting;
 
     private WifiCore(XposedModule mod) {
@@ -64,9 +41,6 @@ final class WifiCore {
         core.hookServiceLoading(systemClassLoader);
     }
 
-    // =====================================================================================
-    // Step 1: wait for Android to load its Wi-Fi code (it has its own class loader).
-    // =====================================================================================
 
     private void hookServiceLoading(ClassLoader cl) throws Throwable {
         Class<?> ssm = cl.loadClass(SYSTEM_SERVICE_MANAGER);
@@ -115,9 +89,6 @@ final class WifiCore {
         installHook(wifiClassLoader);
     }
 
-    // =====================================================================================
-    // Step 2: check the target exactly, then hook it.
-    // =====================================================================================
 
     private void installHook(ClassLoader cl) {
         Method target;
@@ -163,11 +134,7 @@ final class WifiCore {
         mod.log(Log.INFO, TAG, "Ready: forgetting a network now gives it a new MAC on rejoin");
     }
 
-    // =====================================================================================
-    // Step 3: the hook. Runs on Android's Wi-Fi thread; only reads memory.
-    // =====================================================================================
 
-    /** WifiConfigManager.getPersistentMacAddress(WifiConfiguration config) */
     private Object onGetPersistentMac(XposedInterface.Chain chain) throws Throwable {
         if (!active) return chain.proceed();
         MacAddress ours = null;
@@ -182,9 +149,7 @@ final class WifiCore {
                         break;
                     case NEW_RANDOM:
                         ours = MacAddress.fromString(Mac.random());
-                        // "Phone MAC" networks get one too (unused until switched back), so
-                        // only log the ones that will really connect with it. No SSID: the log
-                        // would otherwise keep a list of every network joined.
+                        // Phone-MAC networks get one too but never use it; no SSID, so the log isn't a history.
                         if (!usesPhoneMac(cfg)) {
                             mod.log(Log.INFO, TAG, "Newly saved network: fresh random MAC");
                         }
@@ -207,7 +172,6 @@ final class WifiCore {
             try {
                 if (f.getBoolean(cfg)) return true;
             } catch (Throwable ignored) {
-                // Treat as not set.
             }
         }
         return false;

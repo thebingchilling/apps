@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">Wi-Fi MAC Changer</string>
-    <string name="xposed_description">Forget a Wi-Fi network and rejoin it to get a fresh random MAC. Networks you keep saved are unchanged. Scope: System Framework.</string>
-</resources>

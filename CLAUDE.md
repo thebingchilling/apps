@@ -9,6 +9,9 @@ and LSPosed modules).
 - Always commit and push to `main`. No feature branches, no pull requests unless asked. If
   a session starts on another branch (its own `claude/...` branch included), move its
   commits onto `main` straight away and keep working there.
+- A new app or module copies an existing one's layout, naming, build file, workflow and
+  README shape, and changes only the names. For LSPosed modules these are written down in
+  `root/README.md` ("Every LSPosed module is built the same way") and checked by CI.
 - The request sets the scope. A bug, cleanup or refactor nobody asked for is a follow-up in
   the summary, not part of the change. Edit files surgically.
 - Comments must carry something the code can't say: a hidden constraint, a platform quirk
