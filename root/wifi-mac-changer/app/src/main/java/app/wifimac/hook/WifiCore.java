@@ -50,6 +50,8 @@ final class WifiCore {
     private volatile boolean active;
     /** Hidden WifiConfiguration flags for networks Android or apps create, or null. */
     private volatile Field[] managedFlags = new Field[0];
+    /** Hidden WifiConfiguration.macRandomizationSetting, or null. */
+    private volatile Field macSetting;
 
     private WifiCore(XposedModule mod) {
         this.mod = mod;
@@ -143,6 +145,12 @@ final class WifiCore {
             }
         }
         managedFlags = flags.toArray(new Field[0]);
+        try {
+            Field f = WifiConfiguration.class.getField("macRandomizationSetting");
+            macSetting = f.getType() == int.class ? f : null;
+        } catch (Throwable ignored) {
+            macSetting = null;
+        }
 
         try {
             mod.hook(target).setExceptionMode(ExceptionMode.PROTECTIVE)
@@ -177,7 +185,7 @@ final class WifiCore {
                         // "Phone MAC" networks get one too (unused until switched back), so
                         // only log the ones that will really connect with it. No SSID: the log
                         // would otherwise keep a list of every network joined.
-                        if (cfg.macRandomizationSetting != WifiConfiguration.RANDOMIZATION_NONE) {
+                        if (!usesPhoneMac(cfg)) {
                             mod.log(Log.INFO, TAG, "Newly saved network: fresh random MAC");
                         }
                         break;
@@ -203,6 +211,16 @@ final class WifiCore {
             }
         }
         return false;
+    }
+
+    /** RANDOMIZATION_NONE is 0 in every Android version. */
+    private boolean usesPhoneMac(WifiConfiguration cfg) {
+        Field f = macSetting;
+        try {
+            return f != null && f.getInt(cfg) == 0;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private void recordError(Throwable t) {
