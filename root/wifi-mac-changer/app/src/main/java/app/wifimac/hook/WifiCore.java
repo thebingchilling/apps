@@ -6,6 +6,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.PermissionInfo;
+import android.content.pm.Signature;
 import android.media.AudioManager;
 import android.net.MacAddress;
 import android.net.wifi.WifiConfiguration;
@@ -23,6 +27,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.InvocationHandler;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -62,13 +67,18 @@ final class WifiCore {
     static final String TAG = "WifiMacChanger";
 
     private static final String SYSTEM_SERVICE_MANAGER = "com.android.server.SystemServiceManager";
-    private static final String SYSTEM_SERVER = "com.android.server.SystemServer";
     private static final String WIFI_SERVICE = "com.android.server.wifi.WifiService";
     private static final String CLIENT_MODE_IMPL = "com.android.server.wifi.ClientModeImpl";
     private static final String WIFI_CONFIG_MANAGER = "com.android.server.wifi.WifiConfigManager";
 
     /** Reuse the MAC for repeat lookups during one connection attempt. */
-    private static final long SAME_ATTEMPT_MS = 10_000;
+    private static final long SAME_ATTEMPT_MS = 30_000;
+    /**
+     * Churn guard: at most this many automatic (not user/timer requested) new MACs per window.
+     * AOSP only asks at connect, but a ROM that asks more often must not cause reconnect loops.
+     */
+    private static final int MAX_AUTO_CHANGES = 6;
+    private static final long AUTO_CHANGE_WINDOW_MS = 10 * 60_000;
     private static final long INIT_DELAY_MS = 20_000;
     private static final long RECEIVER_RETRY_MS = 15_000;
     private static final int RECEIVER_MAX_TRIES = 80;
@@ -105,6 +115,8 @@ final class WifiCore {
     private volatile Context context;
     private Method configureMethod; // ClientModeImpl.configureRandomizedMacAddress
     private boolean receiverRegistered; // handler thread only
+    private byte[] trustedCert; // handler thread only: signing cert of the module APK
+    private boolean trustFailed; // handler thread only
     private int receiverTries; // handler thread only
 
     // ---- current connection (guarded by sessionLock) ----
@@ -114,6 +126,8 @@ final class WifiCore {
     private String sessionMac;
     private long sessionAt; // elapsedRealtime when sessionMac was chosen
     private boolean forceNew;
+    private final ArrayDeque<Long> autoChanges = new ArrayDeque<>();
+    private boolean churnWarned;
     private final Map<String, Long> lastChange = new ConcurrentHashMap<>(); // wall clock
 
     // ---- rotation (handler thread only, except nextRotateWall) ----
@@ -190,16 +204,6 @@ final class WifiCore {
         if (hooked == 0) {
             setUnsupported("Android's system service loader was not found on this ROM");
             return;
-        }
-
-        // Best effort: make sure the caller really goes through the hooked methods.
-        try {
-            Class<?> systemServer = cl.loadClass(SYSTEM_SERVER);
-            for (Method m : systemServer.getDeclaredMethods()) {
-                if (m.getName().equals("startOtherServices")) mod.deoptimize(m);
-            }
-        } catch (Throwable ignored) {
-            // Not needed on most ROMs.
         }
     }
 
@@ -336,8 +340,25 @@ final class WifiCore {
                 handler.post(this::cancelRotation);
                 return null;
             }
-            boolean sameAttempt = rule.isRandom() && !forceNew && rule.key.equals(sessionKey)
-                    && sessionMac != null && now - sessionAt < SAME_ATTEMPT_MS;
+            boolean sameNetwork = rule.key.equals(sessionKey) && sessionMac != null;
+            boolean sameAttempt = rule.isRandom() && !forceNew && sameNetwork
+                    && now - sessionAt < SAME_ATTEMPT_MS;
+            if (rule.isRandom() && !forceNew && sameNetwork && !sameAttempt) {
+                while (!autoChanges.isEmpty()
+                        && now - autoChanges.peekFirst() > AUTO_CHANGE_WINDOW_MS) {
+                    autoChanges.pollFirst();
+                }
+                if (autoChanges.size() >= MAX_AUTO_CHANGES) {
+                    sameAttempt = true; // keep the current MAC: Android is asking too often
+                    if (!churnWarned) {
+                        churnWarned = true;
+                        mod.log(Log.WARN, TAG, "MAC requested unusually often on this ROM; "
+                                + "keeping the current one to avoid reconnect loops");
+                    }
+                } else {
+                    autoChanges.addLast(now);
+                }
+            }
             mac = rule.isCustom() ? rule.customMac : (sameAttempt ? sessionMac : Mac.random());
             changed = !rule.key.equals(sessionKey) || !mac.equals(sessionMac);
             if (!sameAttempt) sessionAt = now;
@@ -554,6 +575,7 @@ final class WifiCore {
     }
 
     private void initAfterBoot() {
+        pinTrust();
         if (context == null) {
             try {
                 Class<?> at = Class.forName("android.app.ActivityThread");
@@ -616,6 +638,7 @@ final class WifiCore {
     private final BroadcastReceiver receiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context c, Intent intent) {
+            if (!appTrusted()) return; // ignore anything not from the genuine app
             try {
                 String cmd = intent.getStringExtra(Protocol.EXTRA_CMD);
                 if (Protocol.CMD_CONFIG.equals(cmd)) {
@@ -643,7 +666,7 @@ final class WifiCore {
 
     private void sendStatus() {
         Context c = context;
-        if (c == null) return;
+        if (c == null || !appTrusted()) return;
         try {
             Intent i = new Intent(Protocol.ACTION_STATUS).setPackage(Protocol.APP_PACKAGE);
             i.putExtra(Protocol.EXTRA_STATE, state);
@@ -681,6 +704,50 @@ final class WifiCore {
             c.sendBroadcast(i, Protocol.PERMISSION);
         } catch (Throwable t) {
             mod.log(Log.WARN, TAG, "Sending status failed", t);
+        }
+    }
+
+    // =====================================================================================
+    // Trust: only the genuine app (same signing key as the module Vector loaded) may send
+    // commands or receive status. Protects against another app taking over our permission
+    // name if this app is uninstalled while the hook is still running.
+    // =====================================================================================
+
+    /** Our thread only. Reads the signing certificate of the APK Vector loaded us from. */
+    private void pinTrust() {
+        if (trustedCert != null || trustFailed) return;
+        Context c = context;
+        if (c == null) return;
+        try {
+            String path = mod.getModuleApplicationInfo().sourceDir;
+            PackageInfo pi = c.getPackageManager().getPackageArchiveInfo(path,
+                    PackageManager.GET_SIGNING_CERTIFICATES);
+            Signature[] signers = pi == null || pi.signingInfo == null
+                    ? null : pi.signingInfo.getApkContentsSigners();
+            if (signers != null && signers.length == 1) {
+                trustedCert = signers[0].toByteArray();
+                return;
+            }
+            mod.log(Log.WARN, TAG, "Module signature unreadable; app channel stays closed");
+        } catch (Throwable t) {
+            mod.log(Log.WARN, TAG, "Reading module signature failed; app channel stays closed", t);
+        }
+        trustFailed = true;
+    }
+
+    /** Our thread only. Fails closed. */
+    private boolean appTrusted() {
+        pinTrust();
+        Context c = context;
+        if (trustedCert == null || c == null) return false;
+        try {
+            PackageManager pm = c.getPackageManager();
+            PermissionInfo perm = pm.getPermissionInfo(Protocol.PERMISSION, 0);
+            return Protocol.APP_PACKAGE.equals(perm.packageName)
+                    && pm.hasSigningCertificate(Protocol.APP_PACKAGE, trustedCert,
+                    PackageManager.CERT_INPUT_RAW_X509);
+        } catch (Throwable t) {
+            return false;
         }
     }
 

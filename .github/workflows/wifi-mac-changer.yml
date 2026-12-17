@@ -32,8 +32,9 @@ jobs:
         with:
           gradle-version: '8.14.3'
 
+      # Retry once: Maven Central sometimes rate-limits shared CI runners (HTTP 429).
       - name: Unit tests
-        run: gradle --no-daemon testDebugUnitTest
+        run: gradle --no-daemon testDebugUnitTest || (sleep 90 && gradle --no-daemon testDebugUnitTest)
 
       - name: Set up release signing (only if secrets exist)
         env:

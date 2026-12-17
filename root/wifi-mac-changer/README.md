@@ -63,8 +63,36 @@ This module follows the rules in [`root/README.md`](../README.md):
   rotation never pulls you back if you've moved to another network.
 - **Nothing for the root setup to conflict with.** No Zygisk module, no
   SELinux policy, no `system/` overlay. Scope is the system process only.
+- **Only the genuine app can control the hook.** Commands and status are
+  accepted only from an app signed with the same key as the module APK that
+  Vector loaded.
+- **No reconnect loops on unusual ROMs.** If a ROM asks for the MAC far more
+  often than Android does, the module keeps the current MAC instead of making
+  a new one each time.
 - **Undo:** remove the network from the list (applies on the next connect), or
   turn the module off in Vector and restart.
+
+## If something goes wrong
+
+The hook's own code can't crash the system process: every Java error is
+caught and Android's normal behaviour is used. The remaining risk is in the
+hooking itself (Vector), which every system-process module shares. If the
+phone keeps restarting after you enable the module:
+
+1. **Before enabling it the first time:** make sure you know how to turn
+   modules off without the phone fully booted. That means your root
+   framework's safe mode or disable option, or ADB enabled and authorized on
+   your computer.
+2. Disable Wi-Fi MAC Changer in Vector, or disable Vector itself, using that
+   method. Nothing outside the system process's memory was changed, so
+   disabling it fully undoes it.
+
+**Uninstalling:** remove all networks from the list first, or restart after
+uninstalling. A running hook keeps its last list until the next restart, and
+once the app is gone nothing can change it.
+
+**After updating the APK,** restart. Until then the old hook keeps running and
+may refuse the new app's commands.
 
 ## How it works
 
