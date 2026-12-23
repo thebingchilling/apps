@@ -1,12 +1,19 @@
 package app.nowbar.core
 
+import kotlin.math.pow
+
 object TravelRules {
     const val REFRESH_DISTANCE_M = 5_000.0
     const val RENAME_DISTANCE_M = 150.0
 
     // Past this a fix can't tell suburbs apart; approximate-only permission reports about 2 km.
     const val SUBURB_ACCURACY_M = 1_000.0
-    const val STREET_ACCURACY_M = 100.0
+    const val STREET_ACCURACY_M = 50.0
+    const val MIN_HOLD_M = 40.0
+    const val MAX_HOLD_M = 100.0
+
+    private const val ENOUGH_SAMPLES = 5
+    private const val GOOD_SAMPLE_M = 15.0
 
     const val REUSE_FIX_MS = 5 * 60_000L
     const val KEEP_BETTER_FIX_MS = 30 * 60_000L
@@ -26,6 +33,29 @@ object TravelRules {
         fix.accuracyM <= STREET_ACCURACY_M -> PlaceDetail.STREET
         knowsSuburb(fix) -> PlaceDetail.SUBURB
         else -> PlaceDetail.CITY
+    }
+
+    fun keepsName(named: Fix?, fix: Fix): Boolean {
+        if (named == null || detail(fix) > detail(named) || fix.accuracyM <= named.accuracyM / 2) return false
+        return Geo.distanceMeters(named.point, fix.point) <= fix.accuracyM.coerceIn(MIN_HOLD_M, MAX_HOLD_M)
+    }
+
+    fun enoughSamples(fixes: List<Fix>): Boolean = fixes.count { it.accuracyM <= GOOD_SAMPLE_M } >= ENOUGH_SAMPLES
+
+    fun merge(fixes: List<Fix>): Fix? {
+        val best = fixes.minOfOrNull { it.accuracyM.coerceAtLeast(1.0) } ?: return null
+        val used = fixes.filter { it.accuracyM <= best * 2 }
+        val weights = used.map { 1 / it.accuracyM.coerceAtLeast(1.0).pow(2) }
+        // Offsets from one reading, so averaging works across the 180° meridian.
+        val origin = used.first()
+        fun mean(offset: (Fix) -> Double) = used.zip(weights).sumOf { (f, w) -> offset(f) * w } / weights.sum()
+        val lon = origin.lon + mean { (it.lon - origin.lon + 540).mod(360.0) - 180 }
+        return Fix(
+            lat = origin.lat + mean { it.lat - origin.lat },
+            lon = (lon + 540).mod(360.0) - 180,
+            timeMs = used.maxOf { it.timeMs },
+            accuracyM = best,
+        )
     }
 
     fun canReuse(fix: Fix, nowMs: Long, precise: Boolean): Boolean =

@@ -52,6 +52,41 @@ class TravelRulesTest {
         assertEquals(PlaceDetail.CITY, TravelRules.detail(suburb.copy(accuracyM = 2_000.0)))
     }
 
+    private fun northOf(f: Fix, metres: Double, accuracy: Double) =
+        f.copy(lat = f.lat + metres / 111_195, accuracyM = accuracy)
+
+    @Test fun `jitter keeps the street, a real move or a much better fix changes it`() {
+        val named = Fix(-37.8124, 144.9640, 0, 20.0)
+        assertTrue(TravelRules.keepsName(named, northOf(named, 35.0, 15.0)))
+        assertTrue(TravelRules.keepsName(named, northOf(named, 45.0, 50.0)))
+        assertTrue(TravelRules.keepsName(named, northOf(named, 90.0, 600.0)))
+        assertFalse(TravelRules.keepsName(named, northOf(named, 100.0, 20.0)))
+        assertFalse(TravelRules.keepsName(named, northOf(named, 150.0, 600.0)))
+        assertFalse(TravelRules.keepsName(named, northOf(named, 35.0, 8.0)))
+        assertFalse(TravelRules.keepsName(named.copy(accuracyM = 60.0), northOf(named, 5.0, 45.0)))
+        assertFalse(TravelRules.keepsName(null, named))
+    }
+
+    @Test fun `merge averages readings and drops the vague ones`() {
+        val a = Fix(-37.8124, 144.9640, 1_000, 10.0)
+        val merged = TravelRules.merge(listOf(northOf(a, 500.0, 200.0), a, northOf(a, 20.0, 10.0).copy(timeMs = 2_000)))!!
+        assertEquals(10.0, Geo.distanceMeters(a.point, merged.point), 0.1)
+        assertEquals(2_000L, merged.timeMs)
+        assertEquals(10.0, merged.accuracyM, 0.0)
+        assertEquals(null, TravelRules.merge(emptyList()))
+    }
+
+    @Test fun `merge works across the date line`() {
+        val merged = TravelRules.merge(listOf(Fix(-16.8, 179.9999, 0, 10.0), Fix(-16.8, -179.9997, 0, 10.0)))!!
+        assertEquals(-179.9999, merged.lon, 0.00001)
+    }
+
+    @Test fun `stops sampling after five good readings`() {
+        val good = Fix(-37.8124, 144.9640, 0, 10.0)
+        assertFalse(TravelRules.enoughSamples(List(4) { good } + good.copy(accuracyM = 40.0)))
+        assertTrue(TravelRules.enoughSamples(List(5) { good }))
+    }
+
     @Test fun `reuses only recent fixes and not vague ones once precise is allowed`() {
         val vague = Fix(leeds.lat, leeds.lon, 0, 2_000.0)
         assertTrue(TravelRules.canReuse(vague, 60_000, precise = false))

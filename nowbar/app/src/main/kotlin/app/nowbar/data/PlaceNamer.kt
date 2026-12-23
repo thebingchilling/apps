@@ -14,11 +14,13 @@ import app.nowbar.core.TravelRules
 import java.util.Locale
 
 object PlaceNamer {
-    private const val CELL_DEG = 0.0003 // ~30 m, so a corner doesn't get the next street's name
+    private const val CELL_DEG = 0.0001 // ~10 m, so a corner doesn't get the next street's name
 
     fun updateDevice(context: Context, fix: Fix): PlaceName? {
+        val current = ForecastCache.devicePlace(context)
+        if (current != null && TravelRules.keepsName(current.first, fix)) return current.second
         val name = name(context, fix.point, TravelRules.detail(fix))
-        if (name != null) ForecastCache.saveDevicePlace(context, fix.point, name)
+        if (name != null) ForecastCache.saveDevicePlace(context, fix, name)
         return name
     }
 

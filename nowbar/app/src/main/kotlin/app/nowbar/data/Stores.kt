@@ -5,7 +5,6 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.nowbar.core.Fix
 import app.nowbar.core.Forecast
-import app.nowbar.core.LatLon
 import app.nowbar.core.PlaceName
 import app.nowbar.core.TravelRules
 import app.nowbar.core.WeatherPoint
@@ -49,21 +48,25 @@ object ForecastCache {
     fun save(context: Context, key: String, forecast: Forecast) =
         context.prefs(FILE).edit { putString("f.$key", encode(forecast)) }
 
-    fun saveDevicePlace(context: Context, at: LatLon, name: PlaceName) = context.prefs(FILE).edit {
+    fun saveDevicePlace(context: Context, at: Fix, name: PlaceName) = context.prefs(FILE).edit {
         putString(DEVICE_PLACE, JSONObject().apply {
-            put("lat", at.lat); put("lon", at.lon); put("full", name.full); put("short", name.short)
+            put("lat", at.lat); put("lon", at.lon); put("t", at.timeMs); put("acc", at.accuracyM)
+            put("full", name.full); put("short", name.short)
         }.toString())
     }
 
-    fun devicePlace(context: Context): Pair<LatLon, PlaceName>? = runCatching {
+    fun devicePlace(context: Context): Pair<Fix, PlaceName>? = runCatching {
         val o = JSONObject(context.prefs(FILE).getString(DEVICE_PLACE, null) ?: return null)
-        LatLon(o.getDouble("lat"), o.getDouble("lon")) to PlaceName(o.getString("full"), o.getString("short"))
+        val at = Fix(
+            o.getDouble("lat"), o.getDouble("lon"), o.optLong("t"), o.optDouble("acc", Fix.UNKNOWN_ACCURACY_M),
+        )
+        at to PlaceName(o.getString("full"), o.getString("short"))
     }.getOrNull()
 
     fun placeName(context: Context, gridKey: String): String? =
         context.prefs(FILE).getString("p.$gridKey", null)
 
-    // Names are cached per ~30 m cell, so a traveller would grow this file without end: keep the newest.
+    // Names are cached per ~10 m cell, so a traveller would grow this file without end: keep the newest.
     fun savePlaceName(context: Context, gridKey: String, name: String) {
         val prefs = context.prefs(FILE)
         val stored = prefs.getString(PLACE_ORDER, null)

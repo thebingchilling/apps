@@ -23,7 +23,7 @@ class LocationUpdateReceiver : BroadcastReceiver() {
             Scheduler.refreshNow(context, "moved")
         } else {
             WidgetUpdater.updateAll(context) // the "≈ far away" check may have changed
-            if (TravelRules.shouldRename(ForecastCache.devicePlace(context)?.first, fix.point)) {
+            if (TravelRules.shouldRename(ForecastCache.devicePlace(context)?.first?.point, fix.point)) {
                 Scheduler.renamePlace(context)
             }
         }

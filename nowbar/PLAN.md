@@ -117,16 +117,18 @@ makes parts drop sooner rather than overflow.
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
 | Backup | periodic WorkManager: 30 min by day, 120 overnight or Battery Saver | low |
-| Double-tap weather | new high-accuracy location (up to 20 s, may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
+| Double-tap weather | new high-accuracy location (readings averaged for up to 15 s, may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
 
-- One wake-up does location, then place name (cached per ~30 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
+- One wake-up does location, then place name (cached per ~10 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
   request per place), then redraw.
 - No background GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
 - Fixes are dated by when they were measured. An older fix never replaces a newer one, and a vague one
   (over 1 km) doesn't replace a precise one under 30 min old unless it shows you've moved.
-- A fix vaguer than 1 km names only the city, since it can't tell suburbs apart; one vaguer than 100 m
+- A fix vaguer than 1 km names only the city, since it can't tell suburbs apart; one vaguer than 50 m
   never names a street.
+- A name stays while the new fix could be jitter: within its own accuracy (at least 40 m, at most 100 m)
+  of where the name was found. A fix at least twice as accurate always renames.
 - Where there is no suburb, or it has the city's own name (Melbourne's CBD, and many places outside the
   UK), the street takes its line. The region shows only when there is neither. No per-country rules.
 - Station correction: 75% of the forecast's error at the nearest station, falling with distance, gone

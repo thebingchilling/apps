@@ -9,6 +9,7 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.CancellationSignal
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import app.nowbar.core.Fix
@@ -17,16 +18,23 @@ import app.nowbar.widget.LocationUpdateReceiver
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.CurrentLocationRequest
+import com.google.android.gms.location.LocationCallback
 import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.Task
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 object LocationTracker {
     private const val UPDATE_INTERVAL_MS = 15 * 60_000L
+    private const val SAMPLE_MS = 15_000L
     private const val MIN_DISTANCE_M = 150f
 
     fun hasLocation(context: Context) = granted(context, Manifest.permission.ACCESS_COARSE_LOCATION) ||
@@ -88,6 +96,10 @@ object LocationTracker {
         if (!forceNew && recent != null && TravelRules.canReuse(recent, nowMs, precise)) return recent
         if (!hasLocation(context)) return recent
 
+        if (forceNew && precise && hasPlayServices(context)) {
+            sample(context)?.let { return TravelStore.record(context, it) }
+        }
+
         val loc: Location? = withTimeoutOrNull(25_000) {
             if (hasPlayServices(context)) {
                 val client = LocationServices.getFusedLocationProviderClient(context)
@@ -117,6 +129,33 @@ object LocationTracker {
         }
         if (loc == null) return recent
         return TravelStore.record(context, toFix(loc))
+    }
+
+    // Between tall buildings a single reading can land a street away.
+    private suspend fun sample(context: Context): Fix? {
+        val fixes = mutableListOf<Fix>()
+        withTimeoutOrNull(SAMPLE_MS) {
+            highAccuracy(context).firstOrNull {
+                fixes += toFix(it)
+                TravelRules.enoughSamples(fixes)
+            }
+        }
+        return TravelRules.merge(fixes)
+    }
+
+    @SuppressLint("MissingPermission") // checked by currentFix()
+    private fun highAccuracy(context: Context): Flow<Location> = callbackFlow {
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 1_000L)
+            .setMaxUpdateAgeMillis(0)
+            .build()
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                result.locations.forEach { trySend(it) }
+            }
+        }
+        client.requestLocationUpdates(request, callback, Looper.getMainLooper()).addOnFailureListener { close() }
+        awaitClose { client.removeLocationUpdates(callback) }
     }
 
     // Cached and batched fixes can be hours old, so date them by when they were measured.
