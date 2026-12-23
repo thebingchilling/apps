@@ -115,6 +115,7 @@ makes parts drop sooner rather than overflow.
 | Moved ≥ 5 km | balanced location updates (fused `PRIORITY_BALANCED_POWER_ACCURACY`, ≥ 150 m, ~15 min, to a `PendingIntent`) trigger a refresh | low |
 | Moved ≥ 150 m | the same updates trigger a new place name only | one geocoder lookup |
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
+| Clock or 12/24-hour setting changed | `ACTION_TIME_CHANGED` triggers a redraw | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
 | Backup | periodic WorkManager: 30 min by day, 120 overnight or Battery Saver | low |
 | Double-tap weather | new high-accuracy location (readings averaged until 3 are within 15 m or 3 s after a street-level one, 8 s at most; may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only; more taps meanwhile are ignored) | on demand |
@@ -123,7 +124,7 @@ makes parts drop sooner rather than overflow.
   reports (given up on after about 3 s) and weather (one ~2 KB request per place), then redraw.
 - No background GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
-- Fixes are dated by when they were measured. An older fix never replaces a newer one, and a vague one
+- Fixes are dated by when they were measured. An older fix never replaces a newer one (unless that one is dated in the future: the clock was set back), and a vague one
   (over 1 km) doesn't replace a precise one under 30 min old unless it shows you've moved.
 - A fix vaguer than 1 km names only the city, since it can't tell suburbs apart; one vaguer than 50 m
   never names a street.
@@ -137,7 +138,7 @@ makes parts drop sooner rather than overflow.
   error fell from 0.87 to 0.75 °C, and from 0.93 to 0.64 °C within 10 km. Taking the icon from the
   station wasn't clearly better than the forecast (134 against 129 right of 154), so it isn't done.
 - Temperature display: `7°` fresh, `7°·` over 2 h old, `≈7°` estimated (forecast window over, or
-  over 25 km from where it was fetched), `--°` estimated for over 6 h or anything over 12 h.
+  over 25 km from where it was fetched, or fetched for a location already over 2 h old), `--°` estimated for over 6 h or anything over 12 h.
 
 ## Settings
 
@@ -185,6 +186,7 @@ title row. The list shows a 3dp scrollbar in the text tone (`fadeScrollbars=fals
 stays while the list overflows and is absent otherwise).
 
 `TodoActivity` is a see-through window over the launcher with one rounded bar above the keyboard:
+Leaving it any way saves, Home included, so an old bar never comes back for another task.
 - edit (row tap): the task's text, a delete button and a save button.
 - add (**+**): an empty field and a done button. Enter adds and keeps the bar open.
 

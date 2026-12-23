@@ -16,7 +16,7 @@ data class TodoList(val title: String = "", val tasks: List<Task> = emptyList())
 
     fun edited(id: Long, text: String): TodoList {
         val clean = text.trim()
-        return if (clean.isEmpty()) removed(id) else copy(tasks = tasks.map { if (it.id == id) it.copy(text = clean) else it })
+        return if (clean.isEmpty()) this else copy(tasks = tasks.map { if (it.id == id) it.copy(text = clean) else it })
     }
 
     fun removed(id: Long) = copy(tasks = tasks.filter { it.id != id })

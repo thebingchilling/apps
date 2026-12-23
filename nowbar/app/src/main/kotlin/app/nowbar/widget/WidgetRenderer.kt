@@ -104,7 +104,7 @@ object WidgetRenderer {
         }
 
         val forecast = ForecastCache.load(context, s.locationKey)
-        val deviceFix = if (s.locationKey == WidgetSettings.DEVICE_KEY) TravelStore.latest(context)?.point else null
+        val deviceFix = if (s.locationKey == WidgetSettings.DEVICE_KEY) TravelStore.latest(context) else null
         val reading = ForecastResolver.resolve(forecast, now, deviceFix)
         val cond = reading.code?.let { WeatherCodes.condition(it) }
         val fixed = s.fixedPlace?.takeIf { s.locationMode == LocationMode.FIXED }?.place

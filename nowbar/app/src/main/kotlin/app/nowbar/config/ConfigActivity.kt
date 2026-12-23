@@ -78,6 +78,7 @@ import app.nowbar.widget.TodoRenderer
 import app.nowbar.widget.TodoWidgetProvider
 import app.nowbar.widget.WidgetRenderer
 import app.nowbar.widget.WidgetUpdater
+import app.nowbar.work.RefreshWorker
 import app.nowbar.work.Scheduler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -119,7 +120,7 @@ class ConfigActivity : ComponentActivity() {
         super.onStop()
         if (WidgetUpdater.widgetIds(this).isNotEmpty()) {
             Scheduler.ensureBackup(this)
-            Scheduler.refreshNow(this, "settings")
+            Scheduler.refreshNow(this, RefreshWorker.SETTINGS)
         }
     }
 }
@@ -348,7 +349,7 @@ private fun BatteryStatus(resumeTick: Int) {
 private fun ZonePicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
     var query by remember { mutableStateOf("") }
     val zones = remember {
-        ZoneId.getAvailableZoneIds()
+        listOf("UTC") + ZoneId.getAvailableZoneIds()
             .filter { '/' in it && !it.startsWith("Etc/") && !it.startsWith("SystemV/") }
             .sorted()
     }
@@ -363,7 +364,7 @@ private fun ZonePicker(onDismiss: () -> Unit, onPick: (String) -> Unit) {
                 LazyColumn(Modifier.heightIn(max = 360.dp)) {
                     items(shown) { id ->
                         Text(
-                            "${zoneLabel(id)}  ·  ${offset(id)}",
+                            if (id == "UTC") id else "${zoneLabel(id)}  ·  ${offset(id)}",
                             Modifier.fillMaxWidth().clickable { onPick(id) }.padding(vertical = 10.dp),
                         )
                     }

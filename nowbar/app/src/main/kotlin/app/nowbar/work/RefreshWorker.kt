@@ -70,7 +70,9 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         }
 
         naming?.join()
+        ForecastCache.keepOnly(ctx, setOf(WidgetSettings.DEVICE_KEY, SettingsStore.load(ctx).locationKey))
         RefreshIndicator.stop(ctx)
+        Scheduler.cancelEndSpinner(ctx)
         WidgetUpdater.updateAll(ctx)
         adjustBackupInterval(ctx)
 
@@ -86,6 +88,15 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
     companion object {
         const val KEY_REASON = "reason"
         const val DOUBLE_TAP = "double tap"
+        const val SETTINGS = "settings"
+    }
+}
+
+class EndSpinnerWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        RefreshIndicator.stop(applicationContext)
+        WidgetUpdater.updateAll(applicationContext)
+        return Result.success()
     }
 }
 

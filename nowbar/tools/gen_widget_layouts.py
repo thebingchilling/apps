@@ -220,17 +220,16 @@ TODO_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:paddingTop="4dp"
     android:paddingBottom="8dp">
 
-    <!-- The + glyph is drawn 3dp inside its 20dp box, so 6dp padding + 3dp leaves it 12dp in. -->
+    <!-- The + glyph is drawn 3dp inside its 20dp box, so 9dp padding + 3dp leaves it 12dp in.
+         Its touch target takes in the spare space around it. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="3dp">
+        android:paddingStart="12dp">
 
         <TextView
             android:id="@+id/todo_title"
@@ -239,15 +238,19 @@ TODO_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
             android:layout_weight="1"
             android:ellipsize="end"
             android:fontVariationSettings="{small}"
+            android:paddingTop="4dp"
             android:text="@string/todo_default_title"
             android:textSize="13sp" />
 
         <ImageView
             android:id="@+id/todo_add"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="48dp"
+            android:layout_height="36dp"
             android:contentDescription="@string/todo_add"
-            android:padding="6dp"
+            android:paddingStart="19dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="6dp"
             android:src="@drawable/ic_add" />
     </LinearLayout>
 
@@ -289,20 +292,16 @@ TODO_ITEM_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
     android:gravity="top"
-    android:minHeight="36dp"
     android:orientation="horizontal"
-    android:paddingStart="1dp"
-    android:paddingTop="4dp"
-    android:paddingEnd="8dp"
-    android:paddingBottom="4dp">
+    android:paddingEnd="8dp">
 
-    <!-- 36dp touch target around an 18dp circle whose stroke starts 2dp in: 1 + 9 + 2 = 12dp. -->
+    <!-- 38x44dp touch target around an 18dp circle whose stroke starts 2dp in: 10 + 2 = 12dp. -->
     <ImageView
         android:id="@+id/todo_check"
-        android:layout_width="36dp"
-        android:layout_height="36dp"
-        android:layout_marginEnd="1dp"
-        android:padding="9dp"
+        android:layout_width="38dp"
+        android:layout_height="44dp"
+        android:paddingHorizontal="10dp"
+        android:paddingVertical="13dp"
         android:src="@drawable/ic_task_open" />
 
     <TextView
@@ -312,7 +311,8 @@ TODO_ITEM_TEMPLATE = """<?xml version="1.0" encoding="utf-8"?>
         android:layout_weight="1"
         android:fontVariationSettings="{item}"
         android:maxLines="100"
-        android:paddingTop="9dp"
+        android:paddingTop="13dp"
+        android:paddingBottom="4dp"
         android:textSize="15sp" />
 </LinearLayout>
 """

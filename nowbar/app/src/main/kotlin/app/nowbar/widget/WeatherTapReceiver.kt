@@ -17,7 +17,10 @@ class WeatherTapReceiver : BroadcastReceiver() {
         val touchExploration = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
         if (touchExploration || isSecondTap(context, id)) {
             if (RefreshIndicator.isOn(context)) return // another request would restart the running one
-            if (RefreshIndicator.start(context)) WidgetUpdater.updateAll(context)
+            if (RefreshIndicator.start(context)) {
+                WidgetUpdater.updateAll(context)
+                Scheduler.endSpinnerLater(context)
+            }
             Scheduler.refreshNow(context, RefreshWorker.DOUBLE_TAP)
         }
     }

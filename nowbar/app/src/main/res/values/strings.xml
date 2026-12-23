@@ -7,6 +7,7 @@
     <string name="todo_default_title">To-do</string>
     <string name="todo_add">Add a task</string>
     <string name="todo_empty">Nothing to do</string>
+    <string name="todo_more">+%1$d more. Clear some to see them</string>
     <string name="todo_mark_done">Mark done</string>
     <string name="todo_mark_open">Mark not done</string>
     <string name="temp_placeholder">--°</string>

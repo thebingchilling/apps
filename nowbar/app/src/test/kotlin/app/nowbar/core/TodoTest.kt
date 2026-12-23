@@ -23,8 +23,8 @@ class TodoTest {
         assertEquals(listOf(1L, 2L, 4L), list.added("Tea").removed(3).tasks.map { it.id })
     }
 
-    @Test fun `editing to blank removes the task`() {
-        assertEquals(listOf("Milk", "Eggs"), list.edited(2, " ").tasks.map { it.text })
+    @Test fun `editing to blank keeps the task`() {
+        assertEquals(listOf("Milk", "Bread", "Eggs"), list.edited(2, " ").tasks.map { it.text })
         assertEquals("Oat milk", list.edited(1, "Oat milk ").tasks.first().text)
     }
 

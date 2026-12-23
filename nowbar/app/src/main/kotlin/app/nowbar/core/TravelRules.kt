@@ -65,10 +65,10 @@ object TravelRules {
     }
 
     fun canReuse(fix: Fix, nowMs: Long, precise: Boolean): Boolean =
-        nowMs - fix.timeMs < REUSE_FIX_MS && (!precise || knowsSuburb(fix))
+        nowMs - fix.timeMs in 0..<REUSE_FIX_MS && (!precise || knowsSuburb(fix))
 
-    fun better(old: Fix?, new: Fix): Fix = when {
-        old == null -> new
+    fun better(old: Fix?, new: Fix, nowMs: Long): Fix = when {
+        old == null || old.timeMs > nowMs -> new // a future date means the clock has been set back
         new.timeMs < old.timeMs -> old
         detail(new) < detail(old) &&
             new.timeMs - old.timeMs < KEEP_BETTER_FIX_MS &&

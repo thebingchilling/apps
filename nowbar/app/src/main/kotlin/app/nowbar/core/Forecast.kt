@@ -12,8 +12,6 @@ data class Forecast(
     val fetchedAtMs: Long,
     val current: WeatherPoint,
     val hourly: List<WeatherPoint>,
-    val todayMaxC: Double?,
-    val todayMinC: Double?,
     val placeShort: String? = null,
 ) {
     val point: LatLon get() = LatLon(lat, lon)
@@ -36,9 +34,10 @@ object ForecastResolver {
     const val STALE_AFTER_MS = 2 * HOUR_MS
     const val ESTIMATE_LIMIT_MS = 6 * HOUR_MS
     const val MAX_AGE_MS = 12 * HOUR_MS
+    const val LOST_AFTER_MS = 2 * HOUR_MS
     const val FAR_AWAY_M = 25_000.0
 
-    fun resolve(forecast: Forecast?, nowMs: Long, deviceFix: LatLon?): Reading {
+    fun resolve(forecast: Forecast?, nowMs: Long, deviceFix: Fix?): Reading {
         if (forecast == null) return missing()
         val age = nowMs - forecast.fetchedAtMs
         if (age > MAX_AGE_MS) return missing()
@@ -54,8 +53,9 @@ object ForecastResolver {
 
         val lastPointSec = forecast.hourly.lastOrNull()?.epochSec ?: current.epochSec
         val windowEndMs = lastPointSec * 1000 + HOUR_MS
-        val far = deviceFix != null && Geo.distanceMeters(forecast.point, deviceFix) > FAR_AWAY_M
-        val estimated = far || nowMs > windowEndMs
+        val far = deviceFix != null && Geo.distanceMeters(forecast.point, deviceFix.point) > FAR_AWAY_M
+        val lost = deviceFix != null && forecast.fetchedAtMs - deviceFix.timeMs > LOST_AFTER_MS
+        val estimated = far || lost || nowMs > windowEndMs
 
         if (estimated && age > ESTIMATE_LIMIT_MS) return missing()
 

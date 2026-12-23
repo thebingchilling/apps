@@ -25,7 +25,6 @@ object OpenMeteo {
             "&longitude=" + points.joinToString(",") { coordinate(it.lon) } +
             "&current=temperature_2m,weather_code,is_day" +
             "&hourly=temperature_2m,weather_code,is_day" +
-            "&daily=temperature_2m_max,temperature_2m_min" +
             "&past_hours=2&forecast_hours=13&forecast_days=1&timezone=auto&timeformat=unixtime"
         val body = httpGet(url)
         // One place comes back as an object, several as an array.
@@ -42,7 +41,6 @@ object OpenMeteo {
         )
         val models = all.drop(1).map { ModelSeries(it.optDouble("elevation"), hourly(it)) }
         val offset = StationCorrection.offset(at, o.optDouble("elevation"), stations.zip(models))
-        val d = o.optJSONObject("daily")
         return Forecast(
             lat = lat,
             lon = lon,
@@ -51,8 +49,6 @@ object OpenMeteo {
             fetchedAtMs = nowMs,
             current = StationCorrection.apply(current, offset, nowMs / 1000),
             hourly = hourly(o).map { StationCorrection.apply(it, offset, nowMs / 1000) },
-            todayMaxC = d?.optJSONArray("temperature_2m_max")?.firstDouble(),
-            todayMinC = d?.optJSONArray("temperature_2m_min")?.firstDouble(),
         )
     }
 
@@ -93,7 +89,4 @@ object OpenMeteo {
             )
         }
     }
-
-    private fun JSONArray.firstDouble(): Double? =
-        if (length() > 0 && !isNull(0)) getDouble(0) else null
 }

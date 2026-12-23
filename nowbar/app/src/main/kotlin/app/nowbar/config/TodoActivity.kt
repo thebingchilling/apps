@@ -37,9 +37,11 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +62,8 @@ import app.nowbar.widget.TodoRenderer
 import app.nowbar.widget.TodoWidgetProvider
 
 class TodoActivity : ComponentActivity() {
+    private var save: (() -> Unit)? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -82,9 +86,15 @@ class TodoActivity : ComponentActivity() {
             val ctx = LocalContext.current
             val scheme = if (isSystemInDarkTheme()) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
             MaterialTheme(colorScheme = scheme) {
-                TodoPopup(id, mode) { finish() }
+                TodoPopup(id, mode, onSaver = { save = it }) { finish() }
             }
         }
+    }
+
+    // A bar left open behind the launcher would be brought back, with its old task, by the next tap.
+    override fun onStop() {
+        super.onStop()
+        if (!isFinishing && !isChangingConfigurations) save?.invoke()
     }
 
     companion object {
@@ -109,7 +119,7 @@ private sealed interface Mode {
 }
 
 @Composable
-private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
+private fun TodoPopup(widgetId: Int, mode: Mode, onSaver: (() -> Unit) -> Unit, onDone: () -> Unit) {
     val ctx = LocalContext.current
     var list by remember { mutableStateOf(TodoStore.load(ctx, widgetId)) }
 
@@ -129,16 +139,19 @@ private fun TodoPopup(widgetId: Int, mode: Mode, onDone: () -> Unit) {
         LaunchedEffect(Unit) { onDone() }
         return
     }
-    var field by remember { mutableStateOf(TextFieldValue(initial, TextRange(initial.length))) }
+    var field by rememberSaveable(stateSaver = TextFieldValue.Saver) {
+        mutableStateOf(TextFieldValue(initial, TextRange(initial.length)))
+    }
     val text = field.text
 
     fun save() {
         when (mode) {
-            Mode.Add -> commit { it.added(text) }
-            is Mode.Edit -> if (text != initial) commit { it.edited(mode.taskId, text) }
+            Mode.Add -> if (field.text.isNotBlank()) commit { it.added(field.text) }
+            is Mode.Edit -> if (field.text != initial) commit { it.edited(mode.taskId, field.text) }
         }
         onDone()
     }
+    SideEffect { onSaver(::save) }
     BackHandler(onBack = ::save)
 
     Box(

@@ -5,17 +5,16 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:paddingTop="4dp"
     android:paddingBottom="8dp">
 
-    <!-- The + glyph is drawn 3dp inside its 20dp box, so 6dp padding + 3dp leaves it 12dp in. -->
+    <!-- The + glyph is drawn 3dp inside its 20dp box, so 9dp padding + 3dp leaves it 12dp in.
+         Its touch target takes in the spare space around it. -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="3dp">
+        android:paddingStart="12dp">
 
         <TextView
             android:id="@+id/todo_title"
@@ -24,15 +23,19 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:fontVariationSettings="'wght' 500, 'opsz' 14"
+            android:paddingTop="4dp"
             android:text="@string/todo_default_title"
             android:textSize="13sp" />
 
         <ImageView
             android:id="@+id/todo_add"
-            android:layout_width="32dp"
-            android:layout_height="32dp"
+            android:layout_width="48dp"
+            android:layout_height="36dp"
             android:contentDescription="@string/todo_add"
-            android:padding="6dp"
+            android:paddingStart="19dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="9dp"
+            android:paddingBottom="6dp"
             android:src="@drawable/ic_add" />
     </LinearLayout>
 

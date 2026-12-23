@@ -65,12 +65,14 @@ the wallpaper. Each widget is its own list.
 
 - Tap a task's circle to tick it off; ticked tasks are struck through, dimmed and moved to the
   bottom.
-- Long tasks wrap onto as many lines as they need.
+- Long tasks wrap onto as many lines as they need (the widget shows the first 1,000 characters).
 - Tap a task itself to edit it in a bar above the keyboard, with a **delete** and a **save**
   button.
 - Tap **+** for the same bar, empty: type a task and press Enter to add it, and the bar stays
-  open for the next one. Tap outside or Back to close.
-- A long list scrolls, with a thin scrollbar that only shows when it doesn't all fit.
+  open for the next one. Tap outside, Back or Home to
+  save and close; a task cleared to nothing is left as it was, so only **delete** removes it.
+- A long list scrolls, with a thin scrollbar that only shows when it doesn't all fit. Past 100 tasks, a
+  last line says how many more there are.
 - Long-press → **Settings**: the shared settings, with a **This list** section on top to rename
   the list and **Clear completed**. Text colour, shadow and text size follow the bar's.
 - Both widgets keep 12dp from their sides, so stacked in one column their text lines up.
@@ -89,7 +91,8 @@ Kept small on purpose: no reminders, dates, sorting, multiple lists per widget o
   somewhere), and on a backup timer: 30 min by day, 120 min overnight or in
   Battery Saver.
 - Each refresh downloads the next 12 hours (about 2 KB), so the temperature keeps updating
-  offline, blended between the hours. Markers: `7°·` means over 2 h old, `≈7°` is an estimate (forecast ran out or you're far away),
+  offline, blended between the hours. Markers: `7°·` means over 2 h old, `≈7°` is an estimate (forecast ran out, you're
+  far away, or your location was over 2 h old),
   `--°` means no usable data.
 - On Samsung, if settings shows "Background refresh may be delayed", set the app's battery to
   **Unrestricted**.

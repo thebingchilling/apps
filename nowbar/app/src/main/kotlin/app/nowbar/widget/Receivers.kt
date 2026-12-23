@@ -47,6 +47,8 @@ class SystemEventReceiver : BroadcastReceiver() {
                 WidgetUpdater.updateAll(context)
                 Scheduler.refreshNow(context, "timezone")
             }
+            // Also sent when the 12/24-hour setting changes, which AM/PM depends on.
+            Intent.ACTION_TIME_CHANGED -> WidgetUpdater.updateAll(context)
             Intent.ACTION_BOOT_COMPLETED, Intent.ACTION_MY_PACKAGE_REPLACED -> {
                 LocationTracker.start(context)
                 Scheduler.ensureBackup(context)

@@ -12,6 +12,7 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StrikethroughSpan
 import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import app.nowbar.R
 import app.nowbar.config.TodoActivity
@@ -54,6 +55,7 @@ class TodoTapActivity : Activity() {
 
 object TodoRenderer {
     private const val MAX_ROWS = 100
+    private const val MAX_CHARS = 1_000
     private const val TITLE_SP = 13f
     private const val ITEM_SP = 15f
 
@@ -78,7 +80,7 @@ object TodoRenderer {
         )
 
         val rv = RemoteViews(context.packageName, layout)
-        rv.setTextViewText(R.id.todo_title, list.title.ifBlank { context.getString(R.string.todo_default_title) })
+        rv.setTextViewText(R.id.todo_title, list.title.ifBlank { context.getString(R.string.todo_default_title) }.take(MAX_CHARS))
         rv.setTextViewTextSize(R.id.todo_title, TypedValue.COMPLEX_UNIT_SP, TITLE_SP * scale)
         rv.setTextViewTextSize(R.id.todo_empty, TypedValue.COMPLEX_UNIT_SP, ITEM_SP * scale)
         color(rv, R.id.todo_title, 0.8f)
@@ -96,11 +98,13 @@ object TodoRenderer {
         // The whole collection goes to the launcher in one binder call, which has a hard size limit.
         list.ordered.take(MAX_ROWS).forEach { task ->
             val row = RemoteViews(context.packageName, itemLayout)
-            val text = if (!task.done) task.text else SpannableString(task.text).apply {
+            val shown = if (task.text.length > MAX_CHARS) task.text.take(MAX_CHARS) + "…" else task.text
+            val text = if (!task.done) shown else SpannableString(shown).apply {
                 setSpan(StrikethroughSpan(), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             }
             row.setTextViewText(R.id.todo_text, text)
             row.setTextViewTextSize(R.id.todo_text, TypedValue.COMPLEX_UNIT_SP, ITEM_SP * scale)
+            row.setViewVisibility(R.id.todo_check, View.VISIBLE)
             row.setImageViewResource(R.id.todo_check, if (task.done) R.drawable.ic_task_done else R.drawable.ic_task_open)
             color(row, R.id.todo_text, if (task.done) 0.5f else 1f)
             tint(row, R.id.todo_check, if (task.done) 0.5f else 0.8f)
@@ -114,6 +118,16 @@ object TodoRenderer {
                 Intent().putExtra(TodoTapActivity.EXTRA_TASK, task.id).putExtra(TodoTapActivity.EXTRA_TICK, true),
             )
             items.addItem(task.id, row)
+        }
+        val hidden = list.tasks.size - MAX_ROWS
+        if (hidden > 0) {
+            val row = RemoteViews(context.packageName, itemLayout)
+            row.setTextViewText(R.id.todo_text, context.getString(R.string.todo_more, hidden))
+            row.setTextViewTextSize(R.id.todo_text, TypedValue.COMPLEX_UNIT_SP, ITEM_SP * scale)
+            color(row, R.id.todo_text, 0.7f)
+            row.setViewVisibility(R.id.todo_check, View.INVISIBLE)
+            row.setOnClickFillInIntent(R.id.todo_item, Intent()) // clears the task a recycled row still has
+            items.addItem(0, row)
         }
         rv.setRemoteAdapter(R.id.todo_list, items.build())
         rv.setEmptyView(R.id.todo_list, R.id.todo_empty)

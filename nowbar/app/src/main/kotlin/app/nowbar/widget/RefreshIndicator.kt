@@ -10,8 +10,8 @@ object RefreshIndicator {
     private const val PREFS = "refresh_indicator"
     private const val KEY = "since"
 
-    // A refresh that never reports back must not spin forever; the next redraw after this ends it.
-    private const val MAX_MS = 60_000L
+    // A refresh that never reports back must not spin forever; Scheduler.endSpinnerLater redraws after this.
+    const val MAX_MS = 60_000L
 
     fun start(context: Context): Boolean { // offline, the refresh waits for the network, maybe for hours
         val cm = context.getSystemService(ConnectivityManager::class.java)

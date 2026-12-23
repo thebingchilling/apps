@@ -48,6 +48,12 @@ object ForecastCache {
     fun save(context: Context, key: String, forecast: Forecast) =
         context.prefs(FILE).edit { putString("f.$key", encode(forecast)) }
 
+    fun keepOnly(context: Context, keys: Set<String>) {
+        val prefs = context.prefs(FILE)
+        val old = prefs.all.keys.filter { it.startsWith("f.") && it.removePrefix("f.") !in keys }
+        if (old.isNotEmpty()) prefs.edit { old.forEach { remove(it) } }
+    }
+
     fun saveDevicePlace(context: Context, at: Fix, name: PlaceName) = context.prefs(FILE).edit {
         putString(DEVICE_PLACE, JSONObject().apply {
             put("lat", at.lat); put("lon", at.lon); put("t", at.timeMs); put("acc", at.accuracyM)
@@ -88,8 +94,6 @@ object ForecastCache {
         put("fetchedAt", f.fetchedAtMs)
         put("current", point(f.current))
         put("hourly", JSONArray().apply { f.hourly.forEach { put(point(it)) } })
-        f.todayMaxC?.let { put("max", it) }
-        f.todayMinC?.let { put("min", it) }
     }.toString()
 
     private fun point(p: WeatherPoint) = JSONArray().apply {
@@ -106,8 +110,6 @@ object ForecastCache {
             fetchedAtMs = o.getLong("fetchedAt"),
             current = unpoint(o.getJSONArray("current")),
             hourly = (0 until hourly.length()).map { unpoint(hourly.getJSONArray(it)) },
-            todayMaxC = if (o.has("max")) o.getDouble("max") else null,
-            todayMinC = if (o.has("min")) o.getDouble("min") else null,
             placeShort = if (o.has("placeShort")) o.getString("placeShort") else null,
         )
     }.getOrNull()
@@ -122,7 +124,7 @@ object TravelStore {
     fun latest(context: Context): Fix? = read(context, "latest")
 
     fun record(context: Context, fix: Fix): Fix {
-        val best = TravelRules.better(latest(context), fix)
+        val best = TravelRules.better(latest(context), fix, System.currentTimeMillis())
         context.prefs(FILE).edit { write(this, "latest", best) }
         return best
     }

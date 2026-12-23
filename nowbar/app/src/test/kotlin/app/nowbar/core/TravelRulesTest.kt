@@ -29,24 +29,31 @@ class TravelRulesTest {
     @Test fun `older fix never replaces a newer one`() {
         val now = Fix(leeds.lat, leeds.lon, 10_000_000, 50.0)
         val older = Fix(bradford.lat, bradford.lon, 9_000_000, 10.0)
-        assertEquals(now, TravelRules.better(now, older))
-        assertEquals(older, TravelRules.better(null, older))
+        assertEquals(now, TravelRules.better(now, older, 10_000_000))
+        assertEquals(older, TravelRules.better(null, older, 10_000_000))
+    }
+
+    @Test fun `a fix from before the clock was set back is replaced`() {
+        val future = Fix(leeds.lat, leeds.lon, 90_000_000, 10.0)
+        val new = Fix(bradford.lat, bradford.lon, 10_000_000, 50.0)
+        assertEquals(new, TravelRules.better(future, new, 10_000_000))
+        assertFalse(TravelRules.canReuse(future, 10_000_000, precise = true))
     }
 
     @Test fun `vague fix only wins if we moved or the precise one is old`() {
         val precise = Fix(leeds.lat, leeds.lon, 0, 50.0)
         val vague = Fix(nearby.lat, nearby.lon, 10 * 60_000, 2_000.0)
-        assertEquals(precise, TravelRules.better(precise, vague))
+        assertEquals(precise, TravelRules.better(precise, vague, 10_000_000))
         val later = vague.copy(timeMs = TravelRules.KEEP_BETTER_FIX_MS)
-        assertEquals(later, TravelRules.better(precise, later))
+        assertEquals(later, TravelRules.better(precise, later, 10_000_000))
         val away = vague.copy(lat = bradford.lat, lon = bradford.lon)
-        assertEquals(away, TravelRules.better(precise, away))
+        assertEquals(away, TravelRules.better(precise, away, 10_000_000))
     }
 
     @Test fun `suburb-level fix doesn't drop a recent street-level one`() {
         val street = Fix(leeds.lat, leeds.lon, 0, 30.0)
         val suburb = Fix(leeds.lat + 0.003, leeds.lon, 60_000, 600.0) // ~330 m
-        assertEquals(street, TravelRules.better(street, suburb))
+        assertEquals(street, TravelRules.better(street, suburb, 10_000_000))
         assertEquals(PlaceDetail.STREET, TravelRules.detail(street))
         assertEquals(PlaceDetail.SUBURB, TravelRules.detail(suburb))
         assertEquals(PlaceDetail.CITY, TravelRules.detail(suburb.copy(accuracyM = 2_000.0)))
