@@ -15,6 +15,7 @@ import kotlin.math.floor
 object Stations {
     private const val METAR = "https://aviationweather.gov/api/data/metar"
     private const val REACH_LAT_DEG = 0.23
+    private const val TIMEOUT_MS = 3_000
 
     fun near(p: LatLon, nowMs: Long): List<StationReport> = try {
         val reachLon = REACH_LAT_DEG / cos(Math.toRadians(p.lat)).coerceAtLeast(0.1)
@@ -22,7 +23,7 @@ object Stations {
             Locale.ROOT, "%s?format=json&bbox=%.1f,%.1f,%.1f,%.1f", METAR,
             down(p.lat - REACH_LAT_DEG), down(p.lon - reachLon), up(p.lat + REACH_LAT_DEG), up(p.lon + reachLon),
         )
-        StationCorrection.candidates(parse(httpGet(url)), p, nowMs / 1000)
+        StationCorrection.candidates(parse(httpGet(url, TIMEOUT_MS)), p, nowMs / 1000)
     } catch (e: IOException) {
         emptyList()
     } catch (e: JSONException) {

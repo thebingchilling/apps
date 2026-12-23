@@ -43,7 +43,7 @@ weather is enough.
 Where the data comes from:
 - **Location:** Android's cell and Wi-Fi location, through Google Play services' fused provider at
   balanced priority; without Play services, Android's own network and passive providers. Only a
-  double tap on the weather may use GPS, averaging readings for up to 15 seconds.
+  double tap on the weather may use GPS, averaging readings for a few seconds (8 at most).
 - **Place name:** Android's built-in `Geocoder`: suburb over city, or street over city where there is
   no separate suburb ("La Trobe St" / "Melbourne"). The same rule applies in every country.
 - **Weather:** [Open-Meteo](https://open-meteo.com), a free forecast API with no account or key.

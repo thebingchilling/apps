@@ -20,6 +20,8 @@ import app.nowbar.data.WidgetSettings
 import app.nowbar.widget.RefreshIndicator
 import app.nowbar.widget.WidgetUpdater
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.Calendar
@@ -35,12 +37,14 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         val now = System.currentTimeMillis()
 
         val targets = linkedMapOf<String, Pair<LatLon, PlaceName?>>()
+        var naming: Job? = null
         val usesDevice = widgets.values.any { it.locationMode == LocationMode.DEVICE || it.fixedPlace == null }
         if (usesDevice) {
             LocationTracker.start(ctx) // re-register; harmless if already registered
             val fix: Fix? = LocationTracker.currentFix(ctx, now, forceNew = inputData.getString(KEY_REASON) == DOUBLE_TAP)
             if (fix != null) {
-                targets[WidgetSettings.DEVICE_KEY] = fix.point to PlaceNamer.updateDevice(ctx, fix)
+                targets[WidgetSettings.DEVICE_KEY] = fix.point to null // the widget reads the device's name from its own cache
+                naming = launch { PlaceNamer.updateDevice(ctx, fix) }
             }
         } else {
             LocationTracker.stop(ctx)
@@ -65,6 +69,7 @@ class RefreshWorker(context: Context, params: WorkerParameters) : CoroutineWorke
             }
         }
 
+        naming?.join()
         RefreshIndicator.stop(ctx)
         WidgetUpdater.updateAll(ctx)
         adjustBackupInterval(ctx)

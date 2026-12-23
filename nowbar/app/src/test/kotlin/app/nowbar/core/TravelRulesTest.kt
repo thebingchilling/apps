@@ -81,10 +81,18 @@ class TravelRulesTest {
         assertEquals(-179.9999, merged.lon, 0.00001)
     }
 
-    @Test fun `stops sampling after five good readings`() {
+    @Test fun `stops sampling after three good readings`() {
         val good = Fix(-37.8124, 144.9640, 0, 10.0)
-        assertFalse(TravelRules.enoughSamples(List(4) { good } + good.copy(accuracyM = 40.0)))
-        assertTrue(TravelRules.enoughSamples(List(5) { good }))
+        assertFalse(TravelRules.enoughSamples(List(2) { good } + good.copy(accuracyM = 40.0)))
+        assertTrue(TravelRules.enoughSamples(List(3) { good }))
+    }
+
+    @Test fun `stops sampling three seconds after a street-level reading, not a vaguer one`() {
+        val indoor = Fix(-37.8124, 144.9640, 0, 35.0)
+        assertFalse(TravelRules.enoughSamples(listOf(indoor, indoor.copy(timeMs = 2_000))))
+        assertTrue(TravelRules.enoughSamples(listOf(indoor, indoor.copy(timeMs = 3_000))))
+        val vague = indoor.copy(accuracyM = 400.0)
+        assertFalse(TravelRules.enoughSamples(listOf(vague, vague.copy(timeMs = 6_000))))
     }
 
     @Test fun `reuses only recent fixes and not vague ones once precise is allowed`() {

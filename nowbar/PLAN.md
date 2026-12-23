@@ -117,10 +117,10 @@ makes parts drop sooner rather than overflow.
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
 | Backup | periodic WorkManager: 30 min by day, 120 overnight or Battery Saver | low |
-| Double-tap weather | new high-accuracy location (readings averaged for up to 15 s, may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
+| Double-tap weather | new high-accuracy location (readings averaged until 3 are within 15 m or 3 s after a street-level one, 8 s at most; may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only; more taps meanwhile are ignored) | on demand |
 
-- One wake-up does location, then place name (cached per ~10 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
-  request per place), then redraw.
+- One wake-up does location, then the place name (cached per ~10 m cell, newest 200 kept) alongside nearby station
+  reports (given up on after about 3 s) and weather (one ~2 KB request per place), then redraw.
 - No background GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
 - Fixes are dated by when they were measured. An older fix never replaces a newer one, and a vague one

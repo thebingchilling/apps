@@ -34,7 +34,7 @@ import kotlin.coroutines.resume
 
 object LocationTracker {
     private const val UPDATE_INTERVAL_MS = 15 * 60_000L
-    private const val SAMPLE_MS = 15_000L
+    private const val SAMPLE_MS = 8_000L
     private const val MIN_DISTANCE_M = 150f
 
     fun hasLocation(context: Context) = granted(context, Manifest.permission.ACCESS_COARSE_LOCATION) ||
@@ -96,19 +96,21 @@ object LocationTracker {
         if (!forceNew && recent != null && TravelRules.canReuse(recent, nowMs, precise)) return recent
         if (!hasLocation(context)) return recent
 
-        if (forceNew && precise && hasPlayServices(context)) {
-            sample(context)?.let { return TravelStore.record(context, it) }
-        }
+        val sampled = forceNew && precise && hasPlayServices(context)
+        if (sampled) sample(context)?.let { return TravelStore.record(context, it) }
 
-        val loc: Location? = withTimeoutOrNull(25_000) {
+        // GPS has just had its chance, so settle for a quick cell or Wi-Fi fix.
+        val highAccuracy = forceNew && !sampled
+        val waitMs = if (sampled) 4_000L else 20_000L
+        val loc: Location? = withTimeoutOrNull(waitMs + 5_000) {
             if (hasPlayServices(context)) {
                 val client = LocationServices.getFusedLocationProviderClient(context)
                 val req = CurrentLocationRequest.Builder()
                     .setPriority(
-                        if (forceNew) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                        if (highAccuracy) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
                     )
-                    .setMaxUpdateAgeMillis(if (forceNew) 0L else TravelRules.REUSE_FIX_MS)
-                    .setDurationMillis(20_000L)
+                    .setMaxUpdateAgeMillis(if (highAccuracy) 0L else TravelRules.REUSE_FIX_MS)
+                    .setDurationMillis(waitMs)
                     .build()
                 client.getCurrentLocation(req, null).awaitOrNull()
                     ?: client.lastLocation.awaitOrNull()

@@ -12,8 +12,9 @@ object TravelRules {
     const val MIN_HOLD_M = 40.0
     const val MAX_HOLD_M = 100.0
 
-    private const val ENOUGH_SAMPLES = 5
+    private const val ENOUGH_SAMPLES = 3
     private const val GOOD_SAMPLE_M = 15.0
+    private const val SETTLE_MS = 3_000L
 
     const val REUSE_FIX_MS = 5 * 60_000L
     const val KEEP_BETTER_FIX_MS = 30 * 60_000L
@@ -40,7 +41,12 @@ object TravelRules {
         return Geo.distanceMeters(named.point, fix.point) <= fix.accuracyM.coerceIn(MIN_HOLD_M, MAX_HOLD_M)
     }
 
-    fun enoughSamples(fixes: List<Fix>): Boolean = fixes.count { it.accuracyM <= GOOD_SAMPLE_M } >= ENOUGH_SAMPLES
+    // Indoors readings rarely get "good", so a street-level one only gets a few seconds to improve.
+    fun enoughSamples(fixes: List<Fix>): Boolean {
+        if (fixes.count { it.accuracyM <= GOOD_SAMPLE_M } >= ENOUGH_SAMPLES) return true
+        val street = fixes.firstOrNull { it.accuracyM <= STREET_ACCURACY_M } ?: return false
+        return fixes.last().timeMs - street.timeMs >= SETTLE_MS
+    }
 
     fun merge(fixes: List<Fix>): Fix? {
         val best = fixes.minOfOrNull { it.accuracyM.coerceAtLeast(1.0) } ?: return null

@@ -16,6 +16,7 @@ class WeatherTapReceiver : BroadcastReceiver() {
         // With TalkBack a double tap is one activation, so asking for two would be asking for four.
         val touchExploration = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
         if (touchExploration || isSecondTap(context, id)) {
+            if (RefreshIndicator.isOn(context)) return // another request would restart the running one
             if (RefreshIndicator.start(context)) WidgetUpdater.updateAll(context)
             Scheduler.refreshNow(context, RefreshWorker.DOUBLE_TAP)
         }
