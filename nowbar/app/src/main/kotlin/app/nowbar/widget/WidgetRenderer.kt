@@ -108,8 +108,9 @@ object WidgetRenderer {
         val reading = ForecastResolver.resolve(forecast, now, deviceFix)
         val cond = reading.code?.let { WeatherCodes.condition(it) }
         val fixed = s.fixedPlace?.takeIf { s.locationMode == LocationMode.FIXED }?.place
-        val placeFull = if (s.showCity) fixed?.full ?: forecast?.place else null
-        val placeShort = if (s.showCity) fixed?.short ?: forecast?.placeShort else null
+        val named = fixed ?: ForecastCache.devicePlace(context)?.second
+        val placeFull = if (s.showCity) named?.full ?: forecast?.place else null
+        val placeShort = if (s.showCity) named?.short ?: forecast?.placeShort else null
         val placeLines = when {
             placeFull.isNullOrBlank() -> emptyList()
             placeFull != placeShort && ", " in placeFull ->

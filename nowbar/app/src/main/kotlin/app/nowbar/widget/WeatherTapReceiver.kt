@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityManager
 import androidx.core.content.edit
+import app.nowbar.work.RefreshWorker
 import app.nowbar.work.Scheduler
 
 class WeatherTapReceiver : BroadcastReceiver() {
@@ -16,7 +17,7 @@ class WeatherTapReceiver : BroadcastReceiver() {
         val touchExploration = context.getSystemService(AccessibilityManager::class.java)?.isTouchExplorationEnabled == true
         if (touchExploration || isSecondTap(context, id)) {
             if (RefreshIndicator.start(context)) WidgetUpdater.updateAll(context)
-            Scheduler.refreshNow(context, "double tap")
+            Scheduler.refreshNow(context, RefreshWorker.DOUBLE_TAP)
         }
     }
 

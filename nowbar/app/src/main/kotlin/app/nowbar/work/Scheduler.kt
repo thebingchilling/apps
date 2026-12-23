@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit
 
 object Scheduler {
     private const val REFRESH_NOW = "nowbar-refresh-now"
+    private const val RENAME = "nowbar-rename"
     private const val BACKUP = "nowbar-backup"
 
     private val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
@@ -27,12 +28,19 @@ object Scheduler {
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .setInputData(workDataOf(RefreshWorker.KEY_REASON to reason))
             .build()
-        WorkManager.getInstance(context).enqueueUniqueWork(REFRESH_NOW, ExistingWorkPolicy.KEEP, request)
+        // A refresh already waiting may settle for a recent fix; a double tap asks for a new one.
+        val policy = if (reason == RefreshWorker.DOUBLE_TAP) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP
+        WorkManager.getInstance(context).enqueueUniqueWork(REFRESH_NOW, policy, request)
+    }
+
+    fun renamePlace(context: Context) {
+        val request = OneTimeWorkRequestBuilder<PlaceWorker>().setConstraints(online).build()
+        WorkManager.getInstance(context).enqueueUniqueWork(RENAME, ExistingWorkPolicy.REPLACE, request)
     }
 
     fun ensureBackup(context: Context) {
         val minutes = TravelStore.backupIntervalMin(context).takeIf { it > 0 }
-            ?: TravelRules.INTERVAL_STATIONARY_MIN
+            ?: TravelRules.INTERVAL_DAY_MIN
         enqueueBackup(context, minutes, ExistingPeriodicWorkPolicy.KEEP)
     }
 
@@ -53,6 +61,7 @@ object Scheduler {
     fun cancelAll(context: Context) {
         val wm = WorkManager.getInstance(context)
         wm.cancelUniqueWork(REFRESH_NOW)
+        wm.cancelUniqueWork(RENAME)
         wm.cancelUniqueWork(BACKUP)
         TravelStore.setBackupIntervalMin(context, 0)
     }

@@ -2,6 +2,7 @@ package app.nowbar.config
 
 import android.Manifest
 import android.appwidget.AppWidgetManager
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -10,6 +11,7 @@ import android.provider.Settings
 import android.util.SizeF
 import android.widget.FrameLayout
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -289,28 +291,41 @@ private fun TodoListSettings(widgetId: Int) {
 @Composable
 private fun LocationAccess(resumeTick: Int) {
     val ctx = LocalContext.current
+    val activity = LocalActivity.current
     var tick by remember { mutableIntStateOf(0) }
     val askBackground = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
-    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) {
-            LocationTracker.start(ctx)
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { result ->
+        val precise = LocationTracker.hasPreciseLocation(ctx)
+        if (LocationTracker.hasLocation(ctx)) LocationTracker.start(ctx)
+        if (result.values.any { it } && !LocationTracker.hasBackgroundLocation(ctx)) {
             askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION)
+        } else if (!precise && activity?.shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_FINE_LOCATION) == false) {
+            openAppDetails(ctx) // Android no longer shows its dialog once it's been refused twice
         }
         tick++
     }
+    val ask = {
+        askLocation.launch(
+            arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION),
+        )
+    }
+    val precise = remember(resumeTick, tick) { LocationTracker.hasPreciseLocation(ctx) }
     val granted = remember(resumeTick, tick) { LocationTracker.hasLocation(ctx) }
     val always = remember(resumeTick, tick) { LocationTracker.hasBackgroundLocation(ctx) }
     when {
-        !granted -> Action("Location access", "Off. Tap to allow (approximate is enough)") {
-            askLocation.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-        }
+        !granted -> Action("Location access", "Off. Tap to allow (precise shows the right suburb)") { ask() }
+        !precise -> Action("Location access", "Approximate, so the area can be wrong. Tap to allow precise") { ask() }
         !always -> Action(
             "Location access",
             "Only while in use. To keep up while you travel, choose \"Allow all the time\"",
         ) { askBackground.launch(Manifest.permission.ACCESS_BACKGROUND_LOCATION) }
-        else -> Action("Location access", "Allowed all the time (approximate, no GPS)") {}
+        else -> Action("Location access", "Allowed all the time (precise)") {}
     }
 }
+
+private fun openAppDetails(ctx: Context) = ctx.startActivity(
+    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)),
+)
 
 @Composable
 private fun BatteryStatus(resumeTick: Int) {
@@ -324,9 +339,7 @@ private fun BatteryStatus(resumeTick: Int) {
             "Background refresh may be delayed",
             "Samsung can put the app to sleep. Tap, then Battery → Unrestricted. The clock is unaffected.",
         ) {
-            ctx.startActivity(
-                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", ctx.packageName, null)),
-            )
+            openAppDetails(ctx)
         }
     }
 }

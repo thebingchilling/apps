@@ -5,6 +5,8 @@ import android.content.SharedPreferences
 import androidx.core.content.edit
 import app.nowbar.core.Fix
 import app.nowbar.core.Forecast
+import app.nowbar.core.LatLon
+import app.nowbar.core.TravelRules
 import app.nowbar.core.WeatherPoint
 import org.json.JSONArray
 import org.json.JSONObject
@@ -36,6 +38,7 @@ object SettingsStore {
 
 object ForecastCache {
     private const val FILE = "nowbar_forecast"
+    private const val DEVICE_PLACE = "devicePlace"
     private const val PLACE_ORDER = "places.order"
     private const val PLACE_LIMIT = 200
 
@@ -45,10 +48,21 @@ object ForecastCache {
     fun save(context: Context, key: String, forecast: Forecast) =
         context.prefs(FILE).edit { putString("f.$key", encode(forecast)) }
 
+    fun saveDevicePlace(context: Context, at: LatLon, name: PlaceName) = context.prefs(FILE).edit {
+        putString(DEVICE_PLACE, JSONObject().apply {
+            put("lat", at.lat); put("lon", at.lon); put("full", name.full); put("short", name.short)
+        }.toString())
+    }
+
+    fun devicePlace(context: Context): Pair<LatLon, PlaceName>? = runCatching {
+        val o = JSONObject(context.prefs(FILE).getString(DEVICE_PLACE, null) ?: return null)
+        LatLon(o.getDouble("lat"), o.getDouble("lon")) to PlaceName(o.getString("full"), o.getString("short"))
+    }.getOrNull()
+
     fun placeName(context: Context, gridKey: String): String? =
         context.prefs(FILE).getString("p.$gridKey", null)
 
-    // Names are cached per ~1 km cell, so a traveller would grow this file without end: keep the newest.
+    // Names are cached per ~100 m cell, so a traveller would grow this file without end: keep the newest.
     fun savePlaceName(context: Context, gridKey: String, name: String) {
         val prefs = context.prefs(FILE)
         val stored = prefs.getString(PLACE_ORDER, null)
@@ -102,16 +116,11 @@ object TravelStore {
     private const val FILE = "nowbar_travel"
 
     fun latest(context: Context): Fix? = read(context, "latest")
-    fun previous(context: Context): Fix? = read(context, "previous")
 
-    fun record(context: Context, fix: Fix): Fix? {
-        val p = context.prefs(FILE)
-        val old = latest(context)
-        p.edit {
-            old?.let { write(this, "previous", it) }
-            write(this, "latest", fix)
-        }
-        return old
+    fun record(context: Context, fix: Fix): Fix {
+        val best = TravelRules.better(latest(context), fix)
+        context.prefs(FILE).edit { write(this, "latest", best) }
+        return best
     }
 
     fun backupIntervalMin(context: Context): Long = context.prefs(FILE).getLong("interval", 0L)
@@ -126,6 +135,7 @@ object TravelStore {
             Double.fromBits(p.getLong("$k.lat", 0)),
             Double.fromBits(p.getLong("$k.lon", 0)),
             p.getLong("$k.t", 0),
+            p.getFloat("$k.acc", Fix.UNKNOWN_ACCURACY_M.toFloat()).toDouble(),
         )
     }
 
@@ -133,5 +143,6 @@ object TravelStore {
         e.putLong("$k.lat", f.lat.toRawBits())
         e.putLong("$k.lon", f.lon.toRawBits())
         e.putLong("$k.t", f.timeMs)
+        e.putFloat("$k.acc", f.accuracyM.toFloat())
     }
 }

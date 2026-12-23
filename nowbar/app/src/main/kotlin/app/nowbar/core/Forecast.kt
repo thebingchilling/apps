@@ -1,5 +1,6 @@
 package app.nowbar.core
 
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class WeatherPoint(val epochSec: Long, val tempC: Double, val code: Int, val isDay: Boolean)
@@ -46,8 +47,10 @@ object ForecastResolver {
         val point = if (nowMs - current.epochSec * 1000 < CURRENT_VALID_MS) {
             current
         } else {
-            forecast.hourly.lastOrNull { it.epochSec * 1000 <= nowMs } ?: current
+            forecast.hourly.minByOrNull { abs(it.epochSec * 1000 - nowMs) } ?: current
         }
+        val temps = listOf(current) + forecast.hourly.filter { it.epochSec > current.epochSec }
+        val tempC = tempAt(temps, nowMs / 1000) ?: current.tempC
 
         val lastPointSec = forecast.hourly.lastOrNull()?.epochSec ?: current.epochSec
         val windowEndMs = lastPointSec * 1000 + HOUR_MS
@@ -61,7 +64,14 @@ object ForecastResolver {
             age > STALE_AFTER_MS -> Quality.STALE
             else -> Quality.FRESH
         }
-        return Reading(point.tempC, point.code, point.isDay, quality)
+        return Reading(tempC, point.code, point.isDay, quality)
+    }
+
+    fun tempAt(points: List<WeatherPoint>, epochSec: Long): Double? {
+        val before = points.lastOrNull { it.epochSec <= epochSec } ?: return points.firstOrNull()?.tempC
+        val after = points.firstOrNull { it.epochSec > epochSec } ?: return before.tempC
+        val share = (epochSec - before.epochSec).toDouble() / (after.epochSec - before.epochSec)
+        return before.tempC + (after.tempC - before.tempC) * share
     }
 
     fun convert(tempC: Double, unit: TempUnit): Int = when (unit) {

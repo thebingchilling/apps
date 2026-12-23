@@ -20,21 +20,41 @@ class TravelRulesTest {
         assertTrue(TravelRules.shouldRefresh(leeds, bradford))
     }
 
-    @Test fun `moving needs two far-apart fixes within the hour`() {
-        val now = 10_000_000L
-        val a = Fix(leeds.lat, leeds.lon, now - 20 * 60_000)
-        val b = Fix(bradford.lat, bradford.lon, now - 5 * 60_000)
-        assertTrue(TravelRules.isMoving(a, b, now))
-        assertFalse(TravelRules.isMoving(a, b.copy(lat = nearby.lat, lon = nearby.lon), now))
-        assertFalse(TravelRules.isMoving(a, b, now + 2 * 60 * 60_000))
-        assertFalse(TravelRules.isMoving(null, b, now))
+    @Test fun `rename after 500 m`() {
+        assertTrue(TravelRules.shouldRename(null, leeds))
+        assertFalse(TravelRules.shouldRename(leeds, LatLon(53.7995, -1.5479))) // ~330 m
+        assertTrue(TravelRules.shouldRename(leeds, nearby))
+    }
+
+    @Test fun `older fix never replaces a newer one`() {
+        val now = Fix(leeds.lat, leeds.lon, 10_000_000, 50.0)
+        val older = Fix(bradford.lat, bradford.lon, 9_000_000, 10.0)
+        assertEquals(now, TravelRules.better(now, older))
+        assertEquals(older, TravelRules.better(null, older))
+    }
+
+    @Test fun `vague fix only wins if we moved or the precise one is old`() {
+        val precise = Fix(leeds.lat, leeds.lon, 0, 50.0)
+        val vague = Fix(nearby.lat, nearby.lon, 10 * 60_000, 2_000.0)
+        assertEquals(precise, TravelRules.better(precise, vague))
+        val later = vague.copy(timeMs = TravelRules.KEEP_BETTER_FIX_MS)
+        assertEquals(later, TravelRules.better(precise, later))
+        val away = vague.copy(lat = bradford.lat, lon = bradford.lon)
+        assertEquals(away, TravelRules.better(precise, away))
+    }
+
+    @Test fun `reuses only recent fixes and not vague ones once precise is allowed`() {
+        val vague = Fix(leeds.lat, leeds.lon, 0, 2_000.0)
+        assertTrue(TravelRules.canReuse(vague, 60_000, precise = false))
+        assertFalse(TravelRules.canReuse(vague, 60_000, precise = true))
+        assertTrue(TravelRules.canReuse(vague.copy(accuracyM = 30.0), 60_000, precise = true))
+        assertFalse(TravelRules.canReuse(vague.copy(accuracyM = 30.0), TravelRules.REUSE_FIX_MS, precise = true))
     }
 
     @Test fun `backup interval adapts`() {
-        assertEquals(30L, TravelRules.backupIntervalMinutes(moving = true, hourOfDay = 14, batterySaver = false))
-        assertEquals(60L, TravelRules.backupIntervalMinutes(moving = false, hourOfDay = 14, batterySaver = false))
-        assertEquals(120L, TravelRules.backupIntervalMinutes(moving = true, hourOfDay = 3, batterySaver = false))
-        assertEquals(120L, TravelRules.backupIntervalMinutes(moving = true, hourOfDay = 14, batterySaver = true))
+        assertEquals(30L, TravelRules.backupIntervalMinutes(hourOfDay = 14, batterySaver = false))
+        assertEquals(120L, TravelRules.backupIntervalMinutes(hourOfDay = 3, batterySaver = false))
+        assertEquals(120L, TravelRules.backupIntervalMinutes(hourOfDay = 14, batterySaver = true))
     }
 
     @Test fun `grid cells are about 5 km`() {

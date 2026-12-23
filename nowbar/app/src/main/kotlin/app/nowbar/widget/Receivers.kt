@@ -6,7 +6,6 @@ import android.content.Intent
 import android.location.Location
 import android.location.LocationManager
 import androidx.core.content.IntentCompat
-import app.nowbar.core.Fix
 import app.nowbar.core.TravelRules
 import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationTracker
@@ -18,13 +17,15 @@ import com.google.android.gms.location.LocationResult
 class LocationUpdateReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val loc = extract(intent) ?: return
-        val fix = Fix(loc.latitude, loc.longitude, System.currentTimeMillis())
-        TravelStore.record(context, fix)
+        val fix = TravelStore.record(context, LocationTracker.toFix(loc))
         val weatherPoint = ForecastCache.load(context, WidgetSettings.DEVICE_KEY)?.point
         if (TravelRules.shouldRefresh(weatherPoint, fix.point)) {
             Scheduler.refreshNow(context, "moved")
         } else {
             WidgetUpdater.updateAll(context) // the "≈ far away" check may have changed
+            if (TravelRules.shouldRename(ForecastCache.devicePlace(context)?.first, fix.point)) {
+                Scheduler.renamePlace(context)
+            }
         }
     }
 

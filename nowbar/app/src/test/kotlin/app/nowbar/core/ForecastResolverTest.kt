@@ -15,14 +15,28 @@ class ForecastResolverTest {
     )
 
     @Test fun `fresh just after fetch`() {
-        val r = ForecastResolver.resolve(forecast(), t0 + 10 * 60_000, LatLon(53.8, -1.55))
+        val r = ForecastResolver.resolve(forecast(), t0, LatLon(53.8, -1.55))
         assertEquals(Quality.FRESH, r.quality)
         assertEquals(7.0, r.tempC!!, 0.0)
     }
 
-    @Test fun `hourly forecast takes over after 45 minutes`() {
-        val r = ForecastResolver.resolve(forecast(), t0 + 3 * h + 5 * 60_000, null)
-        assertEquals(10.0, r.tempC!!, 0.0)
+    @Test fun `temperature moves between the hours`() {
+        val r = ForecastResolver.resolve(forecast(), t0 + 3 * h + h / 2, null)
+        assertEquals(10.5, r.tempC!!, 0.001)
+        assertEquals(7.25, ForecastResolver.resolve(forecast(), t0 + h / 4, null).tempC!!, 0.001)
+    }
+
+    @Test fun `past hours don't override the current reading`() {
+        val f = forecast()
+        val past = (-2..-1).map { WeatherPoint(t0 / 1000 + it * 3600, 30.0, 0, true) }
+        assertEquals(7.0, ForecastResolver.resolve(f.copy(hourly = past + f.hourly), t0, null).tempC!!, 0.0)
+    }
+
+    @Test fun `icon follows the nearest hour after 45 minutes`() {
+        val f = forecast().let { it.copy(hourly = it.hourly.mapIndexed { i, p -> p.copy(code = i) }) }
+        assertEquals(3, ForecastResolver.resolve(f, t0 + 40 * 60_000, null).code)
+        assertEquals(1, ForecastResolver.resolve(f, t0 + 50 * 60_000, null).code)
+        assertEquals(2, ForecastResolver.resolve(f, t0 + 2 * h - 1, null).code)
     }
 
     @Test fun `stale after two hours`() {

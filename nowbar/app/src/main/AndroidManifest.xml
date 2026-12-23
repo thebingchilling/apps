@@ -2,7 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Approximate (network) location is enough for weather; never GPS. -->
+    <!-- Precise names the right suburb; approximate alone still works, with the city only. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- So the widget can follow you while you travel. Optional: fixed-place mode needs none. -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />

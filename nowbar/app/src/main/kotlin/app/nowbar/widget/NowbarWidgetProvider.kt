@@ -4,6 +4,7 @@ import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProvider
 import android.content.Context
 import android.os.Bundle
+import app.nowbar.core.TravelRules
 import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationTracker
 import app.nowbar.data.SettingsStore
@@ -16,8 +17,8 @@ class NowbarWidgetProvider : AppWidgetProvider() {
         Scheduler.ensureBackup(context)
         // Only when the backup timer has clearly been missed, e.g. the app was put to sleep.
         val oldest = ForecastCache.load(context, SettingsStore.load(context).locationKey)?.fetchedAtMs
-        val intervalMin = TravelStore.backupIntervalMin(context).takeIf { it > 0 } ?: 60L
-        val limitMs = (intervalMin + 30) * 60_000L
+        val intervalMin = TravelStore.backupIntervalMin(context).takeIf { it > 0 } ?: TravelRules.INTERVAL_DAY_MIN
+        val limitMs = (intervalMin + 10) * 60_000L
         if (oldest == null || System.currentTimeMillis() - oldest > limitMs) {
             Scheduler.refreshNow(context, "watchdog")
         }

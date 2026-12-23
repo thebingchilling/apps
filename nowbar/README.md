@@ -28,7 +28,8 @@ There is no app to open and no launcher icon. You only see the widget and its se
 ## Using it
 
 1. Long-press the home screen → **Widgets** → **Nowbar**, and drop it in. It defaults to 4×1.
-2. The settings open. Allow location (approximate is enough). To have the widget follow you
+2. The settings open. Allow **precise** location (with approximate, only the city is
+   named). To have the widget follow you
    while you travel, choose **Allow all the time**.
 3. To change settings later, **long-press the widget → Settings** (or the launcher's widget
    settings). Nothing else opens them. Both widgets share one settings screen: the time, date,
@@ -40,13 +41,18 @@ refresh waits for the network and no spinner shows). With TalkBack on, one activ
 weather is enough.
 
 Where the data comes from:
-- **Location:** Android's network location (cell towers and Wi-Fi, never GPS), through Google
-  Play services' fused provider at low-power priority; without Play services, Android's own
-  network and passive providers. Rounded to about 1 km before it leaves the phone.
-- **Place name:** Android's built-in `Geocoder`, on the phone.
+- **Location:** Android's cell and Wi-Fi location, through Google Play services' fused provider at
+  balanced priority; without Play services, Android's own network and passive providers. Only a
+  double tap on the weather may use GPS, for up to 20 seconds.
+- **Place name:** Android's built-in `Geocoder`.
 - **Weather:** [Open-Meteo](https://open-meteo.com), a free forecast API with no account or key.
   One small request fetches the next 12 hours; the widget then steps through them hourly.
-  Fixed places are found with Open-Meteo's geocoding search.
+  The position sent is rounded to about 100 m. Fixed places are found with Open-Meteo's geocoding search.
+
+- **Station correction:** the latest report from the nearest airport within 25 km, from the US
+  [Aviation Weather Center](https://aviationweather.gov) (worldwide, no account or key), shifts the
+  forecast temperature by how far off it is there. It is only asked for a box of 0.1° steps around
+  you. No usable station means the plain forecast. The icon always comes from the forecast.
 
 It comes in 4×1 and can be stretched sideways (5×1 and wider), never taller. The text scales
 with the size, and the least important parts drop out first when space runs short.
@@ -74,13 +80,14 @@ Kept small on purpose: no reminders, dates, sorting, multiple lists per widget o
 
 - The clocks cost nothing. Time, date, seconds and home time are `TextClock`s that the
   launcher ticks.
-- Location is network-only (cell and Wi-Fi), never GPS, at low-power priority. It also uses
-  fixes other apps already asked for.
+- Background location is cell and Wi-Fi only, checked about every 15 minutes. It also uses fixes other
+  apps already asked for.
+- The place name updates when you've moved 500 m, without downloading the weather.
 - Weather refreshes when you've moved 5 km, when the timezone changes (you've landed
-  somewhere), and on a backup timer: 30 min while moving, 60 min still, 120 min overnight or in
+  somewhere), and on a backup timer: 30 min by day, 120 min overnight or in
   Battery Saver.
-- Each refresh downloads the next 12 hours (about 2 KB), so the temperature keeps updating hourly
-  offline. Markers: `7°·` means over 2 h old, `≈7°` is an estimate (forecast ran out or you're far away),
+- Each refresh downloads the next 12 hours (about 2 KB), so the temperature keeps updating
+  offline, blended between the hours. Markers: `7°·` means over 2 h old, `≈7°` is an estimate (forecast ran out or you're far away),
   `--°` means no usable data.
 - On Samsung, if settings shows "Background refresh may be delayed", set the app's battery to
   **Unrestricted**.

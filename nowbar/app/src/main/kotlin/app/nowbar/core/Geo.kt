@@ -9,8 +9,17 @@ import kotlin.math.sqrt
 
 data class LatLon(val lat: Double, val lon: Double)
 
-data class Fix(val lat: Double, val lon: Double, val timeMs: Long) {
+data class Fix(
+    val lat: Double,
+    val lon: Double,
+    val timeMs: Long,
+    val accuracyM: Double = UNKNOWN_ACCURACY_M,
+) {
     val point: LatLon get() = LatLon(lat, lon)
+
+    companion object {
+        const val UNKNOWN_ACCURACY_M = 5_000.0
+    }
 }
 
 object Geo {

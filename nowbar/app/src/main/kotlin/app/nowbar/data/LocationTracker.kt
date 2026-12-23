@@ -9,8 +9,10 @@ import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
 import android.os.CancellationSignal
+import android.os.SystemClock
 import androidx.core.content.ContextCompat
 import app.nowbar.core.Fix
+import app.nowbar.core.TravelRules
 import app.nowbar.widget.LocationUpdateReceiver
 import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
@@ -25,12 +27,12 @@ import kotlin.coroutines.resume
 
 object LocationTracker {
     private const val UPDATE_INTERVAL_MS = 15 * 60_000L
-    private const val MIN_DISTANCE_M = 3_000f
-    private const val MAX_DELAY_MS = 30 * 60_000L
-    private const val REUSE_FIX_MS = 10 * 60_000L
+    private const val MIN_DISTANCE_M = 500f
 
     fun hasLocation(context: Context) = granted(context, Manifest.permission.ACCESS_COARSE_LOCATION) ||
-        granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
+        hasPreciseLocation(context)
+
+    fun hasPreciseLocation(context: Context) = granted(context, Manifest.permission.ACCESS_FINE_LOCATION)
 
     fun hasBackgroundLocation(context: Context) =
         granted(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION)
@@ -56,10 +58,9 @@ object LocationTracker {
         val pi = pendingIntent(context)
         runCatching {
             if (hasPlayServices(context)) {
-                val request = LocationRequest.Builder(Priority.PRIORITY_LOW_POWER, UPDATE_INTERVAL_MS)
+                val request = LocationRequest.Builder(Priority.PRIORITY_BALANCED_POWER_ACCURACY, UPDATE_INTERVAL_MS)
                     .setMinUpdateIntervalMillis(UPDATE_INTERVAL_MS / 3)
                     .setMinUpdateDistanceMeters(MIN_DISTANCE_M)
-                    .setMaxUpdateDelayMillis(MAX_DELAY_MS)
                     .build()
                 LocationServices.getFusedLocationProviderClient(context).requestLocationUpdates(request, pi)
             } else {
@@ -81,26 +82,32 @@ object LocationTracker {
     }
 
     @SuppressLint("MissingPermission") // checked by hasLocation()
-    suspend fun currentFix(context: Context, nowMs: Long): Fix? {
+    suspend fun currentFix(context: Context, nowMs: Long, forceNew: Boolean): Fix? {
         val recent = TravelStore.latest(context)
-        if (recent != null && nowMs - recent.timeMs < REUSE_FIX_MS) return recent
+        val precise = hasPreciseLocation(context)
+        if (!forceNew && recent != null && TravelRules.canReuse(recent, nowMs, precise)) return recent
         if (!hasLocation(context)) return recent
 
         val loc: Location? = withTimeoutOrNull(25_000) {
             if (hasPlayServices(context)) {
                 val client = LocationServices.getFusedLocationProviderClient(context)
                 val req = CurrentLocationRequest.Builder()
-                    .setPriority(Priority.PRIORITY_BALANCED_POWER_ACCURACY)
-                    .setMaxUpdateAgeMillis(15 * 60_000L)
+                    .setPriority(
+                        if (forceNew) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY,
+                    )
+                    .setMaxUpdateAgeMillis(if (forceNew) 0L else TravelRules.REUSE_FIX_MS)
                     .setDurationMillis(20_000L)
                     .build()
                 client.getCurrentLocation(req, null).awaitOrNull()
                     ?: client.lastLocation.awaitOrNull()
             } else {
                 val lm = context.getSystemService(LocationManager::class.java)
-                val provider = if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                    LocationManager.NETWORK_PROVIDER
-                } else LocationManager.PASSIVE_PROVIDER
+                val provider = when {
+                    forceNew && precise && lm.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
+                        LocationManager.GPS_PROVIDER
+                    lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER) -> LocationManager.NETWORK_PROVIDER
+                    else -> LocationManager.PASSIVE_PROVIDER
+                }
                 suspendCancellableCoroutine<Location?> { cont ->
                     val signal = CancellationSignal()
                     cont.invokeOnCancellation { signal.cancel() }
@@ -109,9 +116,14 @@ object LocationTracker {
             }
         }
         if (loc == null) return recent
-        val fix = Fix(loc.latitude, loc.longitude, nowMs)
-        TravelStore.record(context, fix)
-        return fix
+        return TravelStore.record(context, toFix(loc))
+    }
+
+    // Cached and batched fixes can be hours old, so date them by when they were measured.
+    fun toFix(loc: Location): Fix {
+        val ageMs = (SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos).coerceAtLeast(0) / 1_000_000
+        val accuracy = if (loc.hasAccuracy()) loc.accuracy.toDouble() else Fix.UNKNOWN_ACCURACY_M
+        return Fix(loc.latitude, loc.longitude, System.currentTimeMillis() - ageMs, accuracy)
     }
 
     private suspend fun <T> Task<T>.awaitOrNull(): T? = suspendCancellableCoroutine { cont ->

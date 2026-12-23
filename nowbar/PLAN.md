@@ -7,8 +7,8 @@ The design decisions behind the widget. The [README](README.md) covers building 
 - **Minimal:** a widget and its settings, nothing else. No launcher icon, no app screen.
   Settings open from the widget's long-press menu.
 - **Readable at a glance:** a clear visual hierarchy, transparent on the wallpaper.
-- **Cheap:** the clocks never wake the app. Weather follows you while travelling without GPS
-  or polling.
+- **Cheap:** the clocks never wake the app. Weather follows you while travelling without
+  background GPS or polling.
 
 ## Layout
 
@@ -112,17 +112,25 @@ makes parts drop sooner rather than overflow.
 |---|---|---|
 | Time, date, seconds, home time | `TextClock`, ticked by the launcher; follows timezone changes | none |
 | Hourly temperature | `updatePeriodMillis` = 1 h redraws from the cached 12 h forecast | no network |
-| Moved ≥ 5 km | low-power location updates (fused `PRIORITY_LOW_POWER`, ≥ 3 km, ≥ 15 min, batched, to a `PendingIntent`) trigger a refresh | free (fix already arrived) |
+| Moved ≥ 5 km | balanced location updates (fused `PRIORITY_BALANCED_POWER_ACCURACY`, ≥ 500 m, ~15 min, to a `PendingIntent`) trigger a refresh | low |
+| Moved ≥ 500 m | the same updates trigger a new place name only | one geocoder lookup |
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
-| Backup | periodic WorkManager: 30 min moving, 60 still, 120 overnight or Battery Saver | low |
-| Double-tap weather | fresh location, then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
+| Backup | periodic WorkManager: 30 min by day, 120 overnight or Battery Saver | low |
+| Double-tap weather | new high-accuracy location (up to 20 s, may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
 
-- One wake-up does location, then place name (cached per ~1 km cell, newest 200 kept), then weather (one ~2 KB
-  request), then redraw.
-- No GPS, foreground service, exact alarms or polling.
+- One wake-up does location, then place name (cached per ~100 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
+  request per place), then redraw.
+- No background GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
-- "Moving" means the last two fixes are more than 2 km apart and the latest is under 1 h old.
+- Fixes are dated by when they were measured. An older fix never replaces a newer one, and a vague one
+  (over 1 km) doesn't replace a precise one under 30 min old unless it shows you've moved.
+- A fix vaguer than 1 km names only the city, since it can't tell suburbs apart.
+- Station correction: 75% of the forecast's error at the nearest station, falling with distance, gone
+  after 3 h. Stations over 25 km away, 150 m higher or lower, or with a report over 90 min old are
+  ignored. On 848 station pairs (US, UK, Germany and Japan, over 18 h in December 2026), each predicted from its neighbour, mean
+  error fell from 0.87 to 0.75 °C, and from 0.93 to 0.64 °C within 10 km. Taking the icon from the
+  station wasn't clearly better than the forecast (134 against 129 right of 154), so it isn't done.
 - Temperature display: `7°` fresh, `7°·` over 2 h old, `≈7°` estimated (forecast window over, or
   over 25 km from where it was fetched), `--°` estimated for over 6 h or anything over 12 h.
 
@@ -151,7 +159,8 @@ over from the first one found). Opened from a to-do widget, it adds that list's 
 
 ## Privacy
 
-- Location is approximate (coarse) and rounded to ~1 km (2 decimals) before going to Open-Meteo.
+- Location is rounded to ~100 m (3 decimals) before going to Open-Meteo, so the ground height is right.
+  The Aviation Weather Center gets only a box around you, in 0.1° steps.
 - Nothing is backed up or transferred to another device (`allowBackup=false` plus data-extraction
   rules that exclude everything).
 - Settings only open for this app's own widget ids.
