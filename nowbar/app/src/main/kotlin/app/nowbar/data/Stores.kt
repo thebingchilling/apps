@@ -6,6 +6,7 @@ import androidx.core.content.edit
 import app.nowbar.core.Fix
 import app.nowbar.core.Forecast
 import app.nowbar.core.LatLon
+import app.nowbar.core.PlaceName
 import app.nowbar.core.TravelRules
 import app.nowbar.core.WeatherPoint
 import org.json.JSONArray
@@ -62,7 +63,7 @@ object ForecastCache {
     fun placeName(context: Context, gridKey: String): String? =
         context.prefs(FILE).getString("p.$gridKey", null)
 
-    // Names are cached per ~100 m cell, so a traveller would grow this file without end: keep the newest.
+    // Names are cached per ~30 m cell, so a traveller would grow this file without end: keep the newest.
     fun savePlaceName(context: Context, gridKey: String, name: String) {
         val prefs = context.prefs(FILE)
         val stored = prefs.getString(PLACE_ORDER, null)

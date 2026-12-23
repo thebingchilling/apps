@@ -20,9 +20,9 @@ class TravelRulesTest {
         assertTrue(TravelRules.shouldRefresh(leeds, bradford))
     }
 
-    @Test fun `rename after 500 m`() {
+    @Test fun `rename after 150 m`() {
         assertTrue(TravelRules.shouldRename(null, leeds))
-        assertFalse(TravelRules.shouldRename(leeds, LatLon(53.7995, -1.5479))) // ~330 m
+        assertFalse(TravelRules.shouldRename(leeds, LatLon(53.7975, -1.5479))) // ~110 m
         assertTrue(TravelRules.shouldRename(leeds, nearby))
     }
 
@@ -41,6 +41,15 @@ class TravelRulesTest {
         assertEquals(later, TravelRules.better(precise, later))
         val away = vague.copy(lat = bradford.lat, lon = bradford.lon)
         assertEquals(away, TravelRules.better(precise, away))
+    }
+
+    @Test fun `suburb-level fix doesn't drop a recent street-level one`() {
+        val street = Fix(leeds.lat, leeds.lon, 0, 30.0)
+        val suburb = Fix(leeds.lat + 0.003, leeds.lon, 60_000, 600.0) // ~330 m
+        assertEquals(street, TravelRules.better(street, suburb))
+        assertEquals(PlaceDetail.STREET, TravelRules.detail(street))
+        assertEquals(PlaceDetail.SUBURB, TravelRules.detail(suburb))
+        assertEquals(PlaceDetail.CITY, TravelRules.detail(suburb.copy(accuracyM = 2_000.0)))
     }
 
     @Test fun `reuses only recent fixes and not vague ones once precise is allowed`() {

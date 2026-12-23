@@ -3,6 +3,7 @@ package app.nowbar.data
 import app.nowbar.core.Forecast
 import app.nowbar.core.LatLon
 import app.nowbar.core.ModelSeries
+import app.nowbar.core.PlaceName
 import app.nowbar.core.StationCorrection
 import app.nowbar.core.StationReport
 import app.nowbar.core.WeatherPoint

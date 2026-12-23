@@ -6,12 +6,12 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import app.nowbar.core.Fix
 import app.nowbar.core.LatLon
+import app.nowbar.core.PlaceName
 import app.nowbar.core.TravelRules
 import app.nowbar.data.ForecastCache
 import app.nowbar.data.LocationMode
 import app.nowbar.data.LocationTracker
 import app.nowbar.data.OpenMeteo
-import app.nowbar.data.PlaceName
 import app.nowbar.data.PlaceNamer
 import app.nowbar.data.SettingsStore
 import app.nowbar.data.Stations

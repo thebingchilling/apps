@@ -1,5 +1,6 @@
 package app.nowbar.data
 
+import app.nowbar.core.PlaceName
 import app.nowbar.core.TempUnit
 import app.nowbar.core.TextColorMode
 import org.json.JSONObject

@@ -112,20 +112,23 @@ makes parts drop sooner rather than overflow.
 |---|---|---|
 | Time, date, seconds, home time | `TextClock`, ticked by the launcher; follows timezone changes | none |
 | Hourly temperature | `updatePeriodMillis` = 1 h redraws from the cached 12 h forecast | no network |
-| Moved ≥ 5 km | balanced location updates (fused `PRIORITY_BALANCED_POWER_ACCURACY`, ≥ 500 m, ~15 min, to a `PendingIntent`) trigger a refresh | low |
-| Moved ≥ 500 m | the same updates trigger a new place name only | one geocoder lookup |
+| Moved ≥ 5 km | balanced location updates (fused `PRIORITY_BALANCED_POWER_ACCURACY`, ≥ 150 m, ~15 min, to a `PendingIntent`) trigger a refresh | low |
+| Moved ≥ 150 m | the same updates trigger a new place name only | one geocoder lookup |
 | Timezone changed | `ACTION_TIMEZONE_CHANGED` triggers redraw and refresh | free |
 | Back online | every refresh needs a network connection, so it waits and runs once online | free |
 | Backup | periodic WorkManager: 30 min by day, 120 overnight or Battery Saver | low |
 | Double-tap weather | new high-accuracy location (up to 20 s, may use GPS), then refresh now; a spinner replaces the icon until done (max 60 s, online only) | on demand |
 
-- One wake-up does location, then place name (cached per ~100 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
+- One wake-up does location, then place name (cached per ~30 m cell, newest 200 kept), then nearby station reports, then weather (one ~2 KB
   request per place), then redraw.
 - No background GPS, foreground service, exact alarms or polling.
 - Without Play Services it falls back to `LocationManager`'s passive and network providers.
 - Fixes are dated by when they were measured. An older fix never replaces a newer one, and a vague one
   (over 1 km) doesn't replace a precise one under 30 min old unless it shows you've moved.
-- A fix vaguer than 1 km names only the city, since it can't tell suburbs apart.
+- A fix vaguer than 1 km names only the city, since it can't tell suburbs apart; one vaguer than 100 m
+  never names a street.
+- Where there is no suburb, or it has the city's own name (Melbourne's CBD, and many places outside the
+  UK), the street takes its line. The region shows only when there is neither. No per-country rules.
 - Station correction: 75% of the forecast's error at the nearest station, falling with distance, gone
   after 3 h. Stations over 25 km away, 150 m higher or lower, or with a report over 90 min old are
   ignored. On 848 station pairs (US, UK, Germany and Japan, over 18 h in December 2026), each predicted from its neighbour, mean

@@ -27,7 +27,7 @@ import kotlin.coroutines.resume
 
 object LocationTracker {
     private const val UPDATE_INTERVAL_MS = 15 * 60_000L
-    private const val MIN_DISTANCE_M = 500f
+    private const val MIN_DISTANCE_M = 150f
 
     fun hasLocation(context: Context) = granted(context, Manifest.permission.ACCESS_COARSE_LOCATION) ||
         hasPreciseLocation(context)

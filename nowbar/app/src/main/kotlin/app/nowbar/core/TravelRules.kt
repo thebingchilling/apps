@@ -2,10 +2,11 @@ package app.nowbar.core
 
 object TravelRules {
     const val REFRESH_DISTANCE_M = 5_000.0
-    const val RENAME_DISTANCE_M = 500.0
+    const val RENAME_DISTANCE_M = 150.0
 
     // Past this a fix can't tell suburbs apart; approximate-only permission reports about 2 km.
     const val SUBURB_ACCURACY_M = 1_000.0
+    const val STREET_ACCURACY_M = 100.0
 
     const val REUSE_FIX_MS = 5 * 60_000L
     const val KEEP_BETTER_FIX_MS = 30 * 60_000L
@@ -21,13 +22,19 @@ object TravelRules {
 
     fun knowsSuburb(fix: Fix): Boolean = fix.accuracyM <= SUBURB_ACCURACY_M
 
+    fun detail(fix: Fix): PlaceDetail = when {
+        fix.accuracyM <= STREET_ACCURACY_M -> PlaceDetail.STREET
+        knowsSuburb(fix) -> PlaceDetail.SUBURB
+        else -> PlaceDetail.CITY
+    }
+
     fun canReuse(fix: Fix, nowMs: Long, precise: Boolean): Boolean =
         nowMs - fix.timeMs < REUSE_FIX_MS && (!precise || knowsSuburb(fix))
 
     fun better(old: Fix?, new: Fix): Fix = when {
         old == null -> new
         new.timeMs < old.timeMs -> old
-        !knowsSuburb(new) && knowsSuburb(old) &&
+        detail(new) < detail(old) &&
             new.timeMs - old.timeMs < KEEP_BETTER_FIX_MS &&
             Geo.distanceMeters(old.point, new.point) <= new.accuracyM -> old
         else -> new

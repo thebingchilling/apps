@@ -44,7 +44,8 @@ Where the data comes from:
 - **Location:** Android's cell and Wi-Fi location, through Google Play services' fused provider at
   balanced priority; without Play services, Android's own network and passive providers. Only a
   double tap on the weather may use GPS, for up to 20 seconds.
-- **Place name:** Android's built-in `Geocoder`.
+- **Place name:** Android's built-in `Geocoder`: suburb over city, or street over city where there is
+  no separate suburb ("La Trobe St" / "Melbourne"). The same rule applies in every country.
 - **Weather:** [Open-Meteo](https://open-meteo.com), a free forecast API with no account or key.
   One small request fetches the next 12 hours; the widget then steps through them hourly.
   The position sent is rounded to about 100 m. Fixed places are found with Open-Meteo's geocoding search.
@@ -82,7 +83,7 @@ Kept small on purpose: no reminders, dates, sorting, multiple lists per widget o
   launcher ticks.
 - Background location is cell and Wi-Fi only, checked about every 15 minutes. It also uses fixes other
   apps already asked for.
-- The place name updates when you've moved 500 m, without downloading the weather.
+- The place name updates when you've moved 150 m, without downloading the weather.
 - Weather refreshes when you've moved 5 km, when the timezone changes (you've landed
   somewhere), and on a backup timer: 30 min by day, 120 min overnight or in
   Battery Saver.
