@@ -43,10 +43,11 @@
   const blobs = new Map(), names = new Map(), mk = URL.createObjectURL, rm = URL.revokeObjectURL, click = HTMLAnchorElement.prototype.click;
   URL.createObjectURL = function createObjectURL(o) { const u = mk.call(URL, o); if (o instanceof Blob) blobs.set(u, o); return u; };
   URL.revokeObjectURL = function revokeObjectURL(u) { rm.call(URL, u); setTimeout(() => { blobs.delete(u); names.delete(u); }, 30000); };
-  const named = (a) => { if (a && a.href.startsWith('blob:') && a.hasAttribute('download')) names.set(a.href, a.download); };
+  const bare = (u) => u.split('#')[0]; // Claude adds #save-unasked to some
+  const named = (a) => { if (!a?.download) return; if (a.href.startsWith('blob:')) names.set(bare(a.href), a.download); else post(JS({ t: 'named', url: a.href, name: a.download })); };
   HTMLAnchorElement.prototype.click = function () { named(this); return click.call(this); };
   addEventListener('click', (e) => named(e.composedPath().find((x) => x instanceof HTMLAnchorElement)), true);
-  const giveBlob = async (url) => { try { const b = blobs.get(url) || await (await fetch(url)).blob(), N = 393216; for (let i = 0; i === 0 || i < b.size; i += N) post(JS({ t: 'blob', url, name: names.get(url) || '', mime: b.type, first: i === 0, last: i + N >= b.size, d: b64(new Uint8Array(await b.slice(i, i + N).arrayBuffer())) })); } catch (e) { post(JS({ t: 'blob', url, err: String(e) })); } };
+  const giveBlob = async (url) => { try { const b = blobs.get(bare(url)) || await (await fetch(url)).blob(), N = 393216; for (let i = 0; i === 0 || i < b.size; i += N) post(JS({ t: 'blob', url, name: names.get(bare(url)) || b.name || '', mime: b.type, first: i === 0, last: i + N >= b.size, d: b64(new Uint8Array(await b.slice(i, i + N).arrayBuffer())) })); } catch (e) { post(JS({ t: 'blob', url, err: String(e) })); } };
   const exposed = []; let zoom = 1;
   const electron = { ipcRenderer: ipc,
     contextBridge: { exposeInMainWorld: (k, v) => { exposed.push(k); Object.defineProperty(window, k, { value: bridge(v), enumerable: true, configurable: false, writable: false }); }, exposeInIsolatedWorld() {}, executeInMainWorld: ({ func, args = [] }) => func(...args) },
