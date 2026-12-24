@@ -108,7 +108,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         if (old !== win.box) { old?.removeView(w.web); win.box.addView(w.web) }
         val b = m.getJSONObject("bounds"); val lp = FrameLayout.LayoutParams((b.getDouble("width") * d).toInt(), (b.getDouble("height") * d).toInt()).apply { leftMargin = (b.getDouble("x") * d).toInt(); topMargin = (b.getDouble("y") * d).toInt() }
         // Whole-window views match exactly, so rounding never leaves a hairline gap.
-        if (b.getInt("x") == 0 && Math.abs(b.getInt("width") - win.b.getInt("width")) <= 1) lp.width = -1; if (b.getInt("y") + b.getInt("height") >= win.b.getInt("height") - 1) lp.height = if (b.getInt("y") == 0) -1 else maxOf(0, win.box.height - lp.topMargin).let { if (it == 0) lp.height else it }
+        if (b.getInt("x") == 0 && Math.abs(b.getInt("width") - win.b.getInt("width")) <= 1) lp.width = -1; if (b.getInt("y") + b.getInt("height") >= win.b.getInt("height") - 1) lp.height = -1 // fills what is left below its top margin, also while the keyboard is open
         val was = w.web.layoutParams as? FrameLayout.LayoutParams; if (was == null || was.width != lp.width || was.height != lp.height || was.leftMargin != lp.leftMargin || was.topMargin != lp.topMargin) w.web.layoutParams = lp
         val z = m.optInt("z").toFloat(); if (w.web.translationZ != z) w.web.translationZ = z; val vis = if (m.optBoolean("visible", true)) View.VISIBLE else View.INVISIBLE; if (w.web.visibility != vis) w.web.visibility = vis }
     private fun front(b: View) { if (stage.indexOfChild(b) != stage.childCount - 1) b.bringToFront() }
