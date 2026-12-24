@@ -39,26 +39,22 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     fun online() = wcs.values.filter { it.offline }.forEach { it.offline = false; it.failed = false; it.web.reload() }
     /** Android may end the process any time after this, so put sign-in cookies on disk now. */
     fun saveState() { wcs.values.map { it.partition }.toSet().plus("").forEach { jar(it).flush() } }
-    private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && Regex("^/(login|logout).*").matches(u.path.orEmpty())) shot.delete(); // never show a signed-out person's chats
-         if ("incognito" in url.lowercase()) return // leaves no trace, also not here
+    private fun remember(url: String) { val u = Uri.parse(url); if ("incognito" in url.lowercase()) return // leaves no trace, also not here
         if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
     /** The slash matters: claude.ai.example.com is someone else. */
     private fun ours(u: String) = u == "https://claude.ai" || u.startsWith("https://claude.ai/")
     private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && ours(it.url) }
-    /** A picture of the last screen, shown while Claude starts. Kept in this app's private storage. */
-    val shot = java.io.File(app.filesDir, "shot.webp")
-    /** What a picture taken now would show, or null if this is no moment for one. Compare with next(). */
-    fun showing(): String? { val u = claude()?.url ?: return null; if ("incognito" in u.lowercase()) return null; val page = prefs.getString("page", null); return if (dialogs.any { it.isShowing } || keyboard() || wins.values.any { !it.main && it.shown }) null else if (u == page) page else if (page == null && Uri.parse(u).path.orEmpty() in setOf("", "/", "/new")) "home" else null }
     /** An open incognito chat exists nowhere else, so stopping would lose it. */
     fun fleeting() = wcs.values.any { it.partition.isEmpty() && "incognito" in it.url.lowercase() }
-    fun next() = page() ?: "home"
-    /** Calls back once claude.ai can be used, not when its own placeholder appears. */
-    fun settled(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 8000
-        fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(); w.web.evaluateJavascript("!!document.querySelector('textarea,[contenteditable=true],input:not([type=hidden])')") { r -> ui.postDelayed({ if (r == "true") then() else look() }, 120) } }
+    /** Calls back once claude.ai has stopped filling in, so that nothing moves under the user's finger afterwards. */
+    fun settled(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 8000; var before = ""; var since = 0L
+        fun look() { val w = claude(); val now = android.os.SystemClock.uptimeMillis(); if (w == null || w.offline || now > end) return then(); w.web.evaluateJavascript(FILLED) { r -> val on = r != null && r.startsWith("\"1 "); if (!on) since = 0 else if (since == 0L) since = now
+            // A reply that is still being written never holds still, so do not wait for that.
+            if (on && (r == before || now - since > 4000)) ui.postDelayed(then, 60) else { before = r.orEmpty(); ui.postDelayed(::look, 200) } } }
         look() }
     private fun page() = prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L }
-    /** On a full start, Claude opens its home page. Go to the page that was open last instead. */
-    private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return page() ?: url }
+    /** On a full start, Claude opens a home page. Go to the page that was open last instead. */
+    private fun resume(url: String): String { if (restored || !Resume.isHome(url)) return url; restored = true; return Resume.at(url, page()) }
 
     private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; var named: Pair<String, String>? = null; var zoom = 1.0; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
@@ -183,6 +179,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
+        "open" -> send(msg("wc.open", "wc" to w.id, "url" to unmap(m.getString("url"))))
         "named" -> w.named = m.getString("url") to m.getString("name")
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
@@ -275,7 +272,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private inner class NewWindow(val w: Wc, val t: WebView) : Passing({}) { private val got = java.util.concurrent.atomic.AtomicBoolean(); private var over = false
         init { ui.postDelayed(::finish, 30_000) }
         private fun finish() { if (!over) { over = true; t.destroy() } }
-        private fun take(u: String) { if (!u.startsWith("about:") && got.compareAndSet(false, true)) ui.post { send(msg("wc.open", "wc" to w.id, "url" to unmap(u))); finish() } }
+        private fun take(u: String) { if (u.isNotEmpty() && !u.startsWith("about:") && got.compareAndSet(false, true)) ui.post { send(msg("wc.open", "wc" to w.id, "url" to unmap(u))); finish() } }
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { take(r.url.toString()); return true }
         override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse { if (r.isForMainFrame) take(r.url.toString()); return WebResourceResponse("text/plain", "utf-8", ByteArrayInputStream(ByteArray(0))) }
         override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) = take(url)
@@ -287,5 +284,6 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
         val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
         const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any()
+        const val FILLED = "(()=>{const v=(q)=>[...document.querySelectorAll(q)].some((e)=>e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&e.getBoundingClientRect().height>0);return v('textarea,[contenteditable=true],input:not([type=hidden])')?'1 '+(v('[aria-busy=true],.animate-pulse,.cds-skeleton,[data-skeleton]')?performance.now():document.querySelectorAll('*').length+' '+document.body.innerText.length):'0'})()"
         const val REVEAL = "(()=>{const e=document.activeElement;if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)))return;const r=e.getBoundingClientRect();if(r.height<innerHeight&&(r.top<0||r.bottom>innerHeight))e.scrollIntoView({block:'center'})})()" }
 }

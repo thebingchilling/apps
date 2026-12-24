@@ -1,4 +1,17 @@
 (() => {
+  // Without this, Claude's message box types the way it does in Desktop on a computer. It has its own way for phone keyboards.
+  delete window.EditContext;
+  // Some phones, such as those with a pen, report a mouse as well. Here everything is touch: no hovering, fingers only.
+  const real = window.matchMedia, is = (q) => real.call(window, q).matches;
+  if (!is('(pointer:coarse) and (hover:none)') || is('(any-hover:hover)') || is('(any-pointer:fine)')) {
+    const kind = /\(\s*(?:any-)?(pointer|hover)\s*(?::\s*(\w+)\s*)?\)/g, touch = (q) => q.replace(kind, (_, k, v) => ((k === 'pointer' ? !v || v === 'coarse' : v === 'none') ? '(min-width:0px)' : '(min-width:99999px)'));
+    window.matchMedia = function matchMedia(q) { return real.call(window, touch(String(q))); };
+    if (!navigator.maxTouchPoints) Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5, configurable: true });
+    const seen = new WeakSet(), walk = (l) => { for (const r of l) { if (r instanceof CSSMediaRule) { const m = r.media.mediaText, t = touch(m); if (t !== m) r.media.mediaText = t; } if (r.cssRules?.length) walk(r.cssRules); } };
+    const sheets = () => { for (const s of document.styleSheets) if (!seen.has(s)) try { walk(s.cssRules); seen.add(s); } catch {} };
+    addEventListener('load', (e) => { if (e.target === document || e.target.tagName === 'LINK') sheets(); }, true);
+    addEventListener('DOMContentLoaded', () => { sheets(); new MutationObserver(sheets).observe(document.head, { childList: true }); });
+  }
   // Phone keyboards have no Shift+Enter, and Claude Desktop sends on Enter. So Enter on a phone keyboard starts a new line,
   // and the send button sends. Android gives keys from such a keyboard no `code`; an attached keyboard has one and stays as is.
   let last = '';
@@ -21,6 +34,15 @@
   }, true);
   // Some keyboards send no key at all, only the edit.
   addEventListener('beforeinput', (e) => { if (!e.isTrusted || e.inputType !== 'insertParagraph' || last !== 'Unidentified') return; const t = box(e.target); if (t) line(e, t); }, true);
+  // Claude puts the cursor in the message box whenever a chat opens, which on a phone throws the keyboard up. So the box gets the
+  // cursor, but the keyboard waits for a tap on it. Search and name fields, opened on purpose, are left alone.
+  let tap = null; const quiet = new WeakSet();
+  const near = (e) => { const r = e.getBoundingClientRect(); return tap && !tap.button && tap.x > r.left - 12 && tap.x < r.right + 12 && tap.y > r.top - 12 && tap.y < r.bottom + 12; };
+  const typing = (t) => t instanceof HTMLElement && !t.closest('.xterm') && (t.isContentEditable || t.tagName === 'TEXTAREA');
+  addEventListener('pointerdown', (e) => { if (!e.isTrusted) return; tap = { x: e.clientX, y: e.clientY, button: !!e.target.closest?.('button,a,[role=button],[role=menuitem],[role=option]') };
+    const a = document.activeElement; if (quiet.has(a) && near(a)) { quiet.delete(a); a.removeAttribute('inputmode'); } }, true);
+  addEventListener('focusin', (e) => { const t = e.target; if (!typing(t)) return;
+    if (near(t)) { if (quiet.delete(t)) t.removeAttribute('inputmode'); } else if (!t.hasAttribute('inputmode')) { quiet.add(t); t.setAttribute('inputmode', 'none'); } tap = null; }, true);
   // Claude's terminal scrolls only by wheel, and a swipe there would drag the screen around it. So a swipe becomes wheel turns that
   // keep the text under the finger, and runs on a little after a flick. The terminal counts wheelDelta in steps of 120 for 50 pixels.
   let swipe = null, glide = 0;

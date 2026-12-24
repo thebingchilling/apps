@@ -47,6 +47,10 @@
   const named = (a) => { if (!a?.download) return; if (a.href.startsWith('blob:')) names.set(bare(a.href), a.download); else post(JS({ t: 'named', url: a.href, name: a.download })); };
   HTMLAnchorElement.prototype.click = function () { named(this); return click.call(this); };
   addEventListener('click', (e) => named(e.composedPath().find((x) => x instanceof HTMLAnchorElement)), true);
+  // Links that want a window of their own: Claude decides what opens them, so only the address is needed.
+  const out = (u) => { try { u = new URL(u, document.baseURI); } catch { return false; } if (!/^(https?|mailto):$/.test(u.protocol)) return false; post(JS({ t: 'open', url: u.href })); return true; };
+  const open = window.open; window.open = function (u, t, f) { return u && /\bno(opener|referrer)\b/.test(f || '') && navigator.userActivation?.isActive && out(u) ? null : open.apply(window, arguments); };
+  addEventListener('click', (e) => { const a = e.composedPath().find((x) => x instanceof HTMLAnchorElement); if (e.isTrusted && !e.defaultPrevented && a?.href && a.target === '_blank' && !a.hasAttribute('download') && !a.relList.contains('opener') && out(a.href)) e.preventDefault(); });
   const giveBlob = async (url) => { try { const b = blobs.get(bare(url)) || await (await fetch(url)).blob(), N = 393216; for (let i = 0; i === 0 || i < b.size; i += N) post(JS({ t: 'blob', url, name: names.get(bare(url)) || b.name || '', mime: b.type, first: i === 0, last: i + N >= b.size, d: b64(new Uint8Array(await b.slice(i, i + N).arrayBuffer())) })); } catch (e) { post(JS({ t: 'blob', url, err: String(e) })); } };
   const exposed = []; let zoom = 1;
   const electron = { ipcRenderer: ipc,
