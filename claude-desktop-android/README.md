@@ -6,7 +6,7 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 ## How it works
 | Folder | What it is |
 |---|---|
-| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `touch.js` is the phone layer on top of Claude's own styles, `cache.js` keeps compiled code for faster starts |
+| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts |
 | `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot |
 | `device/` | Scripts that run on the phone: `setup.sh` installs and updates, `start.sh` starts and rolls back |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
@@ -35,7 +35,7 @@ folders need a restart of Claude. Files Claude makes on the page are saved to th
 
 ## On a phone
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
-- Text, rows and buttons are about an eighth larger than on a computer. The phone's text size is followed up to 135%, less on narrow screens. Claude's own zoom setting comes on top.
+- Claude keeps its own look and sizes; only scrollbars are hidden. The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.
 - Swiping scrolls the terminal. Phone keyboards have no Ctrl, Esc or Tab, so stopping a command there needs a keyboard app that does.
 - The back gesture closes the top menu or dialog first, then goes back a page.
 

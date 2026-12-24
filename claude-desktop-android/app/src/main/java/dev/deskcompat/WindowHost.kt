@@ -89,12 +89,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun dark() = when (theme) { "dark" -> true; "light" -> false; else -> a.resources.configuration.uiMode and 48 == 32 }
     @Suppress("DEPRECATION") private fun paint(w: Wc) = paint(w.web)
     @Suppress("DEPRECATION") private fun paint(v: WebView) { if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) { WebSettingsCompat.setForceDark(v.settings, if (dark()) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) } }
-    fun configured() { wcs.values.forEach { paint(it); size(it) }; claude()?.web?.evaluateJavascript("window.__cdaTint?.()", null); wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
-    /** Claude's whole interface is built on the page's base text size. A computer's 16 is small for a finger, so rows, buttons and
-     *  text all grow together here, along with the phone's own text size and Claude's zoom. */
-    private fun size(w: Wc, v: WebView = w.web) { val c = a.resources.configuration; val wide = c.smallestScreenWidthDp; val base = if (wide in 340..599) 18f else 17f
-        val text = (base * c.fontScale.coerceIn(0.85f, 1.35f)).coerceAtMost(maxOf(base, wide / 18f)) // larger than this leaves too few words on a line
-        v.settings.textZoom = 100; v.settings.defaultFontSize = Math.round(text * w.zoom.toFloat()).coerceIn(9, 40) }
+    fun configured() { wcs.values.forEach { paint(it); size(it) }; wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
+    /** The phone's text size counts up to 130%: Claude's rows and buttons have fixed heights that cut off anything larger. */
+    private fun size(w: Wc, v: WebView = w.web) { v.settings.textZoom = (100 * w.zoom * a.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)).toInt() }
     private var told = ""
     fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
     fun clear() { cool(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
@@ -186,7 +183,6 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
-        "tint" -> runCatching { if (ours(w.url)) { prefs.edit().putInt("tint", Color.rgb(m.getInt("r"), m.getInt("g"), m.getInt("b"))).putInt("tintFor", a.resources.configuration.uiMode and 48).apply(); act?.tint() } }
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
         "ipc" -> if (origin(m.optString("href")) == source.toString()) { if (w.proxy == null) w.proxy = proxy; send(m.put("wc", w.id).put("url", unmap(m.getString("href")))) }

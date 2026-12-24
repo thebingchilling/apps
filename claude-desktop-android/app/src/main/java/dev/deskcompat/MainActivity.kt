@@ -28,7 +28,7 @@ class MainActivity : Activity(), Engine.Ui {
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(p, p, p, p); setBackgroundColor(getColor(R.color.bg)); isClickable = true }
         fun text(size: Float, t: String) = TextView(this).apply { textSize = size; text = t; setTextColor(getColor(R.color.fg)); gravity = Gravity.CENTER; setPadding(0, p / 4, 0, p / 4) }
         spin = ProgressBar(this).apply { visibility = View.GONE }; status = text(20f, "Claude Desktop on Android"); detail = text(14f, "Unofficial. This downloads Claude Desktop from Anthropic and a small Linux system for Claude Code: about 350 MB to download, 500 MB kept on the phone, and 1.5 GB free while setting up. Use Wi-Fi."); go = Button(this).apply { isAllCaps = false }
-        listOf(spin, status, detail, go).forEach { panel.addView(it, LinearLayout.LayoutParams(-2, -2)) }; root.addView(panel); setContentView(root); tint()
+        listOf(spin, status, detail, go).forEach { panel.addView(it, LinearLayout.LayoutParams(-2, -2)) }; root.addView(panel); setContentView(root)
         val old = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         if (old) { status.text = "Update Android System WebView"; detail.text = "Version ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} is too old. Update it in the Play Store, then reopen this app."; go.visibility = View.GONE; return }
         cover = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; setBackgroundColor(getColor(R.color.bg)); visibility = View.GONE; setOnTouchListener { _, _ -> if (engine.isReady) uncover(); true } }; root.addView(cover)
@@ -45,9 +45,6 @@ class MainActivity : Activity(), Engine.Ui {
     private fun shoot() { if (!engine.isReady || cover.visibility == View.VISIBLE || panel.visibility == View.VISIBLE || root.width == 0) return; val key = look() + " " + (host.showing() ?: return); val at = IntArray(2); root.getLocationInWindow(at)
         val b = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
         runCatching { android.view.PixelCopy.request(window, android.graphics.Rect(at[0], at[1], at[0] + root.width, at[1] + root.height), b, { r -> if (r == android.view.PixelCopy.SUCCESS) kotlin.concurrent.thread { runCatching { val t = File(host.shot.path + ".new"); t.outputStream().use { @Suppress("DEPRECATION") b.compress(android.graphics.Bitmap.CompressFormat.WEBP, 80, it) }; t.renameTo(host.shot); getSharedPreferences("app", 0).edit().putString("shot", key).apply() }; b.recycle() } else b.recycle() }, Handler(Looper.getMainLooper())) } }
-    /** Status and navigation bar in the colour of Claude's own page, remembered for the next start. */
-    @Suppress("DEPRECATION") fun tint() { val p = getSharedPreferences("app", 0); val c = if (p.getInt("tintFor", -1) == resources.configuration.uiMode and 48) p.getInt("tint", 0) else getColor(R.color.bg); window.statusBarColor = c; window.navigationBarColor = c; val f = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR or View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
-        window.decorView.systemUiVisibility = if (android.graphics.Color.luminance(c) > 0.5f) window.decorView.systemUiVisibility or f else window.decorView.systemUiVisibility and f.inv() }
     override fun onPause() { super.onPause(); if (::cover.isInitialized) shoot() }
     private fun link(i: Intent?) = i?.data?.takeIf { it.scheme == "claude" }?.toString()
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { engine.openUrl(it) }; extras(i) }
@@ -105,7 +102,7 @@ class MainActivity : Activity(), Engine.Ui {
         show() }
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (panel.visibility == View.VISIBLE || cover.visibility == View.VISIBLE ) moveTaskToBack(true) else host.back { moveTaskToBack(true) } }
-    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (!::cover.isInitialized) return; val bg = getColor(R.color.bg); window.setBackgroundDrawableResource(R.color.bg); panel.setBackgroundColor(bg); cover.setBackgroundColor(bg); if (cover.visibility == View.VISIBLE) cover.setImageBitmap(null); tint(); host.configured() }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (!::cover.isInitialized) return; val bg = getColor(R.color.bg); window.setBackgroundDrawableResource(R.color.bg); panel.setBackgroundColor(bg); cover.setBackgroundColor(bg); if (cover.visibility == View.VISIBLE) cover.setImageBitmap(null); host.configured() }
     override fun onStart() { super.onStart(); here = true; engine.shown(true); if (engine.resting) { standIn(); if (engine.stopped) wake() } }
     override fun onStop() { super.onStop(); here = false; engine.shown(false) }
     override fun onDestroy() { if (engine.ui === this) engine.ui = null; host.detach(this); super.onDestroy() }

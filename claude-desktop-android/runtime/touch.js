@@ -1,13 +1,4 @@
-((post) => {
-  // A phone layer over Claude's own styles: no computer scrollbars (its preload draws 12 pixel wide ones), no grey flash on taps,
-  // and rows and buttons a finger can hit. The overall size comes from Android, as the page's base text size.
-  const css = new CSSStyleSheet(); css.replaceSync(`@media (pointer:coarse){
-    *{scrollbar-width:none!important} html{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
-    .xterm{touch-action:none} .xterm .scrollbar{display:none!important}
-    .cds-root{--cds-h-control:2.25rem!important;--cds-h-control--xs:1.75rem!important;--cds-h-control--sm:2rem!important;--cds-h-control--lg:2.75rem!important}
-    .dframe-root,.df-sidebar-geometry{--df-row-h:2.5rem!important;--df-row-ctl:1.75rem!important}}`);
-  const dress = () => { if (!document.adoptedStyleSheets.includes(css)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, css]; };
-  dress(); for (const e of ['DOMContentLoaded', 'load']) addEventListener(e, dress);
+(() => {
   // Phone keyboards have no Shift+Enter, and Claude Desktop sends on Enter. So Enter on a phone keyboard starts a new line,
   // and the send button sends. Android gives keys from such a keyboard no `code`; an attached keyboard has one and stays as is.
   let last = '';
@@ -50,15 +41,4 @@
     const at = top.contains(document.activeElement) ? document.activeElement : top;
     for (const t of ['keydown', 'keyup']) at.dispatchEvent(new KeyboardEvent(t, { key: 'Escape', code: 'Escape', keyCode: 27, which: 27, bubbles: true, cancelable: true, composed: true }));
     return true; } });
-  // Android's own bars take the page's colour, whichever theme Claude is set to.
-  let tint = '', due, dot; const look = () => {
-    due = 0; if (!document.body) return; dot ||= Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
-    const over = []; for (let e = document.elementFromPoint(innerWidth / 2, 1); e; e = e.parentElement) over.push(e);
-    for (const e of [...over, document.body]) {
-      dot.clearRect(0, 0, 1, 1); dot.fillStyle = getComputedStyle(e).backgroundColor; dot.fillRect(0, 0, 1, 1); const [r, g, b, a] = dot.getImageData(0, 0, 1, 1).data; if (!a) continue;
-      if (a === 255 && tint !== (tint = `${r},${g},${b}`)) post(JSON.stringify({ t: 'tint', r, g, b })); return; } };
-  const soon = () => { due ||= setTimeout(look, 150); };
-  Object.defineProperty(window, '__cdaTint', { value: () => { tint = ''; soon(); } }); // asked for again when the phone changes between light and dark
-  addEventListener('load', soon); addEventListener('DOMContentLoaded', () => { soon(); new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-mode', 'data-theme'] }); });
-  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', soon); addEventListener('popstate', soon); setTimeout(soon, 4000);
-})(typeof port === 'function' ? port : port.postMessage.bind(port));
+})();
