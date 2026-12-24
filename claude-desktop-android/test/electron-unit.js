@@ -38,4 +38,10 @@ module.exports = async () => {
   evalReply = () => 7; assert.equal(await wc.executeJavaScript('const q = 7; q'), 7); assert.equal(code(), 'const q = 7; q');
   // Back and forward follow the page's real history.
   wc.__event({ e: 'inpage', url: 'https://claude.ai/a', at: 0, hist: [{ url: 'https://claude.ai/a', title: '' }, { url: 'https://claude.ai/b', title: '' }] }); assert.equal(wc.canGoForward(), true); assert.equal(wc.canGoBack(), false);
+  // On a phone Claude's main window (never wider than the screen) must still be the main one, or it floats at a fixed height: behind the keyboard and pushed off the top.
+  const window1 = (o) => { out.length = 0; const w = new e.BrowserWindow({ show: false, ...o }); return [w, out.find((m) => m.t === 'win.create')]; }, screen = (width, height) => host.emit('state', { state: { width, height } });
+  for (const w of e.BrowserWindow.getAllWindows()) w.destroy(); screen(412, 870); const [big, bigSent] = window1({ width: 412, height: 800, minWidth: 412 }); assert.equal(bigSent.main, true); assert.deepEqual(big.getBounds(), { x: 0, y: 0, width: 412, height: 870 });
+  const [small, smallSent] = window1({ width: 480, height: 640 }); assert.equal(smallSent.main, false, 'only one window is the main one'); assert.deepEqual(small.getSize(), [412, 870], 'too wide for the screen: it gets all of it');
+  screen(870, 412); assert.deepEqual(small.getSize(), [480, 412], 'turning the phone fits it again'); screen(1280, 800); assert.deepEqual(small.getSize(), [480, 640]); small.destroy();
+  screen(412, 870); const [about, aboutSent] = window1({ width: 300, height: 200, resizable: false }); assert.equal(aboutSent.main, false); assert.deepEqual(about.getSize(), [300, 200]); about.destroy(); big.destroy(); screen(1200, 800);
 };

@@ -6,11 +6,11 @@ const { chromium } = require('playwright');
 const codec = require('../runtime/codec.js');
 const map = (u) => { const m = /^([a-z][a-z0-9+.-]*):\/\/([^/?#]*)(.*)$/i.exec(u); return !m || /^https?$/.test(m[1]) ? u : `https://${m[2] || 'local'}.${m[1]}.cda.invalid${m[3] || '/'}`; };
 const unmap = (u) => { const m = /^https:\/\/(.*)\.([a-z0-9+-]+)\.cda\.invalid(.*)$/.exec(u); return m ? `${m[2]}://${m[1] === 'local' ? '' : m[1]}${m[3]}` : u; };
-module.exports = async (sock, { stub, log = () => {} }) => {
+module.exports = async (sock, { stub, log = () => {}, viewport = { width: 1200, height: 800 }, mobile = false }) => {
   const s = net.connect(sock), views = new Map(), wins = new Map(), fetches = new Map(), asks = new Map(), jar = []; let n = 0;
-  const send = (m) => s.write(JSON.stringify(m) + '\n'); const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, ignoreHTTPSErrors: true, serviceWorkers: 'block' });
+  const send = (m) => s.write(JSON.stringify(m) + '\n'); const browser = await chromium.launch(); const ctx = await browser.newContext({ viewport, hasTouch: mobile, deviceScaleFactor: mobile ? 2 : 1, ignoreHTTPSErrors: true, serviceWorkers: 'block' });
   const mk = async (m) => {
-    const page = await ctx.newPage(), v = { page, cfg: m, doc: 0, exposed: [], errors: [], sync: new Map(), url: '' };
+    const page = await ctx.newPage(); const setUa = async (ua) => { if (ua) await (await ctx.newCDPSession(page)).send('Emulation.setUserAgentOverride', { userAgent: ua }); }; await setUa(m.ua); const v = { page, cfg: m, doc: 0, exposed: [], errors: [], sync: new Map(), url: '' };
     page.on('console', (c) => send({ t: 'wc.event', wc: m.wc, e: 'console', level: c.type(), message: c.text() })); page.on('pageerror', (e) => { v.errors.push(String(e)); send({ t: 'wc.event', wc: m.wc, e: 'console', level: 'error', message: 'uncaught ' + e }); });
     page.on('framenavigated', (f) => { if (f === page.mainFrame() && f.url() !== 'about:blank') { v.url = unmap(f.url()); send({ t: 'wc.event', wc: m.wc, e: 'commit', url: v.url }); } });
     page.on('domcontentloaded', () => send({ t: 'wc.event', wc: m.wc, e: 'dom' })); page.on('load', () => { send({ t: 'wc.event', wc: m.wc, e: 'finish' }); send({ t: 'wc.event', wc: m.wc, e: 'paint' }); });

@@ -58,7 +58,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     /** On a full start, Claude opens its home page. Go to the page that was open last instead. */
     private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return page() ?: url }
 
-    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
+    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; var zoom = 1.0; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
     private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>(); private val asks = ConcurrentHashMap<String, CompletableFuture<String>>()
@@ -70,17 +70,28 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     init {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() { override fun shouldInterceptRequest(r: WebResourceRequest) = if (r.url.path?.endsWith(SYNC) == true) sync(r) else null })
-        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { if (!keyboard()) { wins.filter { it.value.main }.forEach { (id, w) -> resized(id, w) }; state() } } }
+        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { wins.values.forEach(::fit); ui.removeCallbacks(settle); ui.postDelayed(settle, 80); if (keyboard()) ui.postDelayed(::reveal, 200) } }
+        // The space for the keyboard, bars and camera cut-out is already taken off this view. New WebViews would take the keyboard off a second time if they heard of it.
+        stage.setOnApplyWindowInsetsListener { _, i -> if (android.os.Build.VERSION.SDK_INT >= 30) android.view.WindowInsets.CONSUMED else @Suppress("DEPRECATION") i.consumeSystemWindowInsets().consumeStableInsets().consumeDisplayCutout() }
     }
-    /** The keyboard shrinks the page directly. Claude's window code, written for computers, never hears about it. */
-    @Suppress("DEPRECATION") private fun keyboard() = stage.rootWindowInsets?.let { it.systemWindowInsetBottom > it.stableInsetBottom } ?: false
-    private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", (stage.height / d).toInt())
+    /** Sizes pass through odd steps while the phone turns or the keyboard moves; Claude hears only where they end. */
+    private val settle = Runnable { sizes() }
+    private fun sizes() { state(false); wins.filter { it.value.main }.forEach { (id, w) -> resized(id, w) } }
+    /** With little room left, such as sideways, the text box can end up below the edge. Moves nothing that is already in view. */
+    private fun reveal() { if (keyboard()) wcs.values.firstOrNull { it.web.hasFocus() }?.web?.evaluateJavascript(REVEAL, null) }
+    /** How much the keyboard takes. It shrinks the page directly. Claude's window code, written for computers, never hears about it. */
+    @Suppress("DEPRECATION") private fun covered() = stage.rootWindowInsets?.let { (it.systemWindowInsetBottom - it.stableInsetBottom).coerceAtLeast(0) } ?: 0
+    private fun keyboard() = covered() > 0
+    private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", ((stage.height + covered()) / d).toInt())
     private fun resized(id: Int, w: Win) { if (stage.width == 0) return; val n = size(); if (n.toString() == w.sent) return; w.sent = n.toString(); w.b = n; send(msg("win.resized", "win" to id, "bounds" to w.b)) }
     private fun dark() = when (theme) { "dark" -> true; "light" -> false; else -> a.resources.configuration.uiMode and 48 == 32 }
     @Suppress("DEPRECATION") private fun paint(w: Wc) = paint(w.web)
     @Suppress("DEPRECATION") private fun paint(v: WebView) { if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) { WebSettingsCompat.setForceDark(v.settings, if (dark()) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) } }
-    fun configured() { wcs.values.forEach(::paint); state() }
-    fun state() { if (stage.width > 0 && !keyboard()) send(msg("state", "state" to size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32))) }
+    fun configured() { wcs.values.forEach { paint(it); size(it) }; wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
+    /** The phone's text size counts up to 130%: Claude's rows and buttons have fixed heights that cut off anything larger. */
+    private fun size(w: Wc, v: WebView = w.web) { v.settings.textZoom = (100 * w.zoom * a.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)).toInt() }
+    private var told = ""
+    fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
     fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
@@ -109,7 +120,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "wc.css" -> { val k = JSONObject.quote("cda-" + m.getString("key")); w?.web?.evaluateJavascript(if (m.isNull("css")) "document.getElementById($k)?.remove()" else "(()=>{const s=document.createElement('style');s.id=$k;s.textContent=${JSONObject.quote(m.getString("css"))};document.documentElement.append(s)})()", null); re(m, true) }
         "wc.place" -> w?.let { it.place = m; place(it) }
         "wc.go" -> w?.let { it.failed = false; it.web.goBackOrForward(m.getInt("offset")) }; "wc.reload" -> w?.let(::reload); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
-        "wc.zoom" -> w?.web?.settings?.textZoom = (m.getDouble("zoom") * 100).toInt(); "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
+        "wc.zoom" -> w?.let { it.zoom = m.getDouble("zoom"); size(it) }; "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
         "wc.find" -> w?.web?.let { if (m.isNull("text")) it.clearMatches() else it.findAllAsync(m.getString("text")) }
         "wc.edit" -> w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
         "wc.destroy" -> w?.let { wcs.remove(it.id); (it.web.parent as? FrameLayout)?.removeView(it.web); it.web.destroy() }
@@ -143,7 +154,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         val paths = (if (WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO)) CookieManagerCompat.getCookieInfo(j, u).filter { it.substringBefore('=') == name }.mapNotNull { c -> c.split(";").map { it.trim() }.firstOrNull { it.startsWith("Path=", true) }?.substringAfter('=') } else emptyList()) + "/"
         val all = paths.distinct().flatMap { q -> domains.map { "$name=; Path=$q; Max-Age=0$it" + if (u.startsWith("https")) "; Secure" else "" } }; var left = all.size; all.forEach { c -> j.setCookie(u, c) { if (--left == 0) then() } } }
 
-    private fun fit(w: Win) { val sw = stage.width; val sh = stage.height; val lp = FrameLayout.LayoutParams(-1, -1); if (!w.main && sw > 0) { lp.width = minOf((w.b.getInt("width") * d).toInt(), sw); lp.height = minOf((w.b.getInt("height") * d).toInt(), sh); lp.gravity = android.view.Gravity.CENTER }; w.box.layoutParams = lp }
+    private fun fit(w: Win) { val sw = stage.width; val sh = stage.height; val lp = FrameLayout.LayoutParams(-1, -1); if (!w.main && sw > 0) { lp.width = minOf((w.b.getInt("width") * d).toInt(), sw); lp.height = minOf((w.b.getInt("height") * d).toInt(), sh); lp.gravity = android.view.Gravity.CENTER }; val was = w.box.layoutParams; if (was == null || was.width != lp.width || was.height != lp.height) w.box.layoutParams = lp }
     private fun place(w: Wc) { val m = w.place ?: return; val old = w.web.parent as? FrameLayout; val win = if (m.isNull("win")) null else wins[m.getInt("win")]; if (win == null) { old?.removeView(w.web); return }
         if (old !== win.box) { old?.removeView(w.web); win.box.addView(w.web) }
         val b = m.getJSONObject("bounds"); val lp = FrameLayout.LayoutParams((b.getDouble("width") * d).toInt(), (b.getDouble("height") * d).toInt()).apply { leftMargin = (b.getDouble("x") * d).toInt(); topMargin = (b.getDouble("y") * d).toInt() }
@@ -157,9 +168,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun profile(p: String) = if (p.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) null else ProfileStore.getInstance().getOrCreateProfile(p.replace(Regex("[^A-Za-z0-9_-]"), "_").take(40) + "-" + java.util.UUID.nameUUIDFromBytes(p.toByteArray())) // two names must never share a profile
     private fun jar(p: String): CookieManager = profile(p)?.cookieManager ?: CookieManager.getInstance(); private fun store(p: String): WebStorage = profile(p)?.webStorage ?: WebStorage.getInstance()
     private fun build(w: Wc): WebView { val v = WebView(a); profile(w.partition)?.let { WebViewCompat.setProfile(v, it.name) }
-        v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; useWideViewPort = true; loadWithOverviewMode = false; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; javaScriptCanOpenWindowsAutomatically = true; setSupportMultipleWindows(true); setSupportZoom(false); builtInZoomControls = false; // zooming moves the page when a text box gets focus
+        v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; useWideViewPort = false; loadWithOverviewMode = false; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; javaScriptCanOpenWindowsAutomatically = true; setSupportMultipleWindows(true); setSupportZoom(false); builtInZoomControls = false; // zooming moves the page when a text box gets focus
+             // Like Electron: a page is always as wide as its window. Otherwise pages made only for Desktop come out 980 wide.
              mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua }
-        paint(v)
+        paint(v); size(w, v)
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
         if (!w.direct) { WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
@@ -252,5 +264,6 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     companion object {
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
         val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
-        const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any() }
+        const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any()
+        const val REVEAL = "(()=>{const e=document.activeElement;if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)))return;const r=e.getBoundingClientRect();if(r.height<innerHeight&&(r.top<0||r.bottom>innerHeight))e.scrollIntoView({block:'center'})})()" }
 }
