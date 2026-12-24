@@ -18,6 +18,7 @@ module.exports = async () => {
   // Promises from executeJavaScript are awaited, errors arrive, and navigation ends the wait.
   const wc = new e.BrowserWindow({ width: 900 }).webContents; evalReply = () => '$cda:wait'; const code = () => out.filter((m) => m.t === 'wc.eval').at(-1).code, rid = () => +/__cdaEval\((\d+)/.exec(code())[1];
   let p = wc.executeJavaScript('new Promise((r)=>r(5));'); await wait(5); wc.__evalDone({ rid: rid(), v: codec.encode(5) }); assert.equal(await p, 5); p = wc.executeJavaScript('x()'); await wait(5); wc.__evalDone({ rid: rid(), err: 'nope' }); await assert.rejects(p, /nope/); p = wc.executeJavaScript('later()'); await wait(5); wc.__event({ e: 'commit', url: 'https://claude.ai/x' }); await assert.rejects(p, /went away/);
+  p = wc.executeJavaScript('slow()'); await wait(5); let who; e.app.once('render-process-gone', (_e, w, d) => (who = [w, d.reason])); wc.__event({ e: 'gone', reason: 'oom' }); await assert.rejects(p, /crashed/); assert.deepEqual([who[0] === wc, who[1]], [true, 'oom']);
   evalReply = () => 7; assert.equal(await wc.executeJavaScript('const q = 7; q'), 7); assert.equal(code(), 'const q = 7; q');
   // Back and forward follow the page's real history.
   wc.__event({ e: 'inpage', url: 'https://claude.ai/a', at: 0, hist: [{ url: 'https://claude.ai/a', title: '' }, { url: 'https://claude.ai/b', title: '' }] }); assert.equal(wc.canGoForward(), true); assert.equal(wc.canGoBack(), false);

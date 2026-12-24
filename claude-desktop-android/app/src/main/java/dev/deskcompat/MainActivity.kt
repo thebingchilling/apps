@@ -37,7 +37,7 @@ class MainActivity : Activity(), Engine.Ui {
     }
     private fun link(i: Intent?) = i?.data?.takeIf { it.scheme == "claude" }?.toString()
     override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { engine.openUrl(it) }; extras(i) }
-    private fun extras(i: Intent) { i.getStringExtra("notify")?.let { engine.link?.send(msg("notify.click", "id" to it)) }; if (i.getBooleanExtra("options", false)) more() }
+    private fun extras(i: Intent) { if (i.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return; i.getStringExtra("notify")?.let { engine.link?.send(msg("notify.click", "id" to it)) }; if (i.getBooleanExtra("options", false)) more() }
     private fun begin() { go.visibility = View.GONE; spin.visibility = View.VISIBLE; detail.text = ""; hint(); engine.launch(WebSettings.getDefaultUserAgent(this), url); url = null; engine.ui = this; if (engine.settingUp) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
     override fun step(s: String) { status.text = s }
@@ -56,9 +56,9 @@ class MainActivity : Activity(), Engine.Ui {
         sm.requestPinShortcut(android.content.pm.ShortcutInfo.Builder(this, "claude").setShortLabel("Claude").setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(full)).setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).build(), null) }
     private fun buttons(t: String) { go.visibility = View.VISIBLE; go.text = t; go.setOnClickListener { begin() }; go.setOnLongClickListener { more(); true }; hint() }
     private fun hint() { detail.setOnClickListener { more() }; detail.append((if (detail.text.isEmpty()) "" else "\n") + "Tap here for shared folders, the log and the icon") }
-    private fun more() { AlertDialog.Builder(this).setTitle("Phone options").setItems(arrayOf("Shared phone folders", "Restart Claude", "Copy log", "Add Claude to the Home screen")) { _, i -> when (i) {
+    private fun more() { AlertDialog.Builder(this).setTitle("Phone options").setItems(arrayOf("Shared phone folders", "Restart Claude", "Check for updates (about 180 MB)", "Copy log", "Add Claude to the Home screen")) { _, i -> when (i) {
         0 -> { val was = linux.folders; askFolders { if (linux.folders != was && engine.link != null) AlertDialog.Builder(this).setMessage("Claude has to restart to use the new folders. Work in progress stops.").setPositiveButton("Restart now") { _, _ -> restart() }.setNegativeButton("Later", null).show() } }
-        1 -> restart(); 2 -> { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show() }; else -> offerShortcut(true) } }.show() }
+        1 -> restart(); 2 -> { Toast.makeText(this, "Checking for updates", Toast.LENGTH_SHORT).show(); engine.checkForUpdate { Toast.makeText(applicationContext, it, Toast.LENGTH_LONG).show() } }; 3 -> { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show() }; else -> offerShortcut(true) } }.show() }
     private fun restart() { if (engine.link == null) return; show("Restarting Claude", ""); go.visibility = View.GONE; spin.visibility = View.VISIBLE; hint(); engine.restart() }
 
     private fun askFolders(then: () -> Unit) { ask(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (!ok) { linux.folders = emptySet(); then(); return@ask }

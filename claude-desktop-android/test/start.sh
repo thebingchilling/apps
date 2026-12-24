@@ -10,5 +10,5 @@ v 1; is "key and link reach Claude" "$(HEALTHY=1 go claude://x)" "key=secret url
 v 2; HEALTHY=1 KILL=1 go >/dev/null; is "killed after success" "$(cur)" 2; go >/dev/null; is "stays" "$(cur)" 2; is "trial over" "$([ -L "$R/trying" ] || echo done)" done
 v 3; CODE=1 go > "$T/o"; is "says so" "$(grep -c '^ROLLBACK 3' "$T/o")" 1; is "failed version goes back" "$(cur)" 2; is "marked bad" "$([ -e "$R/bad-3" ] && echo yes)" yes
 v 4; for i in 1 2 3; do KILL=1 go >/dev/null; is "try $i" "$(cur)" 4; done; HEALTHY=1 KILL=1 go >/dev/null; is "three silent deaths go back" "$(cur)" 2
-v 5; HEALTHY=1 KILL=1 go >/dev/null; v 6; HEALTHY=1 KILL=1 go >/dev/null; go >/dev/null; is "keeps two versions" "$(ls "$R/versions" | tr '\n' ' ')" "5 6 "
+v 5; HEALTHY=1 KILL=1 go >/dev/null; v 6; HEALTHY=1 KILL=1 go >/dev/null; go >/dev/null; sleep 1; is "keeps two versions" "$(ls "$R/versions" | tr '\n' ' ')" "5 6 "
 echo "start ok: $n checks"

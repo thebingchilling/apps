@@ -123,7 +123,7 @@ module.exports = ({ appPath, pkg, resources }) => {
         case 'focus': this.emit('focus', ev()); break; case 'blur': this.emit('blur', ev()); break;
         case 'paint': this.owner?.__ready(); break;
         case 'console': this.emit('console-message', { level: m.level, message: m.message, lineNumber: m.line || 0, sourceId: m.source || '', frame: f, preventDefault() {}, defaultPrevented: false }); if (process.env.CDA_TRACE) console.error(`[page ${this.id} ${m.level}]`, String(m.message).slice(0, 600)); break;
-        case 'gone': this.emit('render-process-gone', ev(), { reason: m.reason || 'crashed', exitCode: m.code || 1 }); break;
+        case 'gone': { this.#loading = false; this.__dropEvals('the page crashed'); const d = { reason: m.reason || 'crashed', exitCode: m.code || 1 }; this.emit('render-process-gone', ev(), d); app.emit('render-process-gone', ev(), this, d); break; }
       }
     }
     // Asked before the main frame leaves for a new URL; false cancels it.

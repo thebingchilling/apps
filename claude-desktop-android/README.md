@@ -22,7 +22,8 @@ still signed in, on the page that was open. A notification shows only while Clau
 because Android requires one for that. The Home screen icon is read from the package the phone downloaded.
 
 ## Phone options
-Long-press the app icon for shared folders, restarting Claude, copying the log and the Home screen icon. New shared
+Updates of Claude (about 180 MB) are fetched on Wi-Fi only, at most daily, and used at the next start.
+Long-press the app icon for shared folders, restarting Claude, checking for updates, copying the log and the Home screen icon. New shared
 folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
 
 ## Limits

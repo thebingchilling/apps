@@ -29,7 +29,13 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
     fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.toList().forEach { it.dismiss() }; (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
     /** Android may end the process any time after this, so put sign-in cookies on disk now. */
-    fun noticeCookies() = wcs.values.firstOrNull { it.partition.isEmpty() && it.url.startsWith("https://claude.ai") }?.let { ev(it, "cookies") }
+    /** Off screen, a page Android removed stays removed: loading it again would only get it removed again. */
+    private var visible = true
+    fun visible(on: Boolean) { visible = on; if (on) { noticeCookies(); wcs.values.filter { it.gone != null }.forEach(::tellGone) } }
+    /** Claude reloads lost pages itself, with its own pauses. Step in only if it has not. */
+    private fun tellGone(w: Wc) { val r = w.gone ?: return; w.gone = null; ev(w, "gone", "reason" to r); ui.postDelayed({ if (wcs[w.id] === w && w.web.url == null && w.gone == null) reload(w) }, if (w.url.startsWith("https://claude.ai")) 20_000 else 2_000) }
+    private fun reload(w: Wc) { w.failed = false; if (w.web.url == null && w.url.isNotEmpty()) w.web.loadUrl(w.url) else w.web.reload() }
+    private fun noticeCookies() = wcs.values.firstOrNull { it.partition.isEmpty() && it.url.startsWith("https://claude.ai") }?.let { ev(it, "cookies") }
     /** The network is back: reload pages that failed without it. */
     fun online() = wcs.values.filter { it.offline }.forEach { it.offline = false; it.failed = false; it.web.reload() }
     fun saveState() { wcs.values.map { it.partition }.toSet().plus("").forEach { jar(it).flush() } }
@@ -37,7 +43,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     /** On a full start, Claude opens its home page. Go to the page that was open last instead. */
     private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L } ?: url }
 
-    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; val secret = cfg.getString("secret"); val partition = cfg.optString("partition") }
+    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; val secret = cfg.getString("secret"); val partition = cfg.optString("partition") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
     private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>()
@@ -83,10 +89,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "wc.create" -> { val n = Wc(m.getInt("wc"), m); n.web = build(n); wcs[n.id] = n }
         "wc.load" -> w?.let { it.loadId = m.getInt("id"); it.failed = false; if (m.optString("ua").isNotEmpty()) it.web.settings.userAgentString = m.getString("ua"); if (m.optString("url") == "about:blank") { it.web.loadUrl("about:blank") } else if (m.getString("url").startsWith("data:") && m.optString("base").isNotEmpty()) it.web.loadDataWithBaseURL(m.getString("base"), Uri.decode(m.getString("url").substringAfter(',')), "text/html", "utf-8", null) else it.web.loadUrl(resume(map(m.getString("url")))) } ?: re(m, JSONObject().put("error", "ERR_ABORTED"))
         "wc.post" -> w?.let { post(it, m.getJSONObject("m")) }
-        "wc.eval" -> w?.web?.evaluateJavascript(m.getString("code")) { r -> re(m, if (r == null) null else JSONArray("[$r]").get(0)) }
+        "wc.eval" -> w?.web?.evaluateJavascript(m.getString("code")) { r -> re(m, if (r == null) null else JSONArray("[$r]").get(0)) } ?: send(JSONObject().put("re", m.getInt("id")).put("error", "the page was closed"))
         "wc.css" -> { val k = JSONObject.quote("cda-" + m.getString("key")); w?.web?.evaluateJavascript(if (m.isNull("css")) "document.getElementById($k)?.remove()" else "(()=>{const s=document.createElement('style');s.id=$k;s.textContent=${JSONObject.quote(m.getString("css"))};document.documentElement.append(s)})()", null); re(m, true) }
         "wc.place" -> w?.let { it.place = m; place(it) }
-        "wc.go" -> w?.let { it.failed = false; it.web.goBackOrForward(m.getInt("offset")) }; "wc.reload" -> w?.let { it.failed = false; it.web.reload() }; "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
+        "wc.go" -> w?.let { it.failed = false; it.web.goBackOrForward(m.getInt("offset")) }; "wc.reload" -> w?.let(::reload); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
         "wc.zoom" -> w?.web?.settings?.textZoom = (m.getDouble("zoom") * 100).toInt(); "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
         "wc.find" -> w?.web?.let { if (m.isNull("text")) it.clearMatches() else it.findAllAsync(m.getString("text")) }
         "wc.edit" -> w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
@@ -181,9 +187,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (url.startsWith("https://claude.ai")) shown() }
         /** Claude's page is on screen, or would be if there were a network. Either way this version works. */
         private fun shown() { if (healthy) return; healthy = true; if (!w.broken) send(msg("healthy")); onShown() }
-        override fun onPageFinished(v: WebView, url: String) { if (w.offline && url.startsWith("https://claude.ai")) shown(); ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to -2, "desc" to "ERR_FAILED"); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else "ERR_FAILED") })); w.loadId = 0 } }
-        override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) { w.failed = true; if (e.errorCode in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)) w.offline = true } }
-        override fun onRenderProcessGone(v: WebView, x: RenderProcessGoneDetail): Boolean { val u = w.url; (v.parent as? FrameLayout)?.removeView(v); v.destroy(); w.proxy = null; w.web = build(w); place(w); ev(w, "gone", "reason" to if (x.didCrash()) "crashed" else "oom"); if (u.isNotEmpty()) w.web.loadUrl(u); return true }
+        override fun onPageFinished(v: WebView, url: String) { if (w.offline && url.startsWith("https://claude.ai")) shown(); ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to (NET[w.why] ?: -2), "desc" to w.why); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else w.why); if (w.failed) put("code", NET[w.why] ?: -2) })); w.loadId = 0 } }
+        override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) { w.failed = true; w.why = e.description?.toString()?.removePrefix("net::")?.takeIf { it in NET } ?: "ERR_FAILED"; if (e.errorCode in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)) w.offline = true } }
+        override fun onRenderProcessGone(v: WebView, x: RenderProcessGoneDetail): Boolean { (v.parent as? FrameLayout)?.removeView(v); v.destroy(); w.proxy = null; w.web = build(w); place(w); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().put("error", "ERR_FAILED"))); w.loadId = 0 }
+            w.gone = if (x.didCrash()) "crashed" else "oom"; if (visible) tellGone(w); return true }
     }
     private inner class Chrome(val w: Wc) : WebChromeClient() {
         override fun onConsoleMessage(m: ConsoleMessage): Boolean { ev(w, "console", "level" to if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) "error" else "info", "message" to m.message(), "line" to m.lineNumber(), "source" to m.sourceId()); return true }
@@ -220,5 +227,8 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     /** Back: close the top extra window, then go back in the page. False means there was nothing to do. */
     fun back(): Boolean { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return true }; val w = wcs.values.filter { it.place?.optBoolean("visible") == true && it.url.startsWith("https://claude.ai") }.maxByOrNull { it.place!!.optInt("z") } ?: return false; if (!w.web.canGoBack()) return false; w.web.goBack(); return true }
-    companion object { const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any() }
+    companion object {
+        /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
+        val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
+        const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any() }
 }
