@@ -14,6 +14,10 @@
             android:icon="@android:drawable/ic_menu_slideshow"
             android:label="Cast to TV"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <!-- Without this, Android starts this app each time the Quick Settings panel opens. -->
+            <meta-data
+                android:name="android.service.quicksettings.ACTIVE_TILE"
+                android:value="true" />
             <intent-filter>
                 <action android:name="android.service.quicksettings.action.QS_TILE" />
             </intent-filter>

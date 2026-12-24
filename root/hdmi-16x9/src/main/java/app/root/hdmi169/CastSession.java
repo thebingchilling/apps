@@ -58,6 +58,8 @@ final class CastSession implements Runnable {
     private final Listener listener;
     private final Map<Integer, Step> waiting = new HashMap<>();
     private final TsMuxer muxer = new TsMuxer();
+    private final byte[] packet = new byte[12 + TS_PER_RTP * TsMuxer.PACKET];
+    private final DatagramPacket datagram = new DatagramPacket(packet, packet.length);
     private ServerSocket server;
     private Socket socket;
     private OutputStream out;
@@ -266,11 +268,11 @@ final class CastSession implements Runnable {
         if (paused || closed) return;
         byte[] ts = muxer.packetize(data, ptsUs, System.nanoTime() / 1000, key);
         int size = TS_PER_RTP * TsMuxer.PACKET;
-        InetAddress to = socket.getInetAddress();
+        datagram.setAddress(socket.getInetAddress());
+        datagram.setPort(clientPort);
         for (int offset = 0, n = 1; offset < ts.length; offset += size, n++) {
             int length = Math.min(size, ts.length - offset);
             long time = System.nanoTime() / 1000 * 9 / 100;
-            byte[] packet = new byte[12 + length];
             packet[0] = (byte) 0x80;
             packet[1] = (byte) (33 | (offset + length == ts.length ? 0x80 : 0));
             packet[2] = (byte) (sequence >> 8);
@@ -281,7 +283,8 @@ final class CastSession implements Runnable {
             }
             System.arraycopy(ts, offset, packet, 12, length);
             try {
-                rtp.send(new DatagramPacket(packet, packet.length, to, clientPort));
+                datagram.setLength(12 + length);
+                rtp.send(datagram);
                 sendErrors = 0;
             } catch (IOException e) {
                 if (++sendErrors > 500) frame(null, 0, false);

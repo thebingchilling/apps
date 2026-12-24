@@ -29,6 +29,7 @@ import android.view.WindowManager;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -51,6 +52,7 @@ final class TvMode {
     private final Handler main;
     private final ContentResolver settings;
     private final Set<Object> watched = Collections.newSetFromMap(new WeakHashMap<>());
+    private final List<Runnable> listening = new ArrayList<>();
     private boolean connected;
     private Boolean armed;
     private View black;
@@ -61,15 +63,11 @@ final class TvMode {
         this.main = main;
         this.settings = context.getContentResolver();
         restoreTimeout();
-        try {
-            listen();
-        } catch (Throwable t) {
-            note(Log.ERROR, "black screen not started", t);
-        }
         // System UI's own windows don't exist yet if it restarted with the TV connected.
         main.postDelayed(this::recheck, 10_000);
     }
 
+    // Calls, sounds and the lock screen only matter with a TV, so nothing wakes for them without one.
     private void listen() {
         BroadcastReceiver server = new BroadcastReceiver() {
             @Override
@@ -100,19 +98,26 @@ final class TvMode {
         register(state, filter, null);
         try {
             AudioManager audio = context.getSystemService(AudioManager.class);
-            audio.addOnModeChangedListener(main::post, mode -> calls());
-            audio.registerAudioPlaybackCallback(new AudioManager.AudioPlaybackCallback() {
+            AudioManager.OnModeChangedListener mode = m -> calls();
+            audio.addOnModeChangedListener(main::post, mode);
+            listening.add(() -> audio.removeOnModeChangedListener(mode));
+            AudioManager.AudioPlaybackCallback playback = new AudioManager.AudioPlaybackCallback() {
                 @Override
                 public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
                     main.post(TvMode.this::calls);
                 }
-            }, main);
+            };
+            audio.registerAudioPlaybackCallback(playback, main);
+            listening.add(() -> audio.unregisterAudioPlaybackCallback(playback));
         } catch (Throwable t) {
             module.log(Log.WARN, TAG, "no audio listeners; calls are seen through the phone state only", t);
         }
         if (Build.VERSION.SDK_INT >= 33) {
             try {
-                context.getSystemService(KeyguardManager.class).addKeyguardLockedStateListener(main::post, locked -> recheck());
+                KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+                KeyguardManager.KeyguardLockedStateListener lock = locked -> recheck();
+                keyguard.addKeyguardLockedStateListener(main::post, lock);
+                listening.add(() -> keyguard.removeKeyguardLockedStateListener(lock));
             } catch (Throwable t) {
                 module.log(Log.WARN, TAG, "no lock screen listener; screen on and off are used instead", t);
             }
@@ -125,10 +130,31 @@ final class TvMode {
         } else {
             context.registerReceiver(receiver, filter, permission, main);
         }
+        listening.add(() -> context.unregisterReceiver(receiver));
+    }
+
+    private void listen(boolean on) {
+        try {
+            if (on) listen();
+        } catch (Throwable t) {
+            note(Log.ERROR, "black screen not started", t);
+        }
+        if (on) return;
+        for (Runnable stop : listening) {
+            try {
+                stop.run();
+            } catch (Throwable t) {
+                module.log(Log.WARN, TAG, "a listener was left on", t);
+            }
+        }
+        listening.clear();
     }
 
     void connected(boolean on) {
-        if (on != connected) note(Log.INFO, on ? "System UI sees the TV" : "System UI sees no TV", null);
+        if (on != connected) {
+            note(Log.INFO, on ? "System UI sees the TV" : "System UI sees no TV", null);
+            listen(on);
+        }
         connected = on;
         keepOffTv(on);
         if (!on) hide();

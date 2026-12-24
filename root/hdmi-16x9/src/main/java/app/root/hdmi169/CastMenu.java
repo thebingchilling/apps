@@ -110,7 +110,7 @@ final class CastMenu extends Dialog {
         }
         if (cast.mode() != null) {
             detail.setText(describe());
-            handler.postDelayed(tick, 1_000);
+            if (cast.test() != null) handler.postDelayed(tick, 1_000);
         }
     }
 

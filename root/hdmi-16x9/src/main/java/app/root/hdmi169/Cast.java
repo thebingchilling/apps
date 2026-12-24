@@ -11,7 +11,6 @@ import android.os.Handler;
 import android.os.Message;
 import android.os.Messenger;
 import android.os.RemoteException;
-import android.provider.Settings;
 import android.util.Log;
 import android.view.Surface;
 
@@ -28,7 +27,6 @@ final class Cast {
     static final String ACTION_MENU = "app.root.hdmi169.MENU";
     static final String ACTION_SERVER = "app.root.hdmi169.CAST";
     static final String DISPLAY = "HDMI 16:9 cast";
-    static final String SETTING = "app_root_hdmi169_cast";
     static final String TEST_NAME = "Test display";
     private static final String TAG = "HdmiAspect";
     private static final long SERVER_MS = 3_000;
@@ -38,7 +36,12 @@ final class Cast {
     private final Handler main;
     private final Messenger inbox;
     private Messenger server;
-    private boolean answered;
+    private final BroadcastReceiver close = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent intent) {
+            if (menu != null) menu.dismiss();
+        }
+    };
     private CastMenu menu;
     private Run run;
     String problem;
@@ -52,15 +55,10 @@ final class Cast {
         this.main = main;
         inbox = new Messenger(new SafeHandler(module, main.getLooper(), this::received));
         try {
-            announce(null);
             BroadcastReceiver open = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent intent) {
                     try {
-                        if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
-                            if (menu != null) menu.dismiss();
-                            return;
-                        }
                         PendingIntent from = intent.getParcelableExtra("from");
                         if (from != null && "app.root.hdmi169".equals(from.getCreatorPackage())) open();
                     } catch (Throwable t) {
@@ -68,15 +66,17 @@ final class Cast {
                     }
                 }
             };
-            IntentFilter filter = new IntentFilter(ACTION_MENU);
-            filter.addAction(Intent.ACTION_SCREEN_OFF);
-            if (Build.VERSION.SDK_INT >= 33) {
-                context.registerReceiver(open, filter, null, main, Context.RECEIVER_EXPORTED);
-            } else {
-                context.registerReceiver(open, filter, null, main);
-            }
+            register(open, new IntentFilter(ACTION_MENU), null);
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "cast menu not available", t);
+        }
+    }
+
+    private void register(BroadcastReceiver receiver, IntentFilter filter, String permission) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, permission, main, Context.RECEIVER_EXPORTED);
+        } else {
+            context.registerReceiver(receiver, filter, permission, main);
         }
     }
 
@@ -92,11 +92,14 @@ final class Cast {
         CastMenu opened = new CastMenu(context, this, main);
         opened.show();
         menu = opened;
-        answered = false;
+        // Left open behind a dark screen, the menu would keep searching for TVs.
+        IntentFilter dark = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        dark.addAction(ServerSide.ACTION);
+        register(close, dark, "android.permission.DEVICE_POWER");
         context.sendBroadcast(new Intent(ACTION_SERVER).setPackage("android").putExtra("client", inbox)
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
         main.postDelayed(() -> {
-            if (answered) return;
+            if (server != null) return;
             problem = "The module isn't loaded in Android itself yet. Check that System Framework is ticked for it in Vector, then restart.";
             changed();
         }, SERVER_MS);
@@ -105,6 +108,7 @@ final class Cast {
     void closed() {
         menu = null;
         scan();
+        context.unregisterReceiver(close);
     }
 
     private void scan() {
@@ -113,14 +117,6 @@ final class Cast {
 
     private void changed() {
         if (menu != null) menu.update();
-    }
-
-    private void announce(String name) {
-        try {
-            Settings.Global.putString(context.getContentResolver(), SETTING, name);
-        } catch (Throwable t) {
-            module.log(Log.WARN, TAG, "tile not updated", t);
-        }
     }
 
     private void tell(int what, int arg1, int arg2, Bundle data) {
@@ -141,7 +137,6 @@ final class Cast {
             switch (m.what) {
                 case CastServer.HELLO:
                     server = m.replyTo;
-                    answered = true;
                     scan();
                     changed();
                     break;
@@ -240,6 +235,7 @@ final class Cast {
             }
             Bundle data = new Bundle();
             data.putParcelable("surface", surface);
+            data.putInt("fps", size.fps);
             tell(CastServer.SHOW, size.width, size.height, data);
         }
 
@@ -266,7 +262,6 @@ final class Cast {
             main.post(() -> {
                 if (run != this) return;
                 mode = size;
-                announce(name);
                 module.log(Log.INFO, TAG, "casting " + size.width + "x" + size.height);
                 changed();
             });
@@ -282,7 +277,6 @@ final class Cast {
                 module.log(Log.INFO, TAG, "cast ended: " + (problem == null ? "asked to" : problem));
                 tell(CastServer.HIDE, 0, 0, null);
                 if (!test) tell(CastServer.DROP, 0, 0, null);
-                announce(null);
                 scan();
                 changed();
             });

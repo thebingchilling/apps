@@ -94,7 +94,7 @@ final class ServerSide {
 
                 @Override
                 public void onDisplayChanged(int displayId) {
-                    if (tv == Display.INVALID_DISPLAY) rescan();
+                    if (displayId != Display.DEFAULT_DISPLAY && tv == Display.INVALID_DISPLAY) rescan();
                 }
             }, handler);
             c.getContentResolver().registerContentObserver(Settings.Global.getUriFor(SETTING_ARMED), false,

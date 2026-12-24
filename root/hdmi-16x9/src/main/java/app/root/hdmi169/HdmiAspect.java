@@ -34,6 +34,7 @@ public class HdmiAspect extends XposedModule {
     private static final Set<String> CUTOUT_USERS = Set.of("computeScreenConfiguration", "updateDisplayAndOrientation",
             "updateDisplayFrames", "startFixedRotationTransform");
 
+    private static volatile Field displayIdField;
     private HookHandle startHook;
     private DisplayManager displays;
     private Handler main;
@@ -151,7 +152,8 @@ public class HdmiAspect extends XposedModule {
     }
 
     private static int displayId(Object displayContent) throws Exception {
-        return findField(displayContent.getClass(), "mDisplayId").getInt(displayContent);
+        if (displayIdField == null) displayIdField = findField(displayContent.getClass(), "mDisplayId");
+        return displayIdField.getInt(displayContent);
     }
 
     @Override

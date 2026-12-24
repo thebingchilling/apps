@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.hardware.display.VirtualDisplayConfig;
 import android.net.NetworkInfo;
 import android.net.wifi.WifiManager;
 import android.net.wifi.WpsInfo;
@@ -52,6 +53,7 @@ final class CastServer {
     private static final int MIRACAST_SOURCE = 1;
     private static final long SCAN_EVERY_MS = 10_000;
     private static final long JOIN_MS = 30_000;
+    private static final long CLOSE_AFTER_LEAVING_MS = 2_000;
 
     private final XposedModule module;
     private final Context context;
@@ -144,7 +146,7 @@ final class CastServer {
                     break;
                 case SHOW:
                     data.setClassLoader(Surface.class.getClassLoader());
-                    show(data.getParcelable("surface"), m.arg1, m.arg2);
+                    show(data.getParcelable("surface"), m.arg1, m.arg2, data.getInt("fps"));
                     break;
                 case HIDE:
                     hide();
@@ -177,11 +179,17 @@ final class CastServer {
         tell(FAILED, data);
     }
 
-    private void show(Surface surface, int width, int height) {
+    private void show(Surface surface, int width, int height, int fps) {
         hide();
         if (surface == null) return;
-        display = context.getSystemService(DisplayManager.class).createVirtualDisplay(Cast.DISPLAY, width, height,
-                DENSITY, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR);
+        DisplayManager displays = context.getSystemService(DisplayManager.class);
+        int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR;
+        if (Build.VERSION.SDK_INT >= 34) {
+            display = displays.createVirtualDisplay(new VirtualDisplayConfig.Builder(Cast.DISPLAY, width, height, DENSITY)
+                    .setSurface(surface).setFlags(flags).setRequestedRefreshRate(fps).build());
+        } else {
+            display = displays.createVirtualDisplay(Cast.DISPLAY, width, height, DENSITY, surface, flags);
+        }
         if (display == null) failed("Android didn't allow copying the screen");
     }
 
@@ -197,7 +205,11 @@ final class CastServer {
         if (channel != null) return true;
         wifi = context.getSystemService(WifiP2pManager.class);
         if (wifi == null) return false;
-        channel = wifi.initialize(context, handler.getLooper(), () -> channel = null);
+        WifiP2pManager.Channel[] opened = new WifiP2pManager.Channel[1];
+        opened[0] = wifi.initialize(context, handler.getLooper(), () -> {
+            if (channel == opened[0]) channel = null;
+        });
+        channel = opened[0];
         if (channel == null) return false;
         try {
             announce();
@@ -276,7 +288,7 @@ final class CastServer {
         changes = null;
         channel = null;
         if (receiver != null) attempt("stop listening to Wi-Fi", () -> context.unregisterReceiver(receiver));
-        if (old != null) attempt("let go of Wi-Fi Direct", old::close);
+        if (old != null) handler.postDelayed(old::close, CLOSE_AFTER_LEAVING_MS);
     }
 
     private void peers() {
@@ -348,7 +360,7 @@ final class CastServer {
     }
 
     private void joined(WifiP2pGroup group) {
-        if (group == null || target == null || linked || !contains(group)) return;
+        if (group == null || target == null || linked || !contains(group, target)) return;
         try {
             InetAddress ours = null;
             for (InetAddress a : Collections.list(NetworkInterface.getByName(group.getInterface()).getInetAddresses())) {
@@ -369,10 +381,10 @@ final class CastServer {
         }
     }
 
-    private boolean contains(WifiP2pGroup group) {
-        if (group.getOwner() != null && target.equalsIgnoreCase(group.getOwner().deviceAddress)) return true;
+    private static boolean contains(WifiP2pGroup group, String address) {
+        if (group.getOwner() != null && address.equalsIgnoreCase(group.getOwner().deviceAddress)) return true;
         for (WifiP2pDevice d : group.getClientList()) {
-            if (target.equalsIgnoreCase(d.deviceAddress)) return true;
+            if (address.equalsIgnoreCase(d.deviceAddress)) return true;
         }
         return false;
     }
@@ -386,17 +398,26 @@ final class CastServer {
         }
     }
 
+    // One that joined just before the cancel stays connected unless that connection is ended too.
+    private void leave(WifiP2pManager.Channel on, String address, boolean joined) {
+        if (joined) {
+            wifi.removeGroup(on, result("leave"));
+            return;
+        }
+        wifi.cancelConnect(on, result("cancel"));
+        wifi.requestGroupInfo(on, group -> handler.post(() -> {
+            if (group != null && contains(group, address)) wifi.removeGroup(on, result("leave"));
+        }));
+    }
+
     private void drop() {
         handler.removeCallbacks(timeout);
         if (target == null) return;
         boolean joined = linked;
+        String left = target;
         target = null;
         linked = false;
         if (joined) miracast(MIRACAST_OFF);
-        if (channel == null) return;
-        attempt("leave the display", () -> {
-            if (joined) wifi.removeGroup(channel, result("leave"));
-            else wifi.cancelConnect(channel, result("cancel"));
-        });
+        if (channel != null) attempt("leave the display", () -> leave(channel, left, joined));
     }
 }
