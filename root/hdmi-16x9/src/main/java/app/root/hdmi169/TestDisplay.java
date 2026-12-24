@@ -42,6 +42,11 @@ final class TestDisplay {
         thread(this::talk, "hdmi169-test");
     }
 
+    // Waits for the connection being made in talk().
+    synchronized boolean owns(int clientPort) {
+        return socket != null && socket.getLocalPort() == clientPort;
+    }
+
     private static void thread(Runnable r, String name) {
         Thread t = new Thread(r, name);
         t.setDaemon(true);

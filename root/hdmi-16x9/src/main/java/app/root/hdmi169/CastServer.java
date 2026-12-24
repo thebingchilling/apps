@@ -47,6 +47,7 @@ final class CastServer {
     private static final String TAG = "HdmiAspect";
     private static final int DENSITY = 240;
     private static final int THROUGHPUT_MBPS = 50;
+    private static final int TEMPORARY = -1;
     private static final int MIRACAST_OFF = 0;
     private static final int MIRACAST_SOURCE = 1;
     private static final long SCAN_EVERY_MS = 10_000;
@@ -56,9 +57,8 @@ final class CastServer {
     private final Context context;
     private final Handler handler;
     private final Messenger inbox;
-    private final IBinder.DeathRecipient gone;
-    private final Runnable scan = guarded("search", this::scan);
-    private final Runnable timeout = guarded("time-out", () -> failed("The display didn't answer"));
+    private final Runnable scan = this::scan;
+    private final Runnable timeout = () -> failed("The display didn't answer");
     private Messenger client;
     private WifiP2pManager wifi;
     private WifiP2pManager.Channel channel;
@@ -71,8 +71,7 @@ final class CastServer {
         this.module = module;
         this.context = context;
         this.handler = handler;
-        inbox = new Messenger(new Handler(handler.getLooper(), this::received));
-        gone = () -> handler.post(guarded("clean-up", this::reset));
+        inbox = new Messenger(new SafeHandler(module, handler.getLooper(), this::received));
         try {
             register(new BroadcastReceiver() {
                 @Override
@@ -89,15 +88,13 @@ final class CastServer {
         }
     }
 
-    // Anything thrown on this thread would take all of Android down with it.
-    private Runnable guarded(String what, Runnable action) {
-        return () -> {
-            try {
-                action.run();
-            } catch (Throwable t) {
-                module.log(Log.ERROR, TAG, "cast " + what + " failed", t);
-            }
-        };
+    // For cleaning up: one step going wrong must not skip the rest.
+    private void attempt(String what, Runnable step) {
+        try {
+            step.run();
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "cast: could not " + what, t);
+        }
     }
 
     private void register(BroadcastReceiver receiver, IntentFilter filter, String permission) {
@@ -112,7 +109,10 @@ final class CastServer {
         if (from == null) return;
         if (client == null || !client.getBinder().equals(from.getBinder())) {
             reset();
-            from.getBinder().linkToDeath(gone, 0);
+            IBinder binder = from.getBinder();
+            binder.linkToDeath(() -> handler.post(() -> {
+                if (client != null && client.getBinder().equals(binder)) reset();
+            }), 0);
             client = from;
         }
         Message hello = Message.obtain(null, HELLO);
@@ -124,8 +124,8 @@ final class CastServer {
     private void reset() {
         client = null;
         hide();
-        stopScan();
         drop();
+        stopScan();
     }
 
     private boolean received(Message m) {
@@ -186,8 +186,9 @@ final class CastServer {
     }
 
     private void hide() {
-        if (display != null) display.release();
+        VirtualDisplay old = display;
         display = null;
+        if (old != null) attempt("remove the display", old::release);
     }
 
     private boolean ready() {
@@ -198,6 +199,16 @@ final class CastServer {
         if (wifi == null) return false;
         channel = wifi.initialize(context, handler.getLooper(), () -> channel = null);
         if (channel == null) return false;
+        try {
+            announce();
+        } catch (RuntimeException e) {
+            forget();
+            throw e;
+        }
+        return true;
+    }
+
+    private void announce() {
         WifiP2pWfdInfo us = new WifiP2pWfdInfo();
         us.setEnabled(true);
         us.setDeviceType(WifiP2pWfdInfo.DEVICE_TYPE_WFD_SOURCE);
@@ -220,7 +231,6 @@ final class CastServer {
             filter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
             register(changes, filter, null);
         }
-        return true;
     }
 
     private WifiP2pManager.ActionListener result(String what) {
@@ -232,8 +242,10 @@ final class CastServer {
             @Override
             public void onFailure(int reason) {
                 module.log(Log.WARN, TAG, "Wi-Fi Direct " + what + " failed, reason " + reason);
-                if (!what.equals("join") || target == null) return;
-                guarded(what, () -> failed("Wi-Fi couldn't reach the display (" + reason + ")")).run();
+                if (!what.equals("join")) return;
+                handler.post(() -> {
+                    if (target != null) failed("Wi-Fi couldn't reach the display (" + reason + ")");
+                });
             }
         };
     }
@@ -253,20 +265,22 @@ final class CastServer {
     private void stopScan() {
         handler.removeCallbacks(scan);
         if (channel != null && target == null) {
-            wifi.stopPeerDiscovery(channel, null);
+            attempt("stop the search", () -> wifi.stopPeerDiscovery(channel, null));
             forget();
         }
     }
 
     private void forget() {
-        if (changes != null) context.unregisterReceiver(changes);
+        BroadcastReceiver receiver = changes;
+        WifiP2pManager.Channel old = channel;
         changes = null;
-        if (channel != null) channel.close();
         channel = null;
+        if (receiver != null) attempt("stop listening to Wi-Fi", () -> context.unregisterReceiver(receiver));
+        if (old != null) attempt("let go of Wi-Fi Direct", old::close);
     }
 
     private void peers() {
-        wifi.requestPeers(channel, list -> guarded("list", () -> {
+        wifi.requestPeers(channel, list -> handler.post(() -> {
             List<WifiP2pDevice> found = new ArrayList<>();
             for (WifiP2pDevice d : list.getDeviceList()) {
                 WifiP2pWfdInfo info = d.getWfdInfo();
@@ -274,7 +288,7 @@ final class CastServer {
                         || info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_SOURCE_OR_PRIMARY_SINK)) found.add(d);
             }
             nearby(true, found);
-        }).run());
+        }));
     }
 
     private void nearby(boolean on, List<WifiP2pDevice> found) {
@@ -304,8 +318,18 @@ final class CastServer {
         config.wps.setup = WpsInfo.PBC;
         // Lets the phone stay on its own Wi-Fi network as well.
         config.groupOwnerIntent = WifiP2pConfig.GROUP_OWNER_INTENT_MIN;
+        dontRemember(config);
         handler.postDelayed(timeout, JOIN_MS);
         wifi.connect(channel, config, result("join"));
+    }
+
+    // Android otherwise saves the TV in its list of Wi-Fi Direct devices, where it outlives this module.
+    private void dontRemember(WifiP2pConfig config) {
+        try {
+            WifiP2pConfig.class.getField("netId").setInt(config, TEMPORARY);
+        } catch (Throwable t) {
+            module.log(Log.WARN, TAG, "Android will remember this display", t);
+        }
     }
 
     private void changed(Intent intent) {
@@ -317,7 +341,7 @@ final class CastServer {
         NetworkInfo network = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
         if (target == null || network == null) return;
         if (network.isConnected()) {
-            wifi.requestGroupInfo(channel, group -> guarded("join", () -> joined(group)).run());
+            wifi.requestGroupInfo(channel, group -> handler.post(() -> joined(group)));
         } else if (linked && !network.isConnectedOrConnecting()) {
             failed("The connection was lost");
         }
@@ -365,15 +389,14 @@ final class CastServer {
     private void drop() {
         handler.removeCallbacks(timeout);
         if (target == null) return;
+        boolean joined = linked;
         target = null;
-        if (channel != null) {
-            if (linked) {
-                miracast(MIRACAST_OFF);
-                wifi.removeGroup(channel, result("leave"));
-            } else {
-                wifi.cancelConnect(channel, result("cancel"));
-            }
-        }
         linked = false;
+        if (joined) miracast(MIRACAST_OFF);
+        if (channel == null) return;
+        attempt("leave the display", () -> {
+            if (joined) wifi.removeGroup(channel, result("leave"));
+            else wifi.cancelConnect(channel, result("cancel"));
+        });
     }
 }

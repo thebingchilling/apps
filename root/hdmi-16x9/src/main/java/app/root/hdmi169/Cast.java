@@ -15,7 +15,9 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Surface;
 
+import java.io.IOException;
 import java.net.InetAddress;
+import java.net.Socket;
 import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
@@ -36,6 +38,7 @@ final class Cast {
     private final Handler main;
     private final Messenger inbox;
     private Messenger server;
+    private boolean answered;
     private CastMenu menu;
     private Run run;
     String problem;
@@ -47,13 +50,17 @@ final class Cast {
         this.module = module;
         this.context = context;
         this.main = main;
-        inbox = new Messenger(new Handler(main.getLooper(), this::received));
+        inbox = new Messenger(new SafeHandler(module, main.getLooper(), this::received));
         try {
             announce(null);
             BroadcastReceiver open = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context c, Intent intent) {
                     try {
+                        if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                            if (menu != null) menu.dismiss();
+                            return;
+                        }
                         PendingIntent from = intent.getParcelableExtra("from");
                         if (from != null && "app.root.hdmi169".equals(from.getCreatorPackage())) open();
                     } catch (Throwable t) {
@@ -62,6 +69,7 @@ final class Cast {
                 }
             };
             IntentFilter filter = new IntentFilter(ACTION_MENU);
+            filter.addAction(Intent.ACTION_SCREEN_OFF);
             if (Build.VERSION.SDK_INT >= 33) {
                 context.registerReceiver(open, filter, null, main, Context.RECEIVER_EXPORTED);
             } else {
@@ -81,14 +89,14 @@ final class Cast {
         }
         if (menu != null) return;
         if (run == null) problem = null;
-        CastMenu opened = new CastMenu(context, this);
+        CastMenu opened = new CastMenu(context, this, main);
         opened.show();
         menu = opened;
-        server = null;
+        answered = false;
         context.sendBroadcast(new Intent(ACTION_SERVER).setPackage("android").putExtra("client", inbox)
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
         main.postDelayed(() -> {
-            if (server != null) return;
+            if (answered) return;
             problem = "The module isn't loaded in Android itself yet. Check that System Framework is ticked for it in Vector, then restart.";
             changed();
         }, SERVER_MS);
@@ -133,6 +141,7 @@ final class Cast {
             switch (m.what) {
                 case CastServer.HELLO:
                     server = m.replyTo;
+                    answered = true;
                     scan();
                     changed();
                     break;
@@ -245,6 +254,11 @@ final class Cast {
             if (!test) return;
             display = new TestDisplay(address, port);
             display.start();
+        }
+
+        @Override
+        public boolean trusts(Socket client) throws IOException {
+            return test ? display.owns(client.getPort()) : !CastSession.isThisPhone(client.getInetAddress());
         }
 
         @Override

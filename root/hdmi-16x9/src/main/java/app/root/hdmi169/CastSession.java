@@ -3,6 +3,7 @@ package app.root.hdmi169;
 import java.io.BufferedInputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.BindException;
 import java.net.DatagramPacket;
 import java.net.DatagramSocket;
 import java.net.InetAddress;
@@ -41,6 +42,8 @@ final class CastSession implements Runnable {
 
     interface Listener {
         void listening(int port);
+
+        boolean trusts(Socket client) throws IOException;
 
         void playing(VideoMode mode);
 
@@ -91,9 +94,8 @@ final class CastSession implements Runnable {
                 server = s;
             }
             if (closed) return;
-            s.setSoTimeout(CONNECT_MS);
             listener.listening(s.getLocalPort());
-            Socket client = s.accept();
+            Socket client = accept(s);
             synchronized (this) {
                 socket = client;
                 out = client.getOutputStream();
@@ -114,6 +116,27 @@ final class CastSession implements Runnable {
             } catch (Throwable ignored) {
             }
             listener.ended(broken ? "The picture couldn't be sent" : asked ? null : problem);
+        }
+    }
+
+    private Socket accept(ServerSocket s) throws IOException {
+        long end = System.nanoTime() + CONNECT_MS * 1_000_000L;
+        while (true) {
+            int left = (int) ((end - System.nanoTime()) / 1_000_000);
+            if (left <= 0) throw new SocketTimeoutException();
+            s.setSoTimeout(left);
+            Socket client = s.accept();
+            if (listener.trusts(client)) return client;
+            client.close();
+        }
+    }
+
+    // An app on this phone can reach the port too, from any of the phone's addresses; only those can be bound.
+    static boolean isThisPhone(InetAddress address) throws IOException {
+        try (ServerSocket mine = new ServerSocket(0, 1, address)) {
+            return true;
+        } catch (BindException e) {
+            return false;
         }
     }
 

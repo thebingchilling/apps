@@ -172,15 +172,17 @@ public class HdmiAspect extends XposedModule {
     private void start(Context context) {
         if (displays != null) return;
         startHook.unhook();
+        // System UI runs helper processes too, for screenshots for one; a second copy would undo the first one's work.
+        if (!"com.android.systemui".equals(Application.getProcessName())) return;
         try {
             displays = context.getSystemService(DisplayManager.class);
             startedAt = SystemClock.uptimeMillis();
             Display already = externalDisplay(displays);
             if (already != null) tv = already.getDisplayId();
-            main = new Handler(Looper.getMainLooper());
+            main = new SafeHandler(this, Looper.getMainLooper());
             tvMode = new TvMode(this, context, main);
             tvMode.connected(already != null);
-            if ("com.android.systemui".equals(Application.getProcessName())) new Cast(this, context, main);
+            new Cast(this, context, main);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
@@ -236,7 +238,7 @@ public class HdmiAspect extends XposedModule {
             if (!fresh) return;
             tvMode.note(Log.INFO, describe(d), null);
             tvMode.connected(true);
-            plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
+            plugged = isOwnCast(d) || SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }

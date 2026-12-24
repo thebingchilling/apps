@@ -104,7 +104,7 @@ final class TvMode {
             audio.registerAudioPlaybackCallback(new AudioManager.AudioPlaybackCallback() {
                 @Override
                 public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
-                    calls();
+                    main.post(TvMode.this::calls);
                 }
             }, main);
         } catch (Throwable t) {

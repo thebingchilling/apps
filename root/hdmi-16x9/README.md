@@ -113,10 +113,13 @@ cast. No root request: it runs inside Android's own processes.
   arrived, and what was lost or broken. It covers everything except finding a TV
   and joining it over Wi-Fi Direct, and what a particular TV is fussy about.
 - Android only copies what may be shown elsewhere: protected video stays black.
-- The TV connection only listens on the address shared with that TV, and the test
-  display's only inside the phone, so nothing else on the network can get at the
-  picture.
-- It searches only while the menu is open.
+- The TV connection only listens on the address shared with that TV, and refuses
+  anything connecting from the phone itself, so another app can't get at the
+  picture. The test display's connection takes only the test display.
+- It searches only while the menu is open, and the menu closes when the screen
+  turns off.
+- Android isn't asked to remember the TV, so nothing of it stays in the phone's
+  Wi-Fi Direct list. The TV may ask for permission each time.
 
 ## Mirroring only
 
@@ -138,7 +141,7 @@ so that never happens. Switching the module off brings the choice back.
 | While the menu is open or casting: a Wi-Fi Direct search and connection, announcing the phone as a Miracast source | system_server | Finds the TV and joins it. Android forgets the announcement when Wi-Fi is switched off |
 | A Quick Settings tile, a service in the module's own app | The module's app | Opens the menu. It holds no permissions and does nothing else |
 | Two receivers, one for the tile and one for System UI | SystemUI and system_server | Open the menu, and carry requests between the two. The first only obeys this module's app, the second only System UI |
- | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
+| Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
 
@@ -158,6 +161,11 @@ call the two display ones are recompiled without shortcuts
 system_server side starts itself the first time one of its hooks runs (its own
 display listener and the armed setting), so it needs no start hook; calls and
 alarms are seen from System UI without one.
+
+Everything the module does on its own thread in system_server, and on System
+UI's main thread, goes through one place that catches and logs errors, so a
+fault in it can't restart either. It runs in System UI's main process only, not
+in its helpers (one takes screenshots on some phones).
 
 Everything else uses SystemUI's own permissions (screen size, settings, the
 black window, call state), so the module holds no permissions and runs no
@@ -181,7 +189,7 @@ It restores exactly the size the screen had before, never a 16:9 one: if the
 screen was already 16:9 when you plugged in, it
 goes back to the phone's own size. If you change the size yourself while
 connected, it leaves yours alone, unless yours is 16:9 too. Virtual displays
-don't count as connected.
+don't count as connected, except the module's own while casting.
 
 ## Never sticks
 
@@ -199,7 +207,8 @@ survives a restart:
 - **Undone at shutdown.** When Android announces a shutdown or restart, the
   module switches 16:9 off.
 - **Undone at start.** If 16:9 is still on when the module loads, it's
-  switched off at once, and starting up never switches it on.
+  switched off at once, and starting up never switches it on: a display found
+  in the first minute has to be plugged in again, while casting always counts.
 - **Checked after switching.** Right after 16:9 goes on, the module reads
   Android's saved size (`display_size_forced`). If 16:9 got saved anyway (the
   save hook not loading, say), it
@@ -242,5 +251,5 @@ the phone.
 
 - Samsung, One UI 8.5 (Android 16), wired HDMI: the power button showing the black
   screen instead of locking (3.5, with an older kind of black screen).
-- 5.0 (new black screen, notifications kept off the TV, no camera bar, mirroring
-  only, wireless): not tested on a phone yet.
+- 5.0 and later (new black screen, notifications kept off the TV, no camera bar,
+  mirroring only, casting): not tested on a phone yet.

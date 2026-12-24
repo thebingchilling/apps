@@ -78,7 +78,7 @@ final class ServerSide {
         displays = c.getSystemService(DisplayManager.class);
         HandlerThread thread = new HandlerThread("hdmi169");
         thread.start();
-        handler = new Handler(thread.getLooper());
+        handler = new SafeHandler(module, thread.getLooper());
         note(Log.INFO, "system_server side started, short timeout=" + shortensTimeout);
         handler.post(() -> {
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {

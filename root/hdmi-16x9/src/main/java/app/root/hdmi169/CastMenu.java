@@ -9,7 +9,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
-import android.os.Looper;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
@@ -29,7 +28,7 @@ final class CastMenu extends Dialog {
     private static final int MAX_WIDTH_DP = 640;
 
     private final Cast cast;
-    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Handler handler;
     private final Runnable tick = this::update;
     private final float density;
     private final int surface;
@@ -45,9 +44,10 @@ final class CastMenu extends Dialog {
     private int lastFrames;
     private long lastTick;
 
-    CastMenu(Context context, Cast cast) {
+    CastMenu(Context context, Cast cast, Handler handler) {
         super(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
         this.cast = cast;
+        this.handler = handler;
         density = context.getResources().getDisplayMetrics().density;
         boolean dark = (context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -62,7 +62,7 @@ final class CastMenu extends Dialog {
         setCanceledOnTouchOutside(true);
         setOnDismissListener(d -> {
             handler.removeCallbacks(tick);
-            cast.closed();
+            handler.post(cast::closed);
         });
         update();
     }
@@ -176,7 +176,7 @@ final class CastMenu extends Dialog {
         first.setEllipsize(TextUtils.TruncateAt.END);
         label(words, about, 14, quiet, false);
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        row.setOnClickListener(v -> action.run());
+        row.setOnClickListener(v -> handler.post(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT);
         lp.bottomMargin = dp(8);
@@ -194,7 +194,7 @@ final class CastMenu extends Dialog {
                 info.setClassName("android.widget.Button");
             }
         });
-        button.setOnClickListener(v -> action.run());
+        button.setOnClickListener(v -> handler.post(action));
         button.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(56)));
     }
 
