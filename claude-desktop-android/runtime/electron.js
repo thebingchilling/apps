@@ -1,0 +1,330 @@
+'use strict';
+// Electron's main-process API, implemented on Node plus a remote window host.
+const { EventEmitter } = require('node:events');
+const path = require('node:path'), fs = require('node:fs'), os = require('node:os'), cp = require('node:child_process');
+const { MessageChannel } = require('node:worker_threads');
+const crypto = require('node:crypto');
+const host = require('./host.js');
+const { Session, protocolSchemes } = require('./session.js');
+const { nativeImage } = require('./image.js');
+
+module.exports = ({ appPath, pkg, resources }) => {
+  // Anything not implemented is reported once, by name, instead of crashing silently.
+  const missing = new Map();
+  const note = (n) => { if (!missing.has(n)) { missing.set(n, 1); if (process.env.CDA_TRACE) console.error('[missing]', n); } };
+  const strict = (name, o) => new Proxy(o, { get(t, k, r) {
+    const v = Reflect.get(t, k, r);
+    if (v === undefined && typeof k === 'string' && !(k in t) && !['then', 'toJSON', 'inspect'].includes(k)) note(`${name}.${k}`);
+    return v; } });
+  const noop = () => {};
+
+  // ---- app
+  const home = os.homedir();
+  const config = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+  const paths = { home, appData: config, userData: path.join(config, 'Claude'), sessionData: null, temp: os.tmpdir(),
+    exe: process.argv[0], module: process.argv[0], logs: null, crashDumps: null,
+    desktop: path.join(home, 'Desktop'), documents: path.join(home, 'Documents'), downloads: path.join(home, 'Downloads'),
+    music: path.join(home, 'Music'), pictures: path.join(home, 'Pictures'), videos: path.join(home, 'Videos'), assets: resources, cache: path.join(home, '.cache') };
+  let ready = false, quitting = false, markReady; const readyP = new Promise((r) => (markReady = r));
+  const switches = new Map();
+  class App extends EventEmitter {
+    name = pkg.productName; isPackaged = true; userAgentFallback = (process.env.CDA_UA || 'Mozilla/5.0 (X11; Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/0 Safari/537.36').replace(/ (?=Safari\/|Mobile Safari\/)/, ` ${pkg.productName}/${pkg.version} Electron/${process.versions.electron} `); accessibilitySupportEnabled = false; badgeCount = 0; applicationMenu = null;
+    commandLine = { appendSwitch: (k, v = '') => switches.set(k, String(v)), appendArgument: noop, hasSwitch: (k) => switches.has(k), getSwitchValue: (k) => switches.get(k) || '', removeSwitch: (k) => switches.delete(k) };
+    getPath(k) { if (!(k in paths)) throw new Error(`Failed to get '${k}' path`);
+      const p = paths[k] ?? { sessionData: paths.userData, logs: path.join(paths.userData, 'logs'), crashDumps: path.join(paths.userData, 'Crashpad') }[k];
+      if (k === 'userData' || k === 'sessionData') fs.mkdirSync(p, { recursive: true }); return p; }
+    setPath(k, v) { paths[k] = v; } setAppLogsPath(p) { paths.logs = p || null; }
+    getAppPath() { return appPath; } getVersion() { return pkg.version; } getName() { return this.name; } setName(n) { this.name = n; }
+    getLocale() { return (process.env.CDA_LOCALE || 'en-US'); } getSystemLocale() { return this.getLocale(); } getLocaleCountryCode() { return this.getLocale().split('-')[1] || ''; }
+    getPreferredSystemLanguages() { return [this.getLocale()]; }
+    isReady() { return ready; } whenReady() { return readyP; }
+    requestSingleInstanceLock() { return true; } hasSingleInstanceLock() { return true; } releaseSingleInstanceLock() {}
+    quit() { if (quitting) return; const e = ev(); this.emit('before-quit', e); if (e.defaultPrevented) return; quitting = true;
+      for (const w of [...windows.values()]) { w.close(); if (!w.isDestroyed()) { quitting = false; return; } }
+      const w = ev(); this.emit('will-quit', w); if (w.defaultPrevented) { quitting = false; return; } this.exit(0); }
+    exit(c = 0) { this.emit('quit', ev(), c); host.send({ t: 'exit', code: c }); setTimeout(() => process.exit(c), 50); }
+    relaunch() { host.send({ t: 'relaunch' }); }
+    focus() { host.send({ t: 'app.focus' }); } hide() {} show() {} isHidden() { return false; } isActive() { return true; }
+    getAppMetrics() { return [{ pid: process.pid, type: 'Browser', creationTime: Date.now() - process.uptime() * 1e3, cpu: { percentCPUUsage: 0, idleWakeupsPerSecond: 0 }, memory: { workingSetSize: process.memoryUsage.rss() >> 10, peakWorkingSetSize: process.memoryUsage.rss() >> 10 } }]; }
+    getGPUFeatureStatus() { return { gpu_compositing: 'enabled', rasterization: 'enabled', webgl: 'enabled' }; } getGPUInfo() { return Promise.resolve({ gpuDevice: [] }); }
+    disableHardwareAcceleration() {} isHardwareAccelerationEnabled() { return true; } disableDomainBlockingFor3DAPIs() {}
+    setAsDefaultProtocolClient() { return true; } removeAsDefaultProtocolClient() { return true; } isDefaultProtocolClient() { return true; }
+    getApplicationNameForProtocol() { return 'Browser'; } getApplicationInfoForProtocol() { return Promise.reject(new Error('not available')); }
+    getFileIcon() { return Promise.resolve(nativeImage.createEmpty()); }
+    setBadgeCount(n) { this.badgeCount = n; return true; } getBadgeCount() { return this.badgeCount; }
+    setLoginItemSettings() {} getLoginItemSettings() { return { openAtLogin: false, openAsHidden: false, wasOpenedAtLogin: false, wasOpenedAsHidden: false, executableWillLaunchAtLogin: false, launchItems: [] }; }
+    setAppUserModelId() {} setUserActivity() {} setAboutPanelOptions() {} showAboutPanel() {} addRecentDocument() {} clearRecentDocuments() {} setJumpList() { return 'ok'; } setUserTasks() { return true; }
+    isAccessibilitySupportEnabled() { return false; } setAccessibilitySupportEnabled() {} getAccessibilitySupportFeatures() { return []; } setAccessibilitySupportFeatures() {}
+    enableSandbox() {} isInApplicationsFolder() { return true; } isEmojiPanelSupported() { return false; } isSecureKeyboardEntryEnabled() { return false; } setSecureKeyboardEntryEnabled() {}
+    setProxy() { return Promise.resolve(); } resolveProxy() { return Promise.resolve('DIRECT'); } configureHostResolver() {} importCertificate() {}
+    __start() { setImmediate(() => { this.emit('will-finish-launching'); ready = true; markReady(); this.emit('ready', ev(), {}); }); }
+  }
+  const ev = (x = {}) => { let p = false; return { preventDefault() { p = true; }, get defaultPrevented() { return p; }, ...x }; };
+  const app = new App(); Session.appUA = () => app.userAgentFallback;
+
+  // ---- ipc
+  class IpcMain extends EventEmitter {
+    handlers = new Map(); constructor() { super(); this.setMaxListeners(0); }
+    handle(c, f) { if (this.handlers.has(c)) throw new Error(`Attempted to register a second handler for '${c}'`); this.handlers.set(c, f); }
+    handleOnce(c, f) { this.handle(c, (...a) => { this.removeHandler(c); return f(...a); }); }
+    removeHandler(c) { this.handlers.delete(c); }
+  }
+  const ipcMain = new IpcMain();
+  const codec = require('./codec.js');
+
+  // ---- frames and web contents
+  const contents = new Map(), windows = new Map(); let nextWc = 0, nextWin = 0;
+  class WebFrameMain extends EventEmitter {
+    ipc = new IpcMain(); url = ''; name = ''; frames = []; detached = false; visibilityState = 'visible'; processId; osProcessId = process.pid;
+    constructor(wc, routingId, parent = null) { super(); this.wc = wc; this.routingId = routingId; this.processId = wc.id; this.frameTreeNodeId = wc.id * 1000 + routingId; this.frameToken = crypto.randomUUID(); this.parent = parent; }
+    get origin() { try { const u = new URL(this.url); return u.origin === 'null' ? `${u.protocol}//${u.host}` : u.origin; } catch { return 'null'; } }
+    get top() { return this.parent ? this.parent.top : this; } get framesInSubtree() { return [this, ...this.frames.flatMap((f) => f.framesInSubtree)]; }
+    isDestroyed() { return this.detached || this.wc.isDestroyed(); }
+    send(c, ...a) { this.wc.__post(this, { k: 'msg', c, a: codec.encode(a) }); }
+    postMessage(c, m, ports = []) { this.wc.__post(this, { k: 'msg', c, a: codec.encode([m]), ports: ports.map((p) => this.wc.__addPort(p)) }); }
+    executeJavaScript(code) { return this.parent ? Promise.reject(new Error('subframe scripting is not supported')) : this.wc.executeJavaScript(code); }
+    reload() { this.wc.reload(); return true; } collectJavaScriptCallStack() { return Promise.resolve(''); }
+  }
+  class WebContents extends EventEmitter {
+    #dead = false; #url = ''; #title = ''; #loading = false; #zoom = 1; #open = null; #ports = new Map(); #port = 0;
+    history = []; index = -1; ipc = new IpcMain();
+    constructor(prefs = {}, type = 'window') {
+      super(); this.setMaxListeners(0); this.id = ++nextWc; this.type = type; this.prefs = prefs;
+      this.session = prefs.session || (prefs.partition ? Session.fromPartition(prefs.partition) : Session.defaultSession());
+      this.mainFrame = new WebFrameMain(this, 1); this.frameRate = 60; this.backgroundThrottling = prefs.backgroundThrottling !== false; this.audioMuted = false; this.userAgent = null;
+      contents.set(this.id, this);
+      const preload = [...this.session.getPreloads(), ...(prefs.preload ? [prefs.preload] : [])].map((f) => { try { return { file: f, code: fs.readFileSync(f, 'utf8') }; } catch (e) { console.error('[preload]', e.message); return null; } }).filter(Boolean);
+      const secret = crypto.randomBytes(24).toString('base64url'); this.secret = secret;
+      host.send({ t: 'wc.create', wc: this.id, partition: this.session.partition, ua: this.session.getUserAgent(), secret, script: require('./wrap.js')(preload, { secret, syncInUrl: process.env.CDA_SYNC_URL === '1', args: prefs.additionalArguments || [], frameToken: this.mainFrame.frameToken, env: { platform: 'linux', arch: process.arch, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, resourcesPath: resources } }), transparent: !!prefs.transparent });
+      this.navigationHistory = { canGoBack: () => this.index > 0, canGoForward: () => this.index < this.history.length - 1, canGoToOffset: (o) => !!this.history[this.index + o],
+        goBack: () => this.navigationHistory.goToOffset(-1), goForward: () => this.navigationHistory.goToOffset(1), goToIndex: (i) => this.navigationHistory.goToOffset(i - this.index),
+        goToOffset: (o) => { if (this.history[this.index + o]) host.send({ t: 'wc.go', wc: this.id, offset: o }); },
+        getActiveIndex: () => this.index, getEntryAtIndex: (i) => this.history[i], getAllEntries: () => this.history.map((e) => ({ ...e })), length: () => this.history.length,
+        clear: () => { this.history = this.history.slice(this.index, this.index + 1); this.index = this.history.length - 1; }, removeEntryAtIndex: () => false,
+        restore: ({ index, entries }) => { const e = entries[index ?? entries.length - 1]; return e ? this.loadURL(e.url) : Promise.resolve(); } };
+      this.debugger = Object.assign(new EventEmitter(), { attach() { throw new Error('debugger is not supported'); }, detach() {}, isAttached: () => false, sendCommand: () => Promise.reject(new Error('debugger is not supported')) });
+      app.emit('web-contents-created', ev(), this); // synchronous in Electron, and the app depends on that order
+    }
+    // host -> us
+    __event(m) {
+      const f = this.mainFrame;
+      switch (m.e) {
+        case 'start': this.#loading = true; this.emit('did-start-loading'); this.emit('did-start-navigation', ev({ url: m.url, isSameDocument: false, isMainFrame: true, frame: f }), m.url, false, true, f.processId, f.routingId); break;
+        case 'commit': { for (const p of this.#ports.values()) p.close(); this.#ports.clear(); this.#url = f.url = m.url; f.frames = [];
+          if (m.go) this.index += m.go; else if (this.history[this.index]?.url !== m.url) { this.history.splice(++this.index); this.history.push({ url: m.url, title: '' }); }
+          this.emit('did-navigate', ev(), m.url, m.status ?? 200, m.statusText ?? 'OK'); this.emit('did-frame-navigate', ev(), m.url, m.status ?? 200, '', true, f.processId, f.routingId); break; }
+        case 'inpage': this.#url = f.url = m.url; if (m.replace && this.index >= 0) this.history[this.index].url = m.url; else { this.history.splice(++this.index); this.history.push({ url: m.url, title: this.#title }); }
+          this.emit('did-start-navigation', ev({ url: m.url, isSameDocument: true, isMainFrame: true, frame: f }), m.url, true, true, f.processId, f.routingId); this.emit('did-navigate-in-page', ev(), m.url, true, f.processId, f.routingId); break;
+        case 'dom': this.emit('dom-ready', ev()); break;
+        case 'finish': this.#loading = false; this.emit('did-frame-finish-load', ev(), true, f.processId, f.routingId); this.emit('did-finish-load', ev()); this.emit('did-stop-loading', ev()); this.emit('ready'); break;
+        case 'fail': this.#loading = false; this.emit('did-fail-load', ev(), m.code, m.desc, m.url, true, f.processId, f.routingId); this.emit('did-stop-loading', ev()); break;
+        case 'title': this.#title = m.title; { const e = ev(); this.emit('page-title-updated', e, m.title, true); if (!e.defaultPrevented) this.owner?.emit('page-title-updated', ev(), m.title, true); } break;
+        case 'focus': this.emit('focus', ev()); break; case 'blur': this.emit('blur', ev()); break;
+        case 'paint': this.owner?.__ready(); break;
+        case 'console': this.emit('console-message', { level: m.level, message: m.message, lineNumber: m.line || 0, sourceId: m.source || '', frame: f, preventDefault() {}, defaultPrevented: false }); if (process.env.CDA_TRACE) console.error(`[page ${this.id} ${m.level}]`, String(m.message).slice(0, 600)); break;
+        case 'gone': this.emit('render-process-gone', ev(), { reason: m.reason || 'crashed', exitCode: m.code || 1 }); break;
+      }
+    }
+    // Asked before the main frame leaves for a new URL; false cancels it.
+    __willNavigate(url) { const e = ev({ url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, initiator: this.mainFrame }); this.emit('will-frame-navigate', e); this.emit('will-navigate', e, url); return !e.defaultPrevented; }
+    __windowOpen(url, frameName, features) {
+      const d = this.#open ? this.#open({ url, frameName, features, disposition: 'foreground-tab', referrer: { url: this.#url, policy: 'default' } }) : { action: 'allow' };
+      if (d?.action !== 'allow') return;
+      const w = d.createWindow ? null : new BrowserWindow({ ...d.overrideBrowserWindowOptions }); if (!w) return;
+      this.emit('did-create-window', w, { url, frameName, options: {} }); w.loadURL(url).catch(noop);
+    }
+    async __ipc(m) {
+      // `m.url` is the origin-bearing frame URL reported by the host, never by page script.
+      const frame = this.mainFrame; if (m.url) frame.url = m.url; let settled = false;
+      const reply = (r) => { if (!settled) { settled = true; host.send({ t: 'ipc.reply', wc: this.id, rid: m.rid, doc: m.doc, ...r }); } };
+      let args; try { args = codec.decode(m.a); } catch (e) { return reply({ err: e.message }); }
+      const e = { sender: this, senderFrame: frame, frameId: frame.routingId, processId: frame.processId, type: 'frame', ports: [], preventDefault() {}, defaultPrevented: false, reply: (c, ...a) => frame.send(c, ...a) };
+      if (m.k === 'invoke') {
+        const h = frame.ipc.handlers.get(m.c) || this.ipc.handlers.get(m.c) || ipcMain.handlers.get(m.c);
+        if (!h) { note(`ipc handler ${m.c}`); return reply({ err: `Error invoking remote method '${m.c}': Error: No handler registered for '${m.c}'` }); }
+        try { reply({ v: codec.encode(await h(e, ...args)) }); } catch (x) { reply({ err: `Error invoking remote method '${m.c}': ${x}` }); }
+      } else if (m.k === 'sync') {
+        let set = false, val; Object.defineProperty(e, 'returnValue', { get: () => val, set: (v) => { val = v; set = true; reply({ v: codec.encode(v) }); } });
+        const n = [frame.ipc, this.ipc, ipcMain].map((t) => t.emit(m.c, e, ...args)).some(Boolean);
+        if (!n && !set) { note(`sync ipc ${m.c}`); reply({ v: codec.encode(null) }); }
+      } else {
+        for (const p of m.ports || []) e.ports.push(this.__remotePort(p));
+        this.emit('ipc-message', e, m.c, ...args); for (const t of [frame.ipc, this.ipc, ipcMain]) t.emit(m.c, e, ...args);
+      }
+    }
+    __post(_f, msg) { if (!this.#dead) host.send({ t: 'wc.post', wc: this.id, m: msg }); }
+    __addPort(p) { const id = `m${++this.#port}`; this.#ports.set(id, p); p.on('message', (e) => this.__post(null, { k: 'port', id, a: codec.encode(e.data) })); p.on('close', () => { this.#ports.delete(id); this.__post(null, { k: 'portclose', id }); }); p.start(); return id; }
+    __remotePort(id) { const { port1, port2 } = new MessageChannelMain(); this.#ports.set(id, port2); port2.on('message', (e) => this.__post(null, { k: 'port', id, a: codec.encode(e.data) })); port2.start(); return port1; }
+    __portMessage(m) { const p = this.#ports.get(m.id); if (!p) return; m.close ? p.close() : p.postMessage(codec.decode(m.a)); }
+
+    loadURL(url, o = {}) {
+      if (this.#dead) return Promise.reject(new Error('Object has been destroyed'));
+      this.#url ||= url; this.mainFrame.url ||= url; this.#loading = true;
+      return host.call({ t: 'wc.load', wc: this.id, url, headers: o.extraHeaders, ua: o.userAgent, base: o.baseURLForDataURL }).then((r) => {
+        if (r?.error) throw Object.assign(new Error(`${r.error} (${r.code ?? -2}) loading '${url}'`), { code: r.error, errno: r.code ?? -2, url }); });
+    }
+    loadFile(f, o = {}) { const u = require('node:url').pathToFileURL(path.resolve(appPath, f)); if (o.query) for (const k in o.query) u.searchParams.set(k, o.query[k]); if (o.hash) u.hash = o.hash; if (o.search) u.search = o.search; return this.loadURL(u.href); }
+    downloadURL(u) { host.send({ t: 'download', url: u }); }
+    getURL() { return this.#url; } getTitle() { return this.#title || this.#url; } isDestroyed() { return this.#dead; }
+    isLoading() { return this.#loading; } isLoadingMainFrame() { return this.#loading; } isWaitingForResponse() { return false; }
+    reload() { host.send({ t: 'wc.reload', wc: this.id }); } reloadIgnoringCache() { this.reload(); } stop() { host.send({ t: 'wc.stop', wc: this.id }); }
+    canGoBack() { return this.navigationHistory.canGoBack(); } canGoForward() { return this.navigationHistory.canGoForward(); } goBack() { this.navigationHistory.goBack(); } goForward() { this.navigationHistory.goForward(); }
+    send(c, ...a) { this.mainFrame.send(c, ...a); } postMessage(...a) { this.mainFrame.postMessage(...a); } sendToFrame(_f, c, ...a) { this.send(c, ...a); }
+    executeJavaScript(code) { return host.call({ t: 'wc.eval', wc: this.id, code: String(code) }).then((r) => codec.decode(r)); } executeJavaScriptInIsolatedWorld(_i, s) { return this.executeJavaScript(s.map((x) => x.code).join(';\n')); }
+    insertCSS(css) { const key = crypto.randomUUID(); return host.call({ t: 'wc.css', wc: this.id, key, css }).then(() => key); } removeInsertedCSS(key) { return host.call({ t: 'wc.css', wc: this.id, key, css: null }).then(noop); }
+    setWindowOpenHandler(f) { this.#open = f; }
+    focus() { host.send({ t: 'wc.focus', wc: this.id }); } isFocused() { return focused?.webContents === this || focused?.__views().includes(this); }
+    setZoomFactor(z) { this.#zoom = z; host.send({ t: 'wc.zoom', wc: this.id, zoom: z }); } getZoomFactor() { return this.#zoom; } get zoomFactor() { return this.#zoom; } set zoomFactor(z) { this.setZoomFactor(z); }
+    setZoomLevel(l) { this.setZoomFactor(1.2 ** l); } getZoomLevel() { return Math.log(this.#zoom) / Math.log(1.2); } get zoomLevel() { return this.getZoomLevel(); } set zoomLevel(l) { this.setZoomLevel(l); } setVisualZoomLevelLimits() { return Promise.resolve(); } setZoomMode() {}
+    setUserAgent(u) { this.userAgent = u; host.send({ t: 'wc.ua', wc: this.id, ua: u }); } getUserAgent() { return this.userAgent ?? app.userAgentFallback; }
+    openDevTools() {} closeDevTools() {} isDevToolsOpened() { return false; } isDevToolsFocused() { return false; } toggleDevTools() {} inspectElement() {}
+    setBackgroundThrottling(b) { this.backgroundThrottling = b; } getBackgroundThrottling() { return this.backgroundThrottling; } setAudioMuted(b) { this.audioMuted = b; } isAudioMuted() { return this.audioMuted; } isCurrentlyAudible() { return false; }
+    findInPage(text, o = {}) { const r = ++this.findId || (this.findId = 1); host.send({ t: 'wc.find', wc: this.id, text, forward: o.forward !== false, rid: r }); return r; } stopFindInPage() { host.send({ t: 'wc.find', wc: this.id, text: null }); }
+    capturePage() { return host.call({ t: 'wc.capture', wc: this.id }).then((r) => nativeImage.createFromBuffer(Buffer.from(r || '', 'base64'))); }
+    print(_o, cb) { cb?.(false, 'not supported'); } printToPDF() { return Promise.reject(new Error('printing is not supported')); }
+    getOSProcessId() { return process.pid; } getProcessId() { return this.id; } getType() { return this.type; } getPrintersAsync() { return Promise.resolve([]); } getMediaSourceId() { return `web:${this.id}`; }
+    undo() { this.#cmd('undo'); } redo() { this.#cmd('redo'); } cut() { this.#cmd('cut'); } copy() { this.#cmd('copy'); } paste() { this.#cmd('paste'); } selectAll() { this.#cmd('selectAll'); } delete() { this.#cmd('delete'); } pasteAndMatchStyle() { this.#cmd('paste'); } replaceMisspelling() {}
+    #cmd(c) { host.send({ t: 'wc.edit', wc: this.id, cmd: c }); } sendInputEvent() {} setIgnoreMenuShortcuts() {} isCrashed() { return false; } forcefullyCrashRenderer() {} invalidate() {} setImageAnimationPolicy() {} setWebRTCIPHandlingPolicy() {} getWebRTCIPHandlingPolicy() { return 'default'; } setWebRTCUDPPortRange() {} setDevToolsWebContents() {} startDrag() {} beginFrameSubscription() {} endFrameSubscription() {} setFrameRate() {} getFrameRate() { return 60; } isOffscreen() { return false; } startPainting() {} stopPainting() {} isPainting() { return true; } isBeingCaptured() { return false; } takeHeapSnapshot() { return Promise.reject(new Error('unsupported')); } savePage() { return Promise.reject(new Error('unsupported')); } getLastWebPreferences() { return this.prefs; } addWorkSpace() {} removeWorkSpace() {} enableDeviceEmulation() {} disableDeviceEmulation() {}
+    get opener() { return null; } get hostWebContents() { return null; } get devToolsWebContents() { return null; } get focusedFrame() { return this.isFocused() ? this.mainFrame : null; }
+    close() { this.destroy(); }
+    destroy() { if (this.#dead) return; this.#dead = true; contents.delete(this.id); for (const p of this.#ports.values()) p.close(); host.send({ t: 'wc.destroy', wc: this.id }); this.emit('destroyed'); }
+  }
+  WebContents.prototype.__methods = true;
+  const webContents = { getAllWebContents: () => [...contents.values()], getFocusedWebContents: () => focused?.webContents ?? null, fromId: (i) => contents.get(i), fromFrame: (f) => f?.wc, fromDevToolsTargetId: () => undefined };
+  const webFrameMain = { fromId: (p, r) => { const w = contents.get(p); return w && r === 1 ? w.mainFrame : undefined; }, fromFrameToken: (_p, t) => [...contents.values()].map((w) => w.mainFrame).find((f) => f.frameToken === t) ?? null };
+
+  // ---- views and windows
+  let nextView = 0, focused = null;
+  class View extends EventEmitter {
+    children = []; bounds = { x: 0, y: 0, width: 0, height: 0 }; visible = true;
+    constructor() { super(); this.setMaxListeners(0); this.vid = ++nextView; }
+    addChildView(v, i) { this.children = this.children.filter((c) => c !== v); if (v.parentView && v.parentView !== this) v.parentView.removeChildView(v); v.parentView = this; i === undefined ? this.children.push(v) : this.children.splice(i, 0, v); this.__sync(); }
+    removeChildView(v) { if (!this.children.includes(v)) return; this.children = this.children.filter((c) => c !== v); v.parentView = null; v.webContents && host.send({ t: 'wc.place', wc: v.webContents.id, win: null }); this.__sync(); }
+    setBounds(b) { this.bounds = { ...this.bounds, ...b }; this.emit('bounds-changed'); this.__sync(); } getBounds() { return { ...this.bounds }; }
+    setVisible(v) { this.visible = v; this.__sync(); } getVisible() { return this.visible; } setBackgroundColor(c) { this.bg = c; } setBorderRadius() {} setBackgroundBlur() {}
+    __root() { let v = this; while (v.parentView) v = v.parentView; return v; }
+    __sync() { const w = this.__root().win; if (w) w.__layout(); }
+  }
+  class WebContentsView extends View { constructor(o = {}) { super(); this.webContents = o.webContents || new WebContents(o.webPreferences || {}, 'window'); this.webContents.view = this; } }
+  class ImageView extends View { setImage() {} }
+  const size0 = () => display().workArea;
+  class BaseWindow extends EventEmitter {
+    #dead = false; #title; #vis = false; #min = false; #max = false; #full = false;
+    constructor(o = {}) {
+      super(); this.setMaxListeners(0); this.id = ++nextWin; this.options = o; this.#title = o.title ?? app.name;
+      const a = size0(); this.b = { x: o.x ?? 0, y: o.y ?? 0, width: o.width ?? 800, height: o.height ?? 600 };
+      this.main = !o.parent && !o.modal && o.frame !== false && o.focusable !== false && (o.width ?? 800) >= 600; if (this.main && process.env.CDA_FULLSCREEN !== '0') { this.b = { ...a }; this.#max = true; }
+      this.parent = o.parent || null; this.contentView = o.__view || new View(); this.contentView.win = this; this.contentView.bounds = { x: 0, y: 0, width: this.b.width, height: this.b.height };
+      windows.set(this.id, this); host.send({ t: 'win.create', win: this.id, main: this.main, modal: !!o.modal, bounds: this.b, title: this.#title, bg: o.backgroundColor, frame: o.frame !== false, transparent: !!o.transparent });
+      queueMicrotask(() => { if (o.show !== false) this.show(); });
+      for (const k of 'resizable movable minimizable maximizable closable focusable fullScreenable'.split(' ')) this[k] = o[k] !== false;
+      this.autoHideMenuBar = true; this.menuBarVisible = false; this.accessibleTitle = ''; this.excludedFromShownWindowsMenu = false; this.kiosk = false; this.documentEdited = false; this.representedFilename = ''; this.shadow = true;
+    }
+    __views() { const r = []; const walk = (v) => { if (v.webContents) r.push(v.webContents); v.children.forEach(walk); }; walk(this.contentView); return r; }
+    __layout() { let z = 0; const walk = (v, ox, oy, vis) => { const x = ox + v.bounds.x, y = oy + v.bounds.y, s = vis && v.visible;
+      if (v.webContents && !v.webContents.isDestroyed()) { v.webContents.owner = this; host.send({ t: 'wc.place', wc: v.webContents.id, win: this.id, z: z++, visible: s, bounds: { x, y, width: v.bounds.width, height: v.bounds.height } }); }
+      v.children.forEach((c) => walk(c, x, y, s)); }; walk(this.contentView, 0, 0, true); }
+    __ready() { if (!this.rts) { this.rts = true; this.emit('ready-to-show'); } }
+    __resize(b) { this.b = { ...b }; this.contentView.bounds = { x: 0, y: 0, width: b.width, height: b.height }; this.__layout(); this.contentView.emit('bounds-changed'); this.emit('resize'); this.emit('resized'); }
+    __focus(on) { if (on) { if (focused === this) return; focused = this; this.emit('focus', ev()); app.emit('browser-window-focus', ev(), this); } else if (focused === this) { focused = null; this.emit('blur', ev()); app.emit('browser-window-blur', ev(), this); } }
+    show() { if (this.#dead) return; const was = this.#vis; this.#vis = true; host.send({ t: 'win.show', win: this.id }); if (!was) this.emit('show'); this.focus(); } showInactive() { this.#vis = true; host.send({ t: 'win.show', win: this.id, inactive: true }); this.emit('show'); }
+    hide() { if (!this.#vis) return; this.#vis = false; host.send({ t: 'win.hide', win: this.id }); this.emit('hide'); this.__focus(false); }
+    isVisible() { return this.#vis; } focus() { host.send({ t: 'win.focus', win: this.id }); if (this.#vis) this.__focus(true); } blur() { this.__focus(false); } isFocused() { return focused === this; }
+    close() { if (this.#dead) return; const e = ev(); this.emit('close', e); if (e.defaultPrevented) return; this.destroy(); }
+    destroy() { if (this.#dead) return; this.#dead = true; this.__focus(false); for (const w of this.__views()) if (w.type === 'window' && w === this.webContents) w.destroy(); windows.delete(this.id); host.send({ t: 'win.destroy', win: this.id }); this.emit('closed'); if (!windows.size && !quitting) app.emit('window-all-closed'); }
+    isDestroyed() { return this.#dead; } minimize() { this.#min = true; host.send({ t: 'win.minimize', win: this.id }); this.emit('minimize'); } restore() { if (this.#min) { this.#min = false; this.emit('restore'); } } isMinimized() { return this.#min; }
+    maximize() { this.#max = true; this.emit('maximize'); } unmaximize() { if (!this.main) { this.#max = false; this.emit('unmaximize'); } } isMaximized() { return this.#max; } setFullScreen(f) { this.#full = f; this.emit(f ? 'enter-full-screen' : 'leave-full-screen'); } isFullScreen() { return this.#full; } isSimpleFullScreen() { return false; } setSimpleFullScreen() {} isNormal() { return !this.#max && !this.#min && !this.#full; }
+    setBounds(b) { if (this.main && this.#max) return; const n = { ...this.b, ...b }; host.send({ t: 'win.bounds', win: this.id, bounds: n }); this.__resize(n); } getBounds() { return { ...this.b }; } getNormalBounds() { return { ...this.b }; } getContentBounds() { return { ...this.b }; } setContentBounds(b) { this.setBounds(b); }
+    setSize(width, height) { this.setBounds({ width, height }); } getSize() { return [this.b.width, this.b.height]; } setContentSize(w, h) { this.setSize(w, h); } getContentSize() { return this.getSize(); } setPosition(x, y) { this.setBounds({ x, y }); } getPosition() { return [this.b.x, this.b.y]; } center() {}
+    setMinimumSize(w, h) { this.min = [w, h]; } getMinimumSize() { return this.min || [0, 0]; } setMaximumSize() {} getMaximumSize() { return [0, 0]; } setAspectRatio() {}
+    setTitle(t) { this.#title = t; host.send({ t: 'win.title', win: this.id, title: t }); } getTitle() { return this.#title; } get title() { return this.#title; } set title(t) { this.setTitle(t); }
+    setBackgroundColor(c) { this.bg = c; host.send({ t: 'win.bg', win: this.id, bg: c }); } getBackgroundColor() { return this.bg || this.options.backgroundColor || '#FFFFFF'; }
+    setContentView(v) { this.contentView = v; v.win = this; this.__layout(); } getContentView() { return this.contentView; } getChildWindows() { return [...windows.values()].filter((w) => w.parent === this); } getParentWindow() { return this.parent; } setParentWindow(p) { this.parent = p; } isModal() { return !!this.options.modal; }
+    getNativeWindowHandle() { return Buffer.alloc(8); } getMediaSourceId() { return `window:${this.id}:0`; } setAlwaysOnTop() {} isAlwaysOnTop() { return false; } moveTop() {} moveAbove() {} setOpacity() {} getOpacity() { return 1; } setHasShadow() {} hasShadow() { return false; } setSkipTaskbar() {} setIcon() {} setMenu() {} removeMenu() {} setMenuBarVisibility() {} isMenuBarVisible() { return false; } setAutoHideMenuBar() {} isMenuBarAutoHide() { return true; }
+    setProgressBar() {} flashFrame() {} setOverlayIcon() {} setVisibleOnAllWorkspaces() {} isVisibleOnAllWorkspaces() { return false; } setIgnoreMouseEvents() {} setContentProtection() {} isContentProtected() { return false; } setFocusable() {} isFocusable() { return true; } setTitleBarOverlay() {} setWindowButtonVisibility() {} setWindowButtonPosition() {} getWindowButtonPosition() { return null; } setVibrancy() {} setBackgroundMaterial() {} setShape() {} setEnabled() {} isEnabled() { return true; } setDocumentEdited() {} isDocumentEdited() { return false; } setRepresentedFilename() {} getRepresentedFilename() { return ''; } invalidateShadow() {} setKiosk() {} isKiosk() { return false; } isTabletMode() { return true; } setTouchBar() {} setSheetOffset() {} hookWindowMessage() {} unhookWindowMessage() {} setAccentColor() {} getAccentColor() { return ''; }
+    setResizable(v) { this.resizable = v; } isResizable() { return this.resizable; } setMovable(v) { this.movable = v; } isMovable() { return this.movable; } setMinimizable(v) { this.minimizable = v; } isMinimizable() { return this.minimizable; } setMaximizable(v) { this.maximizable = v; } isMaximizable() { return this.maximizable; } setClosable(v) { this.closable = v; } isClosable() { return this.closable; } setFullScreenable(v) { this.fullScreenable = v; } isFullScreenable() { return this.fullScreenable; }
+    static getAllWindows() { return [...windows.values()]; } static getFocusedWindow() { return focused; } static fromId(i) { return windows.get(i) ?? null; }
+  }
+  class BrowserWindow extends BaseWindow {
+    constructor(o = {}) { const v = new WebContentsView({ webPreferences: o.webPreferences, webContents: o.webContents }); super({ ...o, __view: v }); this.webContents = v.webContents; this.webContents.owner = this; this.__layout(); app.emit('browser-window-created', ev(), this); }
+    loadURL(u, o) { return this.webContents.loadURL(u, o); } loadFile(f, o) { return this.webContents.loadFile(f, o); } reload() { this.webContents.reload(); } capturePage() { return this.webContents.capturePage(); }
+    getBrowserViews() { return []; } getBrowserView() { return null; } setBrowserView() {} addBrowserView(v) { this.contentView.addChildView(v); } removeBrowserView(v) { this.contentView.removeChildView(v); } focusOnWebView() { this.webContents.focus(); } blurWebView() {} showDefinitionForSelection() {} previewFile() {}
+    get id() { return this._id; } set id(v) { this._id = v; }
+    static getAllWindows() { return [...windows.values()].filter((w) => w instanceof BrowserWindow); } static getFocusedWindow() { return focused instanceof BrowserWindow ? focused : null; } static fromId(i) { return windows.get(i) ?? null; } static fromWebContents(w) { return w?.owner ?? null; } static fromBrowserView(v) { return v?.webContents?.owner ?? null; }
+  }
+
+  // ---- ports and helper processes
+  class MessagePortMain extends EventEmitter {
+    constructor(p) { super(); this.port = p; p.on('message', (data) => this.emit('message', { data: data?.data, ports: (data?.ports || []).map((x) => new MessagePortMain(x)) })); p.on('close', () => this.emit('close')); }
+    start() { this.port.start(); } close() { this.port.close(); } postMessage(data, ports = []) { const r = ports.map((p) => p.port); this.port.postMessage({ data, ports: r }, r); }
+    on(e, f) { super.on(e, f); if (e !== 'message' || !this.port) return this; return this; }
+  }
+  class MessageChannelMain { constructor() { const c = new MessageChannel(); this.port1 = new MessagePortMain(c.port1); this.port2 = new MessagePortMain(c.port2); for (const p of [c.port1, c.port2]) p.unref?.(); } }
+  const utilityProcess = { fork: (m, a = [], o = {}) => {
+    const c = cp.fork(path.join(__dirname, 'utility.js'), [m, ...a], { env: { ...(o.env || process.env), CDA_RES: resources }, cwd: o.cwd, execArgv: o.execArgv || [], serialization: 'advanced', stdio: [o.stdio === 'pipe' || o.stdio?.[0] === 'pipe' ? 'pipe' : 'ignore', o.stdio === 'pipe' || o.stdio?.[1] === 'pipe' ? 'pipe' : 'inherit', o.stdio === 'pipe' || o.stdio?.[2] === 'pipe' ? 'pipe' : 'inherit', 'ipc'] });
+    const u = new EventEmitter(), ports = new Map(); let n = 0; u.stdout = c.stdout; u.stderr = c.stderr;
+    Object.defineProperty(u, 'pid', { get: () => (c.exitCode === null && c.signalCode === null ? c.pid : undefined) });
+    u.kill = () => c.kill();
+    u.postMessage = (data, transfer = []) => { const ids = transfer.map((p) => { const id = `p${++n}`; ports.set(id, p); p.on('message', (e) => c.connected && c.send({ port: id, data: e.data })); p.on('close', () => c.connected && c.send({ port: id, close: true })); p.start(); return id; }); if (c.connected) c.send({ data, ports: ids }); };
+    c.on('message', (x) => { if (x.port) { const p = ports.get(x.port); if (p) x.close ? p.close() : p.postMessage(x.data); } else u.emit('message', x.data); });
+    c.on('spawn', () => u.emit('spawn')); c.on('exit', (code, sig) => u.emit('exit', code ?? (sig ? 1 : 0))); c.on('error', (e) => { console.error('[utility]', e.message); u.emit('error', 'FatalError', '', ''); });
+    return u; } };
+
+  // ---- menus, dialogs, shell and device state
+  class MenuItem { constructor(o) { Object.assign(this, { type: o.submenu ? 'submenu' : 'normal', enabled: true, visible: true, checked: false, label: '', id: undefined }, o); if (o.submenu && !(o.submenu instanceof Menu)) this.submenu = Menu.buildFromTemplate(o.submenu); this.commandId = ++MenuItem.n; } } MenuItem.n = 0;
+  class Menu extends EventEmitter {
+    items = []; static app = null; append(i) { this.items.push(i); } insert(p, i) { this.items.splice(p, 0, i); } getMenuItemById(id) { for (const i of this.items) { if (i.id === id) return i; const s = i.submenu?.getMenuItemById(id); if (s) return s; } return null; }
+    static buildFromTemplate(t) { const m = new Menu(); t.forEach((i) => m.append(i instanceof MenuItem ? i : new MenuItem(i))); return m; } static setApplicationMenu(m) { Menu.app = m; } static getApplicationMenu() { return Menu.app; } static sendActionToFirstResponder() {}
+    popup(o = {}) { this.emit('menu-will-show'); const flat = new Map(); const ser = (m) => m.items.filter((i) => i.visible).map((i) => { flat.set(i.commandId, i); return { id: i.commandId, type: i.type, label: (i.label || i.role || '').replace(/&(?!&)/g, ''), enabled: i.enabled, checked: i.checked, sub: i.submenu ? ser(i.submenu) : undefined }; });
+      host.call({ t: 'menu', items: ser(this), x: o.x, y: o.y }).catch(() => null).then((id) => { const i = flat.get(id); this.emit('menu-will-close'); if (i) { const w = o.window || focused, c = w?.webContents; if (i.click) i.click(i, w, ev()); else if (typeof c?.[i.role] === 'function') c[i.role](); } o.callback?.(); }); }
+    closePopup() {}
+  }
+  class Tray extends EventEmitter { setImage() {} setToolTip() {} setTitle() {} getTitle() { return ''; } setContextMenu() {} popUpContextMenu() {} closeContextMenu() {} setPressedImage() {} setIgnoreDoubleClickEvents() {} getBounds() { return { x: 0, y: 0, width: 0, height: 0 }; } destroy() { this.dead = true; } isDestroyed() { return !!this.dead; } displayBalloon() {} focus() {} getGUID() { return null; } }
+  const opt = (a) => (a[0] instanceof BaseWindow || a[0] == null ? a[1] : a[0]) || {};
+  const dialog = {
+    showMessageBox: (...a) => { const o = opt(a); return host.call({ t: 'dialog', title: o.title, message: o.message, detail: o.detail, buttons: o.buttons?.length ? o.buttons : ['OK'], cancelId: o.cancelId, checkbox: o.checkboxLabel, checked: o.checkboxChecked }).then((r) => ({ response: r?.response ?? o.cancelId ?? 0, checkboxChecked: !!r?.checked })); },
+    showMessageBoxSync: (...a) => { const o = opt(a); host.send({ t: 'toast', text: o.message }); return o.cancelId ?? 0; }, showErrorBox: (title, text) => { console.error('[errorBox]', title, text); host.send({ t: 'error', title, text }); },
+    showOpenDialog: (...a) => { const o = opt(a); return host.call({ t: 'open', title: o.title, properties: o.properties || ['openFile'], filters: o.filters, defaultPath: o.defaultPath }).then((r) => ({ canceled: !r?.length, filePaths: r || [] })); }, showOpenDialogSync: () => undefined,
+    showSaveDialog: (...a) => { const o = opt(a); return host.call({ t: 'save', title: o.title, defaultPath: o.defaultPath, filters: o.filters }).then((r) => ({ canceled: !r, filePath: r || '' })); }, showSaveDialogSync: () => undefined, showCertificateTrustDialog: () => Promise.resolve() };
+  const shell = { openExternal: (u) => host.call({ t: 'openExternal', url: String(u) }).then(noop), openPath: (p) => host.call({ t: 'openPath', path: p }).then(() => '', (e) => e.message), showItemInFolder: (p) => host.send({ t: 'openPath', path: path.dirname(p) }), beep: noop,
+    trashItem: async (p) => { const d = path.join(home, '.local/share/Trash/files'); await fs.promises.mkdir(d, { recursive: true }); await fs.promises.cp(p, path.join(d, `${path.basename(p)}.${Date.now()}`), { recursive: true }); await fs.promises.rm(p, { recursive: true }); }, readShortcutLink() { throw new Error('Windows only'); }, writeShortcutLink: () => false };
+  const state = { width: +process.env.CDA_WIDTH || 1200, height: +process.env.CDA_HEIGHT || 800, scale: +process.env.CDA_SCALE || 1, dark: process.env.CDA_DARK === '1', battery: false, clip: '' };
+  const display = () => { const r = { x: 0, y: 0, width: state.width, height: state.height }; return { id: 1, label: 'Phone', bounds: r, workArea: { ...r }, size: { width: r.width, height: r.height }, workAreaSize: { width: r.width, height: r.height }, scaleFactor: state.scale, rotation: 0, internal: true, touchSupport: 'available', monochrome: false, accelerometerSupport: 'available', colorSpace: '', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, nativeOrigin: { x: 0, y: 0 }, detected: true, maximumCursorSize: { width: 0, height: 0 } }; };
+  const same = (x) => x;
+  const screen = Object.assign(new EventEmitter(), { getPrimaryDisplay: display, getAllDisplays: () => [display()], getDisplayMatching: display, getDisplayNearestPoint: display, getCursorScreenPoint: () => ({ x: 0, y: 0 }), dipToScreenPoint: same, screenToDipPoint: same, dipToScreenRect: (_w, r) => r, screenToDipRect: (_w, r) => r });
+  class NativeTheme extends EventEmitter { #s = 'system'; get themeSource() { return this.#s; } set themeSource(v) { const b = this.shouldUseDarkColors; this.#s = v; host.send({ t: 'theme', source: v }); if (b !== this.shouldUseDarkColors) this.emit('updated'); } get shouldUseDarkColors() { return this.#s === 'dark' || (this.#s === 'system' && state.dark); } shouldUseHighContrastColors = false; shouldUseInvertedColorScheme = false; inForcedColorsMode = false; prefersReducedTransparency = false; shouldUseDarkColorsForSystemIntegratedUI = false; shouldDifferentiateWithoutColor = false; }
+  const nativeTheme = new NativeTheme();
+  const clipboard = { readText: () => state.clip, writeText: (t) => { state.clip = String(t); host.send({ t: 'clip', text: state.clip }); }, write: (d) => clipboard.writeText(d.text ?? d.html ?? ''), read: () => '', readHTML: () => '', writeHTML: (t) => clipboard.writeText(t), readRTF: () => '', writeRTF: noop, readImage: () => nativeImage.createEmpty(), writeImage: noop, readBuffer: () => Buffer.alloc(0), writeBuffer: noop, readBookmark: () => ({ title: '', url: '' }), writeBookmark: noop, availableFormats: () => (state.clip ? ['text/plain'] : []), has: () => false, clear: () => clipboard.writeText(''), readFindText: () => '', writeFindText: noop };
+  class Notification extends EventEmitter { constructor(o = {}) { super(); Object.assign(this, o); this.nid = crypto.randomUUID(); } static live = new Map(); static isSupported() { return true; } static handleActivation() {} static getHistory() { return Promise.resolve([]); } show() { Notification.live.set(this.nid, this); host.send({ t: 'notify', id: this.nid, title: this.title, body: this.body, silent: !!this.silent }); this.emit('show', ev()); } close() { Notification.live.delete(this.nid); host.send({ t: 'notify.close', id: this.nid }); this.emit('close', ev()); } }
+  const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active', getSystemIdleTime: () => 0, isOnBatteryPower: () => state.battery, getCurrentThermalState: () => 'nominal' }); Object.defineProperty(powerMonitor, 'onBatteryPower', { get: () => state.battery });
+  let psb = 0; const blockers = new Set(); const powerSaveBlocker = { start: (type) => { blockers.add(++psb); host.send({ t: 'wake', on: true, type }); return psb; }, stop: (i) => { blockers.delete(i); if (!blockers.size) host.send({ t: 'wake', on: false }); return true; }, isStarted: (i) => blockers.has(i) };
+  // The key comes from the host (Android Keystore); without one, encryption is reported unavailable.
+  const key = process.env.CDA_KEY ? crypto.createHash('sha256').update(process.env.CDA_KEY).digest() : null; delete process.env.CDA_KEY;
+  const safeStorage = { isEncryptionAvailable: () => !!key, getSelectedStorageBackend: () => (key ? 'gnome_libsecret' : 'basic_text'), setUsePlainTextEncryption: noop,
+    encryptString: (s) => { if (!key) throw new Error('Encryption is not available'); const iv = crypto.randomBytes(12), c = crypto.createCipheriv('aes-256-gcm', key, iv); const d = Buffer.concat([c.update(String(s), 'utf8'), c.final()]); return Buffer.concat([Buffer.from('a10'), iv, c.getAuthTag(), d]); },
+    decryptString: (b) => { b = Buffer.from(b); if (!key || b.subarray(0, 3).toString() !== 'a10') throw new Error('Error while decrypting the ciphertext provided to safeStorage.decryptString.'); const d = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(3, 15)); d.setAuthTag(b.subarray(15, 31)); return Buffer.concat([d.update(b.subarray(31)), d.final()]).toString('utf8'); } };
+  safeStorage.isAsyncEncryptionAvailable = async () => !!key; safeStorage.encryptStringAsync = async (s) => safeStorage.encryptString(s); safeStorage.decryptStringAsync = async (b) => ({ result: safeStorage.decryptString(b), shouldReEncrypt: false });
+  const autoUpdater = Object.assign(new EventEmitter(), { setFeedURL: noop, getFeedURL: () => '', checkForUpdates: noop, quitAndInstall: noop });
+  const params = {}; const crashReporter = { start: noop, addExtraParameter: (k, v) => { params[k] = v; }, removeExtraParameter: (k) => { delete params[k]; }, getParameters: () => ({ ...params }), getUploadToServer: () => false, setUploadToServer: noop, getLastCrashReport: () => null, getUploadedReports: () => [], getCrashesDirectory: () => app.getPath('crashDumps') };
+  const media = { getMediaAccessStatus: () => 'granted', askForMediaAccess: () => Promise.resolve(false), getAnimationSettings: () => ({ shouldRenderRichAnimation: true, scrollAnimationsEnabledBySystem: true, prefersReducedMotion: false }), getAccentColor: () => 'd97757ff', getColor: () => '#000000', canPromptTouchID: () => false, promptTouchID: () => Promise.reject(new Error('unavailable')), isTrustedAccessibilityClient: () => false, getUserDefault: () => undefined, subscribeNotification: () => 0, unsubscribeNotification: noop };
+  const systemPreferences = strict('systemPreferences', Object.assign(new EventEmitter(), media));
+
+  // ---- events from the host
+  const wc = (m) => contents.get(m.wc);
+  host.on('wc.event', (m) => wc(m)?.__event(m)); host.on('ipc', (m) => wc(m)?.__ipc(m)); host.on('port', (m) => wc(m)?.__portMessage(m));
+  host.on('ask.navigate', (m) => host.send({ t: 'answer', rid: m.rid, ok: wc(m)?.__willNavigate(m.url) ?? false })); host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || ''));
+  host.on('fetch', (m) => (wc(m)?.session ?? Session.defaultSession()).__serve(m, wc(m), host));
+  host.on('win.resized', (m) => windows.get(m.win)?.__resize(m.bounds)); host.on('win.focused', (m) => windows.get(m.win)?.__focus(m.on)); host.on('win.close', (m) => windows.get(m.win)?.close());
+  host.on('state', (m) => { const dark = nativeTheme.shouldUseDarkColors, bat = state.battery; Object.assign(state, m.state); if (dark !== nativeTheme.shouldUseDarkColors) nativeTheme.emit('updated'); if (bat !== state.battery) powerMonitor.emit(state.battery ? 'on-battery' : 'on-ac'); if (m.state.width) screen.emit('display-metrics-changed', ev(), display(), ['bounds', 'workArea']); });
+  host.on('openUrl', (m) => app.emit('second-instance', ev(), [process.argv[0], m.url], home, {})); host.on('lifecycle', (m) => { powerMonitor.emit(m.foreground ? 'resume' : 'suspend'); }); host.on('notify.click', (m) => Notification.live.get(m.id)?.emit('click', ev()));
+
+  const e = { app: strict('app', app), ipcMain, BrowserWindow, BaseWindow, View, WebContentsView, ImageView, BrowserView: WebContentsView, webContents, webFrameMain, session: Session.module, protocol: null, net: require('./net.js')(Session), Menu, MenuItem, Tray, dialog, shell, screen, nativeTheme, nativeImage, clipboard, Notification, powerMonitor, powerSaveBlocker, safeStorage, autoUpdater, crashReporter, systemPreferences, utilityProcess, MessageChannelMain, MessagePortMain,
+    globalShortcut: { register: () => false, registerAll: noop, isRegistered: () => false, unregister: noop, unregisterAll: noop, setSuspended: noop, isSuspended: () => false },
+    desktopCapturer: { getSources: () => Promise.resolve([]) }, contentTracing: { getCategories: () => Promise.resolve([]), startRecording: () => Promise.resolve(), stopRecording: () => Promise.reject(new Error('unsupported')), getTraceBufferUsage: () => Promise.resolve({ value: 0, percentage: 0 }) },
+    netLog: { currentlyLogging: false, startLogging: () => Promise.resolve(), stopLogging: () => Promise.resolve() }, pushNotifications: Object.assign(new EventEmitter(), { registerForAPNSNotifications: () => Promise.reject(new Error('unsupported')), unregisterForAPNSNotifications: noop }), ShareMenu: class { popup() {} }, TouchBar: class {}, inAppPurchase: new EventEmitter(), parentPort: undefined };
+  Object.defineProperty(e, 'protocol', { enumerable: true, get: () => Session.module.defaultSession.protocol });
+  // The host reports the first real page; the launcher keeps this version only once that has happened.
+  host.on('healthy', () => { if (process.env.CDA_HEALTHY) try { fs.writeFileSync(process.env.CDA_HEALTHY, ''); } catch {} });
+  process.on('exit', () => { if (process.env.CDA_REPORT) fs.writeFileSync(process.env.CDA_REPORT, [...missing.keys()].sort().join('\n') + '\n'); });
+  return strict('electron', e);
+};

@@ -1,0 +1,59 @@
+package dev.deskcompat
+
+import android.content.Context
+import android.net.ConnectivityManager
+import android.os.Build
+import android.os.Environment
+import android.system.Os
+import java.io.File
+import java.net.URL
+import java.security.MessageDigest
+
+/** The private Ubuntu environment and the proot command that enters it. */
+class Linux(private val c: Context) {
+    val root = File(c.filesDir, "ubuntu"); private val lib = c.applicationInfo.nativeLibraryDir; private val arm = Build.SUPPORTED_ABIS[0] == "arm64-v8a"
+    val socket get() = File(root, "run/cda.sock"); private val prefs = c.getSharedPreferences("app", 0)
+    val installed get() = File(root, "opt/claude/current").let { java.nio.file.Files.isSymbolicLink(it.toPath()) } || java.nio.file.Files.isSymbolicLink(File(root, "opt/claude/next").toPath())
+    var folders: Set<String> get() = prefs.getStringSet("folders", emptySet())!!; set(v) { prefs.edit().putStringSet("folders", v).apply() }
+    private val url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-${if (arm) "arm64" else "amd64"}.tar.gz"
+    private val sha = if (arm) "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2" else "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
+
+    /** Deletes a tree without following links, so nothing outside it can be touched. */
+    private fun wipe(f: File) { val p = f.toPath(); if (!java.nio.file.Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return; java.nio.file.Files.walk(p).use { s -> s.sorted(Comparator.reverseOrder()).forEach { java.nio.file.Files.delete(it) } } }
+
+    /** Copies our scripts in on every start, so an APK update also updates them. */
+    fun syncScripts() {
+        val dst = File(root, "opt/cda"); wipe(dst)
+        fun copy(a: String, d: File) { val l = c.assets.list(a)!!; if (l.isEmpty()) { d.parentFile!!.mkdirs(); c.assets.open(a).use { i -> d.outputStream().use { i.copyTo(it) } }; if (a.endsWith(".sh")) Os.chmod(d.path, 493) } else l.forEach { copy("$a/$it", File(d, it)) } }
+        copy("cda", dst)
+        val dns = c.getSystemService(ConnectivityManager::class.java).let { m -> m.getLinkProperties(m.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress?.substringBefore('%') } }.orEmpty()
+        File(root, "etc/resolv.conf").apply { delete(); writeText((dns + listOf("1.1.1.1", "8.8.8.8")).distinct().take(3).joinToString("") { "nameserver $it\n" }) }
+        File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n"); File(root, "root/projects").mkdirs(); File(root, "run").mkdirs()
+        // Files Android hides from apps, with harmless stand-ins.
+        val p = File(c.filesDir, "proc").apply { mkdirs() }; val n = Runtime.getRuntime().availableProcessors()
+        File(p, "stat").writeText("cpu  1 0 1 1 0 0 0 0 0 0\n" + (0 until n).joinToString("") { "cpu$it 1 0 1 1 0 0 0 0 0 0\n" } + "btime 1\n"); File(p, "loadavg").writeText("0.10 0.10 0.10 1/100 1\n"); File(p, "uptime").writeText("1000.0 1000.0\n"); File(p, "version").writeText("Linux version 5.15.0 (android)\n"); File(p, "vmstat").writeText("nr_free_pages 1\n")
+    }
+
+    fun installBase(step: (String) -> Unit) {
+        if (File(root, "etc/.base-ok").exists()) return
+        wipe(root); val tmp = File(c.cacheDir, "base.tar.gz"); step("Downloading Ubuntu")
+        val md = MessageDigest.getInstance("SHA-256"); val con = URL(url).openConnection().apply { connectTimeout = 20000; readTimeout = 30000 }; val total = con.contentLengthLong; var got = 0L; var shown = -1L
+        con.getInputStream().use { i -> tmp.outputStream().use { o -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n); o.write(b, 0, n); got += n; if (total > 0 && got * 20 / total != shown) { shown = got * 20 / total; step("Downloading Ubuntu ${shown * 5}%") } } } }
+        val sum = md.digest().joinToString("") { "%02x".format(it) }; if (sum != sha) { tmp.delete(); throw SecurityException("Ubuntu download did not match its checksum") }
+        step("Unpacking Ubuntu"); tmp.inputStream().use { Untar.extract(it, root, { t, f -> Os.symlink(t, f.path) }, { f, m -> Os.chmod(f.path, m) }) }
+        tmp.delete(); File(root, "etc/.base-ok").writeText("1")
+    }
+
+    fun process(vararg cmd: String, env: Map<String, String> = emptyMap()): Process {
+        val a = mutableListOf("$lib/libproot.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.path, "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/proc/self/fd:/dev/fd", "-b", "${root.path}/tmp:/dev/shm", "-w", "/root/projects")
+        for (f in listOf("stat", "loadavg", "uptime", "version", "vmstat")) if (runCatching { File("/proc/$f").readText() }.isFailure) a += listOf("-b", "${c.filesDir}/proc/$f:/proc/$f")
+        val sd = Environment.getExternalStorageDirectory(); for (f in folders) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += listOf("-b", "${it.path}:/root/Phone/$f") }
+        a += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash", "TMPDIR=/tmp", "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ=${java.util.TimeZone.getDefault().id}") + env.map { "${it.key}=${it.value}" } + cmd
+        return ProcessBuilder(a).redirectErrorStream(true).apply { environment().apply { clear(); put("LD_LIBRARY_PATH", lib); put("PROOT_LOADER", "$lib/libproot-loader.so"); put("PROOT_TMP_DIR", c.cacheDir.path); put("HOME", c.filesDir.path) } }.start()
+    }
+
+    fun setup(what: String, line: (String) -> Unit): Int { val p = process("/bin/bash", "/opt/cda/setup.sh", what); p.outputStream.close(); p.inputStream.bufferedReader().forEachLine(line); return p.waitFor() }
+
+    /** Real file behind a path inside the environment. */
+    fun real(path: String): File { for (f in folders) { val m = "/root/Phone/$f"; if (path == m || path.startsWith("$m/")) return File(Environment.getExternalStorageDirectory(), f + path.removePrefix(m)) }; return File(root, path.trimStart('/')) }
+}
