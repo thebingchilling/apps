@@ -57,8 +57,8 @@ final class CastServer {
     private final Handler handler;
     private final Messenger inbox;
     private final IBinder.DeathRecipient gone;
-    private final Runnable scan = this::scan;
-    private final Runnable timeout = () -> failed("The display didn't answer");
+    private final Runnable scan = guarded("search", this::scan);
+    private final Runnable timeout = guarded("time-out", () -> failed("The display didn't answer"));
     private Messenger client;
     private WifiP2pManager wifi;
     private WifiP2pManager.Channel channel;
@@ -72,7 +72,7 @@ final class CastServer {
         this.context = context;
         this.handler = handler;
         inbox = new Messenger(new Handler(handler.getLooper(), this::received));
-        gone = () -> handler.post(this::reset);
+        gone = () -> handler.post(guarded("clean-up", this::reset));
         try {
             register(new BroadcastReceiver() {
                 @Override
@@ -87,6 +87,17 @@ final class CastServer {
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "casting not available", t);
         }
+    }
+
+    // Anything thrown on this thread would take all of Android down with it.
+    private Runnable guarded(String what, Runnable action) {
+        return () -> {
+            try {
+                action.run();
+            } catch (Throwable t) {
+                module.log(Log.ERROR, TAG, "cast " + what + " failed", t);
+            }
+        };
     }
 
     private void register(BroadcastReceiver receiver, IntentFilter filter, String permission) {
@@ -143,7 +154,7 @@ final class CastServer {
             }
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "cast request " + m.what + " failed", t);
-            failed("Something went wrong: " + t.getClass().getSimpleName());
+            if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
         }
         return true;
     }
@@ -221,7 +232,8 @@ final class CastServer {
             @Override
             public void onFailure(int reason) {
                 module.log(Log.WARN, TAG, "Wi-Fi Direct " + what + " failed, reason " + reason);
-                if (what.equals("join") && target != null) failed("Wi-Fi couldn't reach the display (" + reason + ")");
+                if (!what.equals("join") || target == null) return;
+                guarded(what, () -> failed("Wi-Fi couldn't reach the display (" + reason + ")")).run();
             }
         };
     }
@@ -254,7 +266,7 @@ final class CastServer {
     }
 
     private void peers() {
-        wifi.requestPeers(channel, list -> {
+        wifi.requestPeers(channel, list -> guarded("list", () -> {
             List<WifiP2pDevice> found = new ArrayList<>();
             for (WifiP2pDevice d : list.getDeviceList()) {
                 WifiP2pWfdInfo info = d.getWfdInfo();
@@ -262,7 +274,7 @@ final class CastServer {
                         || info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_SOURCE_OR_PRIMARY_SINK)) found.add(d);
             }
             nearby(true, found);
-        });
+        }).run());
     }
 
     private void nearby(boolean on, List<WifiP2pDevice> found) {
@@ -305,7 +317,7 @@ final class CastServer {
         NetworkInfo network = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
         if (target == null || network == null) return;
         if (network.isConnected()) {
-            wifi.requestGroupInfo(channel, this::joined);
+            wifi.requestGroupInfo(channel, group -> guarded("join", () -> joined(group)).run());
         } else if (linked && !network.isConnectedOrConnecting()) {
             failed("The connection was lost");
         }

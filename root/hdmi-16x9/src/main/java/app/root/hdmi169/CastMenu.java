@@ -136,7 +136,7 @@ final class CastMenu extends Dialog {
                 int index = i;
                 row(cast.names.get(i), "Wireless display", () -> cast.connect(index));
             }
-            if (cast.serverReady()) row(Cast.TEST_NAME, "On this phone. Checks casting without a TV.", cast::connectTest);
+            if (cast.serverReady()) row(Cast.TEST_NAME, "On this phone, no TV needed", cast::connectTest);
         } else {
             button(on ? "Disconnect" : "Cancel", cast::disconnect);
         }

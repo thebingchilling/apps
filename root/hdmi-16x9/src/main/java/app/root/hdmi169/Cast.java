@@ -81,8 +81,9 @@ final class Cast {
         }
         if (menu != null) return;
         if (run == null) problem = null;
-        menu = new CastMenu(context, this);
-        menu.show();
+        CastMenu opened = new CastMenu(context, this);
+        opened.show();
+        menu = opened;
         server = null;
         context.sendBroadcast(new Intent(ACTION_SERVER).setPackage("android").putExtra("client", inbox)
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
@@ -107,7 +108,11 @@ final class Cast {
     }
 
     private void announce(String name) {
-        Settings.Global.putString(context.getContentResolver(), SETTING, name);
+        try {
+            Settings.Global.putString(context.getContentResolver(), SETTING, name);
+        } catch (Throwable t) {
+            module.log(Log.WARN, TAG, "tile not updated", t);
+        }
     }
 
     private void tell(int what, int arg1, int arg2, Bundle data) {
@@ -129,6 +134,7 @@ final class Cast {
                 case CastServer.HELLO:
                     server = m.replyTo;
                     scan();
+                    changed();
                     break;
                 case CastServer.NEARBY:
                     wifi = data.getBoolean("wifi");
