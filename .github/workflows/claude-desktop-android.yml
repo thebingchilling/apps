@@ -18,8 +18,9 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@v6
         with: { gradle-version: 8.14.3 }
-      - run: sudo apt-get update -q && sudo apt-get install -y -q patchelf
+      - run: sudo apt-get update -q && sudo apt-get install -y -q patchelf python3-pil
       - run: tools/fetch-proot.sh
+      - run: tools/fetch-icon.sh
       - run: node test/unit.js
       - run: bash test/start.sh
       - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug

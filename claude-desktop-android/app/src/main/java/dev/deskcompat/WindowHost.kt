@@ -28,25 +28,40 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private var act: MainActivity? = null; private val waiting = ArrayList<JSONObject>(); private val prefs = app.getSharedPreferences("app", 0); private var restored = false
     fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
     fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.toList().forEach { it.dismiss() }; (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
-    /** Android may end the process any time after this, so put sign-in cookies on disk now. */
     /** Off screen, a page Android removed stays removed: loading it again would only get it removed again. */
     private var visible = true
     fun visible(on: Boolean) { visible = on; if (on) { noticeCookies(); wcs.values.filter { it.gone != null }.forEach(::tellGone) } }
     /** Claude reloads lost pages itself, with its own pauses. Step in only if it has not. */
     private fun tellGone(w: Wc) { val r = w.gone ?: return; w.gone = null; ev(w, "gone", "reason" to r); ui.postDelayed({ if (wcs[w.id] === w && w.web.url == null && w.gone == null) reload(w) }, if (w.url.startsWith("https://claude.ai")) 20_000 else 2_000) }
     private fun reload(w: Wc) { w.failed = false; if (w.web.url == null && w.url.isNotEmpty()) w.web.loadUrl(w.url) else w.web.reload() }
-    private fun noticeCookies() = wcs.values.firstOrNull { it.partition.isEmpty() && it.url.startsWith("https://claude.ai") }?.let { ev(it, "cookies") }
+    private fun noticeCookies() = claude()?.let { ev(it, "cookies") }
     /** The network is back: reload pages that failed without it. */
     fun online() = wcs.values.filter { it.offline }.forEach { it.offline = false; it.failed = false; it.web.reload() }
+    /** Android may end the process any time after this, so put sign-in cookies on disk now. */
     fun saveState() { wcs.values.map { it.partition }.toSet().plus("").forEach { jar(it).flush() } }
-    private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
+    private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && Regex("^/(login|logout).*").matches(u.path.orEmpty())) shot.delete(); // never show a signed-out person's chats
+         if ("incognito" in url.lowercase()) return // leaves no trace, also not here
+        if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
+    private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && it.url.startsWith("https://claude.ai") }
+    /** A picture of the last screen, shown while Claude starts. Kept in this app's private storage. */
+    val shot = java.io.File(app.filesDir, "shot.webp")
+    /** What a picture taken now would show, or null if this is no moment for one. Compare with next(). */
+    fun showing(): String? { val u = claude()?.url ?: return null; if ("incognito" in u.lowercase()) return null; val page = prefs.getString("page", null); return if (dialogs.any { it.isShowing } || keyboard() || wins.values.any { !it.main && it.shown }) null else if (u == page) page else if (page == null && Uri.parse(u).path.orEmpty() in setOf("", "/", "/new")) "home" else null }
+    /** An open incognito chat exists nowhere else, so stopping would lose it. */
+    fun fleeting() = wcs.values.any { it.partition.isEmpty() && "incognito" in it.url.lowercase() }
+    fun next() = page() ?: "home"
+    /** Calls back once claude.ai can be used, not when its own placeholder appears. */
+    fun settled(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 8000
+        fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(); w.web.evaluateJavascript("!!document.querySelector('textarea,[contenteditable=true],input:not([type=hidden])')") { r -> ui.postDelayed({ if (r == "true") then() else look() }, 120) } }
+        look() }
+    private fun page() = prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L }
     /** On a full start, Claude opens its home page. Go to the page that was open last instead. */
-    private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L } ?: url }
+    private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return page() ?: url }
 
-    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; val secret = cfg.getString("secret"); val partition = cfg.optString("partition") }
+    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
-    private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>()
+    private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>(); private val asks = ConcurrentHashMap<String, CompletableFuture<String>>()
     private val seq = java.util.concurrent.atomic.AtomicInteger(); private val d get() = a.resources.displayMetrics.density; private var healthy = false; var onShown: () -> Unit = {}; private var theme = "system"; private val dialogs = HashSet<AlertDialog>()
     private fun send(m: JSONObject) { link()?.send(m) }
     private fun ev(w: Wc, e: String, vararg kv: Pair<String, Any?>) = send(msg("wc.event", "wc" to w.id, "e" to e, *kv))
@@ -66,7 +81,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     @Suppress("DEPRECATION") private fun paint(v: WebView) { if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) { WebSettingsCompat.setForceDark(v.settings, if (dark()) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) } }
     fun configured() { wcs.values.forEach(::paint); state() }
     fun state() { if (stage.width > 0 && !keyboard()) send(msg("state", "state" to size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32))) }
-    fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
+    fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
     private fun map(u: String) = Regex("^([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE).find(u)?.let { val (s, h, r) = it.destructured; if (s == "https" || s == "http") u else "https://${h.ifEmpty { "local" }}.$s$FAKE${r.ifEmpty { "/" }}" } ?: u
@@ -78,6 +93,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "fetch.head" -> fetches[m.getString("rid")]?.head?.complete(m)
         "fetch.data" -> fetches[m.getString("rid")]?.body?.put(Base64.decode(m.getString("d"), Base64.DEFAULT))
         "fetch.end" -> fetches.remove(m.getString("rid"))?.let { if (!it.head.isDone) it.head.completeExceptionally(java.io.IOException(m.optString("error", "no response"))); it.body.put(END) }
+        "request.answer" -> asks.remove(m.getString("rid"))?.complete(m.optString("r"))
         "ipc.reply" -> syncs.remove(m.optString("rid"))?.complete(m) ?: ui.post { wcs[m.getInt("wc")]?.let { post(it, m.put("k", "reply")) } }
         else -> ui.post { try { handle(m) } catch (e: Exception) { android.util.Log.e("cda", "message ${m.optString("t")}", e); if (m.has("id")) send(JSONObject().put("re", m.getInt("id")).put("error", "$e")) } }
     } }
@@ -146,9 +162,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         paint(v)
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
-        WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
-        WebViewCompat.addDocumentStartJavaScript(v, w.cfg.getString("script"), setOf("*"))
-        v.setDownloadListener { url, ua, cd, mime, _ -> if (url.startsWith("blob:")) { if (w.partition.isEmpty()) post(w, msg("", "k" to "blob", "url" to url)) } else act?.download(url, cd, mime, ua) }
+        if (!w.direct) { WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
+        WebViewCompat.addDocumentStartJavaScript(v, w.cfg.getString("script"), setOf("*")) }
+        v.setDownloadListener { url, ua, cd, mime, _ -> if (w.direct) Unit else if (url.startsWith("blob:")) { if (w.partition.isEmpty()) post(w, msg("", "k" to "blob", "url" to url)) } else act?.download(url, cd, mime, ua) }
         v.webViewClient = Client(w); v.webChromeClient = Chrome(w); return v }
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
@@ -165,9 +181,13 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         val out = try { f.get(20, TimeUnit.SECONDS) } catch (e: Exception) { syncs.remove(rid); JSONObject().put("err", "no answer from the main process") }
         return WebResourceResponse("application/json", "utf-8", 200, "OK", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(out.toString().toByteArray())) }
 
+    private fun type(r: WebResourceRequest) = if (r.isForMainFrame) "mainFrame" else when (r.requestHeaders["Sec-Fetch-Dest"]) { "iframe" -> "subFrame"; "script" -> "script"; "style" -> "stylesheet"; "image" -> "image"; "font" -> "font"; else -> if (r.requestHeaders["Accept"].orEmpty().startsWith("text/html")) "subFrame" else "xhr" }
+    /** Claude's filters decide, then the page loads it itself. No answer means no. */
+    private fun direct(w: Wc, r: WebResourceRequest): WebResourceResponse? { val rid = "q${seq.incrementAndGet()}"; val f = CompletableFuture<String>(); asks[rid] = f; send(msg("ask.request", "rid" to rid, "wc" to w.id, "url" to r.url.toString(), "method" to r.method, "headers" to JSONObject(r.requestHeaders as Map<*, *>), "type" to type(r)))
+        return when (try { f.get(10, TimeUnit.SECONDS) } catch (e: Exception) { asks.remove(rid); "block" }) { "ok" -> null; "relay" -> viaMain(w, r); else -> WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))) } }
+
     private fun viaMain(w: Wc, r: WebResourceRequest): WebResourceResponse { val rid = "f${seq.incrementAndGet()}"; val f = Fetch(); fetches[rid] = f
-        val type = if (r.isForMainFrame) "mainFrame" else when (r.requestHeaders["Sec-Fetch-Dest"]) { "iframe" -> "subFrame"; "script" -> "script"; "style" -> "stylesheet"; "image" -> "image"; "font" -> "font"; else -> "xhr" }
-        send(msg("fetch", "rid" to rid, "wc" to w.id, "url" to unmap(r.url.toString()), "method" to r.method, "headers" to JSONObject(r.requestHeaders as Map<*, *>), "type" to type))
+        send(msg("fetch", "rid" to rid, "wc" to w.id, "url" to unmap(r.url.toString()), "method" to r.method, "headers" to JSONObject(r.requestHeaders as Map<*, *>), "type" to type(r)))
         val h = try { f.head.get(60, TimeUnit.SECONDS) } catch (e: Exception) { fetches.remove(rid); w.failed = w.failed || r.isForMainFrame; return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0))) }
         val hs = LinkedHashMap<String, String>(); h.getJSONArray("headers").let { l -> for (i in 0 until l.length()) l.getJSONArray(i).let { k -> hs.merge(k.getString(0), k.getString(1)) { x, y -> "$x, $y" } } }
         val ct = hs.entries.firstOrNull { it.key.equals("content-type", true) }?.value ?: "application/octet-stream"; val code = h.getInt("status").let { if (it in 300..399 || it < 200) 404 else it }
@@ -179,9 +199,11 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     private inner class Client(val w: Wc) : WebViewClient() {
         override fun shouldInterceptRequest(v: WebView, r: WebResourceRequest): WebResourceResponse? { val u = r.url; return when { u.path?.endsWith(SYNC) == true -> sync(r); u.host?.endsWith(FAKE) == true -> viaMain(w, r); u.scheme != "https" && u.scheme != "http" && u.scheme != "data" && u.scheme != "blob" -> viaMain(w, r)
+            w.direct -> direct(w, r)
             // Side sessions are Claude's locked-down previews: its own request filters must see everything.
-            w.partition.isNotEmpty() -> viaMain(w, r); else -> null } }
-        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { if (!r.isForMainFrame || r.isRedirect) return false; val rid = "n${seq.incrementAndGet()}"; navs[rid] = w to r.url.toString(); send(msg("ask.navigate", "wc" to w.id, "rid" to rid, "url" to unmap(r.url.toString()))); return true }
+            // WebView never hands over what a page sends, so sending is left to the page once the filters agree.
+            w.partition.isNotEmpty() -> if (r.method == "GET" || r.method == "HEAD") viaMain(w, r) else direct(w, r); else -> null } }
+        override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { if (!r.isForMainFrame || (r.isRedirect && w.partition.isEmpty())) return false; val rid = "n${seq.incrementAndGet()}"; navs[rid] = w to r.url.toString(); send(msg("ask.navigate", "wc" to w.id, "rid" to rid, "url" to unmap(r.url.toString()), "redirect" to r.isRedirect)); return true }
         override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; w.offline = false; if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)); if (w.partition.isEmpty()) { remember(url); jar("").flush() } }
         override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url), *hist(v)); if (w.partition.isEmpty()) remember(url) } else ev(w, "hist", *hist(v)) }
         override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (url.startsWith("https://claude.ai")) shown() }

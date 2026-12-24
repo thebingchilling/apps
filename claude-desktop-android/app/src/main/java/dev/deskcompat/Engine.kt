@@ -97,9 +97,12 @@ class Engine private constructor(private val app: Context) {
         updating = true; prefs.edit().putLong("tried", now).apply(); var last = ""
         thread(name = "update") { val r = runCatching { linux.setup("update") { s -> if (s.startsWith("STEP ")) last = s.drop(5); line("update: ${s.removePrefix("STEP ")}") } }.getOrDefault(-1); if (r == 0) prefs.edit().putLong("checked", now).apply() else line("update: failed (code $r)"); main.post { updating = false; asked?.invoke(if (r != 0) "The update did not work. See Copy log." else if (last.endsWith("is ready")) "$last. It starts with the next restart." else last) } } }
     /** Half an hour unused and nothing running: stop completely, so Claude takes no memory. Opening the app starts it again on the same page. */
+    /** A crash is met with a quiet restart, but not over and over. */
+    fun mayRetry(): Boolean { val now = SystemClock.elapsedRealtime(); fails.removeAll { now - it > 10 * 60_000 }; fails += now; return fails.size < 3 }
+    private val fails = ArrayList<Long>()
     var resting = false; val stopped get() = !running; private var restAt = 0L
-    private val rest = Runnable { if (!visible && !busy && !settingUp && !updating && link != null && SystemClock.elapsedRealtime() < restAt + 60_000) { line("resting: unused for a while"); resting = true; stop(false) } } // much later than planned means Android had us frozen; then the user may be coming back right now
-    private fun planRest() { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + REST; main.postDelayed(rest, REST) } }
+    private val rest = Runnable { if (!visible && !busy && !settingUp && link != null) { if (updating || host.fleeting() || SystemClock.elapsedRealtime() > restAt + 60_000) planRest(2 * 60_000L) else { line("resting: unused for a while"); resting = true; stop(false) } } } // late means the phone slept or had us frozen: the user may be coming back right now, so look again shortly
+    private fun planRest(ms: Long = REST) { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + ms; main.postDelayed(rest, ms) } }
     private fun stop(startAgain: Boolean) { val p = proc ?: return; again = startAgain; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
     /** Starts Claude afresh, for example to use newly shared folders. */
     fun restart() = stop(true)
@@ -109,9 +112,10 @@ class Engine private constructor(private val app: Context) {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val k = (ks.getKey("cda", null) as SecretKey?) ?: KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run { init(KeyGenParameterSpec.Builder("cda", KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE).build()); generateKey() }
         val p = app.getSharedPreferences("app", Context.MODE_PRIVATE); val c = Cipher.getInstance("AES/GCM/NoPadding")
-        p.getString("secret", null)?.let { s -> runCatching { val (iv, d) = s.split(':').map { Base64.decode(it, Base64.NO_WRAP) }; c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, iv)); return String(c.doFinal(d)) } }
+        // The key store sometimes fails for a moment. A new key would sign Claude Code out for good, so be sure first.
+        p.getString("secret", null)?.let { s -> repeat(5) { n -> runCatching { val (iv, d) = s.split(':').map { Base64.decode(it, Base64.NO_WRAP) }; c.init(Cipher.DECRYPT_MODE, k, GCMParameterSpec(128, iv)); return String(c.doFinal(d)) }.onFailure { line("key store: $it"); Thread.sleep(300L * (n + 1)) } } }
         val v = Base64.encodeToString(ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }, Base64.NO_WRAP); c.init(Cipher.ENCRYPT_MODE, k); val e = c.doFinal(v.toByteArray())
-        p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).apply(); return v
+        p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).commit(); return v
     }
 
     companion object { const val REST = 30 * 60_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }

@@ -18,6 +18,7 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { buildConfig = true }
     lint { disable += listOf("ExpiredTargetSdkVersion", "SetJavaScriptEnabled"); abortOnError = false }
+    sourceSets["debug"].res.srcDir("src/icon/res") // Claude's icon from tools/fetch-icon.sh; without it, a plain stand-in
     sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("cda-assets"))
 }
 // The scripts live once, in /runtime and /device, and are copied into the APK.
