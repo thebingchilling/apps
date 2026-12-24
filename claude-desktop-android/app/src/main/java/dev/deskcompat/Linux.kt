@@ -23,9 +23,9 @@ class Linux(private val c: Context) {
 
     /** Copies our scripts in on every start, so an APK update also updates them. */
     fun syncScripts() {
-        val dst = File(root, "opt/cda"); wipe(dst)
+        val dst = File(root, "opt/cda"); val ver = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString(); val mark = File(dst, ".app"); val fresh = runCatching { mark.readText() }.getOrNull() == ver; if (!fresh) wipe(dst)
         fun copy(a: String, d: File) { val l = c.assets.list(a)!!; if (l.isEmpty()) { d.parentFile!!.mkdirs(); c.assets.open(a).use { i -> d.outputStream().use { i.copyTo(it) } }; if (a.endsWith(".sh")) Os.chmod(d.path, 493) } else l.forEach { copy("$a/$it", File(d, it)) } }
-        copy("cda", dst)
+        if (!fresh) { copy("cda", dst); mark.writeText(ver) }
         val dns = c.getSystemService(ConnectivityManager::class.java).let { m -> m.getLinkProperties(m.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress?.substringBefore('%') } }.orEmpty()
         File(root, "etc/resolv.conf").apply { delete(); writeText((dns + listOf("1.1.1.1", "8.8.8.8")).distinct().take(3).joinToString("") { "nameserver $it\n" }) }
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n"); File(root, "root/projects").mkdirs(); File(root, "run").mkdirs()
