@@ -34,6 +34,7 @@ Settings on the start screen, or a long press on the app icon, has shared folder
 folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
 
 ## On a phone
+- Claude is told there is only touch and a phone keyboard, even if the phone also reports a mouse or pen.
 - The keyboard opens when the message box is tapped, not whenever a chat opens.
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
 - Claude keeps its own look and sizes; only scrollbars are hidden. The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.

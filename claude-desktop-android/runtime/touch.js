@@ -1,4 +1,17 @@
 (() => {
+  // Without this, Claude's message box types the way it does in Desktop on a computer. It has its own way for phone keyboards.
+  delete window.EditContext;
+  // Some phones, such as those with a pen, report a mouse as well. Here everything is touch: no hovering, fingers only.
+  const real = window.matchMedia, is = (q) => real.call(window, q).matches;
+  if (!is('(pointer:coarse) and (hover:none)') || is('(any-hover:hover)') || is('(any-pointer:fine)')) {
+    const kind = /\(\s*(?:any-)?(pointer|hover)\s*(?::\s*(\w+)\s*)?\)/g, touch = (q) => q.replace(kind, (_, k, v) => ((k === 'pointer' ? !v || v === 'coarse' : v === 'none') ? '(min-width:0px)' : '(min-width:99999px)'));
+    window.matchMedia = function matchMedia(q) { return real.call(window, touch(String(q))); };
+    if (!navigator.maxTouchPoints) Object.defineProperty(Navigator.prototype, 'maxTouchPoints', { get: () => 5, configurable: true });
+    const seen = new WeakSet(), walk = (l) => { for (const r of l) { if (r instanceof CSSMediaRule) { const m = r.media.mediaText, t = touch(m); if (t !== m) r.media.mediaText = t; } if (r.cssRules?.length) walk(r.cssRules); } };
+    const sheets = () => { for (const s of document.styleSheets) if (!seen.has(s)) try { walk(s.cssRules); seen.add(s); } catch {} };
+    addEventListener('load', (e) => { if (e.target === document || e.target.tagName === 'LINK') sheets(); }, true);
+    addEventListener('DOMContentLoaded', () => { sheets(); new MutationObserver(sheets).observe(document.head, { childList: true }); });
+  }
   // Phone keyboards have no Shift+Enter, and Claude Desktop sends on Enter. So Enter on a phone keyboard starts a new line,
   // and the send button sends. Android gives keys from such a keyboard no `code`; an attached keyboard has one and stays as is.
   let last = '';
