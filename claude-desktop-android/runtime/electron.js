@@ -198,8 +198,8 @@ module.exports = ({ appPath, pkg, resources }) => {
   class View extends EventEmitter {
     children = []; bounds = { x: 0, y: 0, width: 0, height: 0 }; visible = true;
     constructor() { super(); this.setMaxListeners(0); this.vid = ++nextView; }
-    addChildView(v, i) { this.children = this.children.filter((c) => c !== v); if (v.parentView && v.parentView !== this) v.parentView.removeChildView(v); v.parentView = this; i === undefined ? this.children.push(v) : this.children.splice(i, 0, v); this.__sync(); }
-    removeChildView(v) { if (!this.children.includes(v)) return; this.children = this.children.filter((c) => c !== v); v.parentView = null; v.webContents && host.send({ t: 'wc.place', wc: v.webContents.id, win: null }); this.__sync(); }
+    addChildView(v, i) { this.children = this.children.filter((c) => c !== v); if (v.parentView && v.parentView !== this) v.parentView.removeChildView(v); v.parentView = this; const own = (n, w) => { if (n.webContents) n.webContents.owner = w; n.children.forEach((c) => own(c, w)); }; if (this.__root().win) own(v, this.__root().win); i === undefined ? this.children.push(v) : this.children.splice(i, 0, v); this.__sync(); }
+    removeChildView(v) { if (!this.children.includes(v)) return; this.children = this.children.filter((c) => c !== v); v.parentView = null; if (v.webContents) { v.webContents.placed = null; host.send({ t: 'wc.place', wc: v.webContents.id, win: null }); } this.__sync(); }
     setBounds(b) { this.bounds = { ...this.bounds, ...b }; this.emit('bounds-changed'); this.__sync(); } getBounds() { return { ...this.bounds }; }
     setVisible(v) { this.visible = v; this.__sync(); } getVisible() { return this.visible; } setBackgroundColor(c) { this.bg = c; } setBorderRadius() {} setBackgroundBlur() {}
     __root() { let v = this; while (v.parentView) v = v.parentView; return v; }
@@ -221,8 +221,10 @@ module.exports = ({ appPath, pkg, resources }) => {
       this.autoHideMenuBar = true; this.menuBarVisible = false; this.accessibleTitle = ''; this.excludedFromShownWindowsMenu = false; this.kiosk = false; this.documentEdited = false; this.representedFilename = ''; this.shadow = true;
     }
     __views() { const r = []; const walk = (v) => { if (v.webContents) r.push(v.webContents); v.children.forEach(walk); }; walk(this.contentView); return r; }
-    __layout() { let z = 0; const walk = (v, ox, oy, vis) => { const x = ox + v.bounds.x, y = oy + v.bounds.y, s = vis && v.visible;
-      if (v.webContents && !v.webContents.isDestroyed()) { v.webContents.owner = this; host.send({ t: 'wc.place', wc: v.webContents.id, win: this.id, z: z++, visible: s, bounds: { x, y, width: v.bounds.width, height: v.bounds.height } }); }
+    // Resizing makes the app move its views in several steps. Send only where they end up, and only if that changed.
+    __layout() { if (this.lq) return; this.lq = true; setImmediate(() => { this.lq = false; if (!this.#dead) this.__place(); }); }
+    __place() { let z = 0; const walk = (v, ox, oy, vis) => { const x = ox + v.bounds.x, y = oy + v.bounds.y, s = vis && v.visible;
+      if (v.webContents && !v.webContents.isDestroyed()) { v.webContents.owner = this; const m = { t: 'wc.place', wc: v.webContents.id, win: this.id, z: z++, visible: s, bounds: { x, y, width: v.bounds.width, height: v.bounds.height } }, k = JSON.stringify(m); if (v.webContents.placed !== k) { v.webContents.placed = k; host.send(m); } }
       v.children.forEach((c) => walk(c, x, y, s)); }; walk(this.contentView, 0, 0, true); }
     __ready() { if (!this.rts) { this.rts = true; this.emit('ready-to-show'); } }
     __resize(b) { this.b = { ...b }; this.contentView.bounds = { x: 0, y: 0, width: b.width, height: b.height }; this.__layout(); this.contentView.emit('bounds-changed'); this.emit('resize'); this.emit('resized'); }
