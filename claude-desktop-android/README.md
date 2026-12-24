@@ -21,12 +21,17 @@ Reopening continues where you were, as long as Android has kept the app in memor
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background,
 because Android requires one for that. The Home screen icon is read from the package the phone downloaded.
 
+## Phone options
+Long-press the app icon for shared folders, restarting Claude, copying the log and the Home screen icon. New shared
+folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
+
 ## Limits
 - Sideload only. It targets Android API 28, because later targets may not run downloaded programs.
 - Cowork, computer use, tray, global shortcuts and Chrome extensions are not supported.
 - Claude's page scripts share a JavaScript world with the page. Electron isolates them, WebView cannot.
 - Request filters Claude sets for its main session are not applied to claude.ai's own page loads.
-- `blob:` downloads and code that awaits a promise through `executeJavaScript` do not work yet.
+- Downloads made inside embedded frames, such as published artifacts, are not saved yet.
+- Ubuntu packages (git, curl) are installed once and not updated automatically.
 
 ## Build
 ```bash

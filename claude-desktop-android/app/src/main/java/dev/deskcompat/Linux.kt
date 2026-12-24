@@ -26,13 +26,17 @@ class Linux(private val c: Context) {
         val dst = File(root, "opt/cda"); val ver = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString(); val mark = File(dst, ".app"); val fresh = runCatching { mark.readText() }.getOrNull() == ver; if (!fresh) wipe(dst)
         fun copy(a: String, d: File) { val l = c.assets.list(a)!!; if (l.isEmpty()) { d.parentFile!!.mkdirs(); c.assets.open(a).use { i -> d.outputStream().use { i.copyTo(it) } }; if (a.endsWith(".sh")) Os.chmod(d.path, 493) } else l.forEach { copy("$a/$it", File(d, it)) } }
         if (!fresh) { copy("cda", dst); mark.writeText(ver) }
-        val dns = c.getSystemService(ConnectivityManager::class.java).let { m -> m.getLinkProperties(m.activeNetwork)?.dnsServers?.mapNotNull { it.hostAddress?.substringBefore('%') } }.orEmpty()
-        File(root, "etc/resolv.conf").apply { delete(); writeText((dns + listOf("1.1.1.1", "8.8.8.8")).distinct().take(3).joinToString("") { "nameserver $it\n" }) }
+        dns(c.getSystemService(ConnectivityManager::class.java).let { m -> m.getLinkProperties(m.activeNetwork) })
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n"); File(root, "root/projects").mkdirs(); File(root, "run").mkdirs()
         // Files Android hides from apps, with harmless stand-ins.
         val p = File(c.filesDir, "proc").apply { mkdirs() }; val n = Runtime.getRuntime().availableProcessors()
         File(p, "stat").writeText("cpu  1 0 1 1 0 0 0 0 0 0\n" + (0 until n).joinToString("") { "cpu$it 1 0 1 1 0 0 0 0 0 0\n" } + "btime 1\n"); File(p, "loadavg").writeText("0.10 0.10 0.10 1/100 1\n"); File(p, "uptime").writeText("1000.0 1000.0\n"); File(p, "version").writeText("Linux version 5.15.0 (android)\n"); File(p, "vmstat").writeText("nr_free_pages 1\n")
     }
+
+    /** Points the environment at the current network's name servers, with public ones as a fallback. */
+    @Synchronized fun dns(l: android.net.LinkProperties?) { val etc = File(root, "etc"); if (!etc.isDirectory) return
+        val own = l?.dnsServers.orEmpty().filter { !it.isLinkLocalAddress }.mapNotNull { it.hostAddress }.take(2); val t = File(etc, ".resolv.new")
+        t.writeText((own + listOf("1.1.1.1", "8.8.8.8")).distinct().take(3).joinToString("") { "nameserver $it\n" }); Os.rename(t.path, File(etc, "resolv.conf").path) }
 
     fun installBase(step: (String) -> Unit) {
         if (File(root, "etc/.base-ok").exists()) return
@@ -51,6 +55,9 @@ class Linux(private val c: Context) {
         a += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash", "TMPDIR=/tmp", "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ=${java.util.TimeZone.getDefault().id}") + env.map { "${it.key}=${it.value}" } + cmd
         return ProcessBuilder(a).redirectErrorStream(true).apply { environment().apply { clear(); put("LD_LIBRARY_PATH", lib); put("PROOT_LOADER", "$lib/libproot-loader.so"); put("PROOT_TMP_DIR", c.cacheDir.path); put("HOME", c.filesDir.path) } }.start()
     }
+
+    /** Ends everything running in the environment. proot ignores polite signals, and only our own processes share our user id. */
+    fun killAll() { val me = android.os.Process.myPid(); val uid = android.os.Process.myUid(); File("/proc").list()?.mapNotNull { it.toIntOrNull() }?.filter { it != me && runCatching { Os.stat("/proc/$it").st_uid }.getOrNull() == uid }?.forEach { android.os.Process.killProcess(it) } }
 
     fun setup(what: String, line: (String) -> Unit): Int { val p = process("/bin/bash", "/opt/cda/setup.sh", what); p.outputStream.close(); p.inputStream.bufferedReader().forEachLine(line); return p.waitFor() }
 

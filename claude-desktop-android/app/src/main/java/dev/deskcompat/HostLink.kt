@@ -17,7 +17,7 @@ class HostLink(private val path: File, private val onMessage: (JSONObject) -> Un
     }
     private fun start() {
         thread(name = "link-out") { try { val w = sock.outputStream.buffered(1 shl 16); while (open) { w.write(out.take().toByteArray()); w.write(10); if (out.isEmpty()) w.flush() } } catch (_: Exception) { close() } }
-        thread(name = "link-in") { try { sock.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { onMessage(JSONObject(it)) } } catch (e: java.io.IOException) { } finally { close() } }
+        thread(name = "link-in") { try { sock.inputStream.bufferedReader(Charsets.UTF_8).forEachLine { try { onMessage(JSONObject(it)) } catch (e: Exception) { android.util.Log.e("cda", "bad message", e) } } } catch (_: java.io.IOException) { } finally { close() } }
     }
     fun send(m: JSONObject) { if (open) out.put(m.toString()) }
     fun close() { if (!open) return; open = false; out.put("{}"); runCatching { sock.shutdownInput() }; runCatching { sock.close() }; onClose() }

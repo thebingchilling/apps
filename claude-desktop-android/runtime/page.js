@@ -33,11 +33,20 @@
   const receive = (m) => {
     if (m.k === 'reply') { const p = pend.get(m.rid); if (!p || m.doc !== doc) return; pend.delete(m.rid); m.err ? p.rej(new Error(m.err)) : p.res(dec(m.v)); }
     else if (m.k === 'msg') ipc.emit(m.c, { ...E, ports: (m.ports || []).map((id) => { const c = new MessageChannel(); link(id, c.port1); return c.port2; }) }, ...dec(m.a));
-    else if (m.k === 'port') ports.get(m.id)?.postMessage(dec(m.a)); else if (m.k === 'portclose') { ports.get(m.id)?.close(); ports.delete(m.id); } };
+    else if (m.k === 'port') ports.get(m.id)?.postMessage(dec(m.a)); else if (m.k === 'portclose') { ports.get(m.id)?.close(); ports.delete(m.id); } else if (m.k === 'blob') giveBlob(m.url); };
   // Values crossing the bridge are copied and frozen, as Electron does.
   const bridge = (v, d = 0) => { if (d > 100) throw new Error('too deep'); if (typeof v === 'function') { const f = (...a) => { const r = v(...a); return r && typeof r.then === 'function' ? r.then((x) => bridge(x)) : bridge(r); }; return Object.freeze(f); }
     if (v === null || typeof v !== 'object' || v instanceof Element || v instanceof Promise || v instanceof Date || v instanceof Error || v instanceof Blob || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set || v instanceof MessagePort) return v;
     if (Array.isArray(v)) return v.map((x) => bridge(x, d + 1)); const o = {}; for (const k of Object.keys(v)) o[k] = bridge(v[k], d + 1); return Object.freeze(o); };
+  Object.defineProperty(window, '__cdaEval', { value: (rid, f) => { Promise.resolve().then(f).then((v) => post(JS({ t: 'eval', rid, v: enc(v) }))).catch((e) => post(JS({ t: 'eval', rid, err: String(e && e.message || e) }))); return '$cda:wait'; } });
+  // Android cannot download blob: links by itself, so remember them and hand over the bytes when asked.
+  const blobs = new Map(), names = new Map(), mk = URL.createObjectURL, rm = URL.revokeObjectURL, click = HTMLAnchorElement.prototype.click;
+  URL.createObjectURL = function createObjectURL(o) { const u = mk.call(URL, o); if (o instanceof Blob) blobs.set(u, o); return u; };
+  URL.revokeObjectURL = function revokeObjectURL(u) { rm.call(URL, u); setTimeout(() => { blobs.delete(u); names.delete(u); }, 30000); };
+  const named = (a) => { if (a && a.href.startsWith('blob:') && a.hasAttribute('download')) names.set(a.href, a.download); };
+  HTMLAnchorElement.prototype.click = function () { named(this); return click.call(this); };
+  addEventListener('click', (e) => named(e.composedPath().find((x) => x instanceof HTMLAnchorElement)), true);
+  const giveBlob = async (url) => { try { const b = blobs.get(url) || await (await fetch(url)).blob(), N = 393216; for (let i = 0; i === 0 || i < b.size; i += N) post(JS({ t: 'blob', url, name: names.get(url) || '', mime: b.type, first: i === 0, last: i + N >= b.size, d: b64(new Uint8Array(await b.slice(i, i + N).arrayBuffer())) })); } catch (e) { post(JS({ t: 'blob', url, err: String(e) })); } };
   const exposed = []; let zoom = 1;
   const electron = { ipcRenderer: ipc,
     contextBridge: { exposeInMainWorld: (k, v) => { exposed.push(k); Object.defineProperty(window, k, { value: bridge(v), enumerable: true, configurable: false, writable: false }); }, exposeInIsolatedWorld() {}, executeInMainWorld: ({ func, args = [] }) => func(...args) },
