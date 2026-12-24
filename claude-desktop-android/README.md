@@ -1,6 +1,6 @@
 # Claude Desktop on Android (unofficial)
 
-Runs the real, unmodified Claude Desktop package on an Android phone. Not made or supported by Anthropic.
+Runs the real Claude Desktop, with its code unmodified, on an Android phone. Not made or supported by Anthropic.
 None of Anthropic's code is in this repository or the APK: the phone downloads it from Anthropic.
 
 ## How it works
@@ -17,9 +17,15 @@ checksum. The new version is used at the next start. If it fails to start, the l
 If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
 
 ## Closing and reopening
-Reopening continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
+Reopening within half an hour continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background,
 because Android requires one for that. The Home screen icon is read from the package the phone downloaded.
+
+## Storage and memory
+Setup leaves out what a phone does not use: the bundled pages only business setups open, V8 caches made for Electron, files
+stored twice, Node's headers, manuals and apt's package lists. Older setups are trimmed once at the next start. The previous
+version is deleted once the new one has started properly. After 30 minutes unused, with no Claude Code work running, Claude
+stops completely and frees its memory. Opening the app starts it again on the same page.
 
 ## Phone options
 Updates of Claude (about 180 MB) are fetched on Wi-Fi only, at most daily, and used at the next start.

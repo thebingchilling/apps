@@ -43,7 +43,9 @@ class MainActivity : Activity(), Engine.Ui {
     override fun step(s: String) { status.text = s }
     override fun connected() { status.text = "Opening Claude"; window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     override fun ready() { if (panel.visibility == View.VISIBLE) panel.animate().alpha(0f).setDuration(150).withEndAction { panel.visibility = View.GONE; panel.alpha = 1f }; branding(); offerShortcut() }
-    override fun stopped() { show("Claude is closed", ""); buttons("Open") }
+    override fun stopped() { if (engine.resting) { if (here) wake(); return }; show("Claude is closed", ""); buttons("Open") }
+    private var here = false
+    private fun wake() { engine.resting = false; show("Starting Claude", ""); begin() }
     override fun failed(s: String) { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); show("Something went wrong", s); buttons("Try again") }
     private fun show(a: String, b: String) { panel.animate().cancel(); panel.alpha = 1f; panel.visibility = View.VISIBLE; spin.visibility = View.GONE; status.text = a; detail.text = b }
 
@@ -94,7 +96,7 @@ class MainActivity : Activity(), Engine.Ui {
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (panel.visibility == View.VISIBLE || !host.back()) moveTaskToBack(true) }
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); host.configured() }
-    override fun onStart() { super.onStart(); engine.shown(true) }
-    override fun onStop() { super.onStop(); engine.shown(false) }
+    override fun onStart() { super.onStart(); here = true; engine.shown(true); if (engine.resting && engine.stopped) wake() }
+    override fun onStop() { super.onStop(); here = false; engine.shown(false) }
     override fun onDestroy() { if (engine.ui === this) engine.ui = null; host.detach(this); super.onDestroy() }
 }

@@ -142,7 +142,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun jar(p: String): CookieManager = profile(p)?.cookieManager ?: CookieManager.getInstance(); private fun store(p: String): WebStorage = profile(p)?.webStorage ?: WebStorage.getInstance()
     private fun build(w: Wc): WebView { val v = WebView(a); profile(w.partition)?.let { WebViewCompat.setProfile(v, it.name) }
         v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; useWideViewPort = true; loadWithOverviewMode = false; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; javaScriptCanOpenWindowsAutomatically = true; setSupportMultipleWindows(true); setSupportZoom(false); builtInZoomControls = false; // zooming moves the page when a text box gets focus
-             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua; offscreenPreRaster = true }
+             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua }
         paint(v)
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
