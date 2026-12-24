@@ -1,5 +1,7 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
+    // One shared debug key, so every build installs over the last one. It is public: it proves nothing about who built an APK.
+    signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
     namespace = "dev.deskcompat"; compileSdk = 36
     defaultConfig {
         applicationId = "dev.deskcompat"; minSdk = 28; versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toInt() ?: 1; versionName = "0.1"
