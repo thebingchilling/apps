@@ -33,6 +33,10 @@ Updates of Claude (about 180 MB) are fetched on Wi-Fi only, at most daily, and u
 Long-press the app icon for shared folders, restarting Claude, checking for updates and copying the log. New shared
 folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
 
+## On a phone
+- Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
+- The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.
+
 ## Limits
 - Sideload only. It targets Android API 28, because later targets may not run downloaded programs.
 - Cowork, computer use, tray, global shortcuts and Chrome extensions are not supported.

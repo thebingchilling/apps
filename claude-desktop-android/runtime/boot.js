@@ -30,6 +30,12 @@ Module._load = function (id, parent, main) {
   return load.call(this, id, parent, main);
 };
 const gbm = process.getBuiltinModule;
+// The same two for `await import(...)`, which does not go through Module._load.
+globalThis[Symbol.for('cda.builtin')] = { electron, 'original-fs': fs };
+Module.registerHooks({
+  resolve: (id, ctx, next) => (id === 'electron' || id === 'original-fs' ? { url: `cda:${id}`, format: 'module', shortCircuit: true } : next(id, ctx)),
+  load: (url, ctx, next) => { if (!url.startsWith('cda:')) return next(url, ctx); const id = url.slice(4), names = Object.keys(id === 'electron' ? electron : fs).filter((k) => /^[A-Za-z_$][\w$]*$/.test(k) && k !== 'default');
+    return { format: 'module', shortCircuit: true, source: `const m = globalThis[Symbol.for('cda.builtin')][${JSON.stringify(id)}]; export default m;\n` + names.map((k, i) => `const v${i} = m.${k}; export { v${i} as ${k} };`).join('\n') }; } });
 process.getBuiltinModule = (id) => (id === 'original-fs' ? fs : id === 'electron' ? electron : gbm.call(process, id));
 require('./host.js').listen(process.env.CDA_SOCKET || path.join(electron.app.getPath('userData'), 'host.sock'));
 const entry = path.join(appPath, pkg.main);
