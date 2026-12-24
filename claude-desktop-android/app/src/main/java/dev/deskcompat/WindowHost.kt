@@ -32,7 +32,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private var visible = true
     fun visible(on: Boolean) { visible = on; if (on) { noticeCookies(); wcs.values.filter { it.gone != null }.forEach(::tellGone) } }
     /** Claude reloads lost pages itself, with its own pauses. Step in only if it has not. */
-    private fun tellGone(w: Wc) { val r = w.gone ?: return; w.gone = null; ev(w, "gone", "reason" to r); ui.postDelayed({ if (wcs[w.id] === w && w.web.url == null && w.gone == null) reload(w) }, if (w.url.startsWith("https://claude.ai")) 20_000 else 2_000) }
+    private fun tellGone(w: Wc) { val r = w.gone ?: return; w.gone = null; ev(w, "gone", "reason" to r); ui.postDelayed({ if (wcs[w.id] === w && w.web.url == null && w.gone == null) reload(w) }, if (ours(w.url)) 20_000 else 2_000) }
     private fun reload(w: Wc) { w.failed = false; if (w.web.url == null && w.url.isNotEmpty()) w.web.loadUrl(w.url) else w.web.reload() }
     private fun noticeCookies() = claude()?.let { ev(it, "cookies") }
     /** The network is back: reload pages that failed without it. */
@@ -42,7 +42,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && Regex("^/(login|logout).*").matches(u.path.orEmpty())) shot.delete(); // never show a signed-out person's chats
          if ("incognito" in url.lowercase()) return // leaves no trace, also not here
         if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
-    private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && it.url.startsWith("https://claude.ai") }
+    /** The slash matters: claude.ai.example.com is someone else. */
+    private fun ours(u: String) = u == "https://claude.ai" || u.startsWith("https://claude.ai/")
+    private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && ours(it.url) }
     /** A picture of the last screen, shown while Claude starts. Kept in this app's private storage. */
     val shot = java.io.File(app.filesDir, "shot.webp")
     /** What a picture taken now would show, or null if this is no moment for one. Compare with next(). */
@@ -87,7 +89,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun dark() = when (theme) { "dark" -> true; "light" -> false; else -> a.resources.configuration.uiMode and 48 == 32 }
     @Suppress("DEPRECATION") private fun paint(w: Wc) = paint(w.web)
     @Suppress("DEPRECATION") private fun paint(v: WebView) { if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) { WebSettingsCompat.setForceDark(v.settings, if (dark()) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) } }
-    fun configured() { wcs.values.forEach { paint(it); size(it) }; wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
+    fun configured() { wcs.values.forEach { paint(it); size(it) }; claude()?.web?.evaluateJavascript("window.__cdaTint?.()", null); wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
     /** Claude's whole interface is built on the page's base text size. A computer's 16 is small for a finger, so rows, buttons and
      *  text all grow together here, along with the phone's own text size and Claude's zoom. */
     private fun size(w: Wc, v: WebView = w.web) { val c = a.resources.configuration; val wide = c.smallestScreenWidthDp; val base = if (wide in 340..599) 18f else 17f
@@ -184,7 +186,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
-        "tint" -> if (w.url.startsWith("https://claude.ai")) { prefs.edit().putInt("tint", Color.rgb(m.getInt("r"), m.getInt("g"), m.getInt("b"))).putInt("tintFor", a.resources.configuration.uiMode and 48).apply(); act?.tint() }
+        "tint" -> runCatching { if (ours(w.url)) { prefs.edit().putInt("tint", Color.rgb(m.getInt("r"), m.getInt("g"), m.getInt("b"))).putInt("tintFor", a.resources.configuration.uiMode and 48).apply(); act?.tint() } }
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
         "ipc" -> if (origin(m.optString("href")) == source.toString()) { if (w.proxy == null) w.proxy = proxy; send(m.put("wc", w.id).put("url", unmap(m.getString("href")))) }
@@ -222,10 +224,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { if (!r.isForMainFrame || (r.isRedirect && w.partition.isEmpty())) return false; val rid = "n${seq.incrementAndGet()}"; navs[rid] = w to r.url.toString(); send(msg("ask.navigate", "wc" to w.id, "rid" to rid, "url" to unmap(r.url.toString()), "redirect" to r.isRedirect)); return true }
         override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; w.offline = false; if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)); if (w.partition.isEmpty()) { remember(url); jar("").flush() } }
         override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url), *hist(v)); if (w.partition.isEmpty()) remember(url) } else ev(w, "hist", *hist(v)) }
-        override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (url.startsWith("https://claude.ai")) shown() }
+        override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (ours(url)) shown() }
         /** Claude's page is on screen, or would be if there were a network. Either way this version works. */
         private fun shown() { if (healthy) return; healthy = true; cool(); if (!w.broken) send(msg("healthy")); onShown() }
-        override fun onPageFinished(v: WebView, url: String) { if (w.offline && url.startsWith("https://claude.ai")) shown(); ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to (NET[w.why] ?: -2), "desc" to w.why); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else w.why); if (w.failed) put("code", NET[w.why] ?: -2) })); w.loadId = 0 } }
+        override fun onPageFinished(v: WebView, url: String) { if (w.offline && ours(url)) shown(); ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to (NET[w.why] ?: -2), "desc" to w.why); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else w.why); if (w.failed) put("code", NET[w.why] ?: -2) })); w.loadId = 0 } }
         override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) { w.failed = true; w.why = e.description?.toString()?.removePrefix("net::")?.takeIf { it in NET } ?: "ERR_FAILED"; if (e.errorCode in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)) w.offline = true } }
         override fun onRenderProcessGone(v: WebView, x: RenderProcessGoneDetail): Boolean { (v.parent as? FrameLayout)?.removeView(v); v.destroy(); w.proxy = null; w.web = build(w); place(w); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().put("error", "ERR_FAILED"))); w.loadId = 0 }
             w.gone = if (x.didCrash()) "crashed" else "oom"; if (visible) tellGone(w); return true }
@@ -233,7 +235,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private inner class Chrome(val w: Wc) : WebChromeClient() {
         override fun onConsoleMessage(m: ConsoleMessage): Boolean { ev(w, "console", "level" to if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) "error" else "info", "message" to m.message(), "line" to m.lineNumber(), "source" to m.sourceId()); return true }
         override fun onReceivedTitle(v: WebView, t: String) = ev(w, "title", "title" to t)
-        override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, res: Message): Boolean { if (!gesture) return false; val t = WebView(a); t.webViewClient = object : WebViewClient() { override fun shouldOverrideUrlLoading(x: WebView, r: WebResourceRequest): Boolean { send(msg("wc.open", "wc" to w.id, "url" to unmap(r.url.toString()))); x.post { x.destroy() }; return true } }; (res.obj as WebView.WebViewTransport).webView = t; res.sendToTarget(); return true }
+        override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, res: Message): Boolean { if (!gesture) return false; val t = WebView(a); var over = false; fun end() { if (!over) { over = true; t.destroy() } }; ui.postDelayed(::end, 30_000); t.webViewClient = object : Passing(::end) { override fun shouldOverrideUrlLoading(x: WebView, r: WebResourceRequest): Boolean { send(msg("wc.open", "wc" to w.id, "url" to unmap(r.url.toString()))); x.post { end() }; return true } }; (res.obj as WebView.WebViewTransport).webView = t; res.sendToTarget(); return true }
         override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean { val x = act ?: return false; x.chooseFiles(p, cb); return true }
         override fun onPermissionRequest(r: PermissionRequest) { if (r.origin.toString().trimEnd('/') == "https://claude.ai" && r.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))) act?.microphone { if (it) r.grant(r.resources) else r.deny() } ?: r.deny() else r.deny() }
     }
@@ -263,14 +265,16 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     /** Shown dialogs are closed with their screen, so Claude always gets an answer. */
     private fun open(d: AlertDialog) { dialogs.removeAll { !it.isShowing }; dialogs += d; d.show() }
 
-    /** Back: close the top extra window, then go back in the page. False means there was nothing to do. */
     /** Back closes a window, then whatever lies open on the page, then goes a page back. `none` runs if there was nothing. */
     fun back(none: () -> Unit) { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return }
-        val w = wcs.values.filter { it.place?.optBoolean("visible") == true && it.url.startsWith("https://claude.ai") }.maxByOrNull { it.place!!.optInt("z") } ?: return none()
-        w.web.evaluateJavascript("window.__cdaBack?.()") { r -> if (r == "true" || wcs[w.id] !== w) Unit else if (w.web.canGoBack()) w.web.goBack() else none() } }
+        val w = wcs.values.filter { it.place?.optBoolean("visible") == true && ours(it.url) }.maxByOrNull { it.place!!.optInt("z") } ?: return none()
+        var done = false; fun end(r: String?) { if (done) return; done = true; if (r == "true" || wcs[w.id] !== w) Unit else if (r != null && w.web.canGoBack()) w.web.goBack() else none() }
+        w.web.evaluateJavascript("window.__cdaBack?.()") { end(it ?: "null") }; ui.postDelayed({ end(null) }, 1000) } // a page that hangs never answers, and back must still leave the app
     /** While Claude's main part starts, get the browser part going too: its process and a connection to claude.ai. */
     private var spare: WebView? = null
-    fun warm() { if (spare == null && wcs.isEmpty()) runCatching { spare = WebView(a).apply { loadDataWithBaseURL("https://claude.ai/", "<link rel=preconnect href=https://claude.ai><link rel=preconnect href=https://claude.ai crossorigin>", "text/html", "utf-8", null) } } }
+    fun warm() { if (spare == null && wcs.isEmpty()) runCatching { spare = WebView(a).apply { webViewClient = Passing(::cool); loadDataWithBaseURL("https://claude.ai/", "<link rel=preconnect href=https://claude.ai><link rel=preconnect href=https://claude.ai crossorigin>", "text/html", "utf-8", null) } } }
+    /** For pages of no importance. Without an answer here, Android ends the whole app when it removes a page's process. */
+    private open class Passing(val end: () -> Unit) : WebViewClient() { override fun onRenderProcessGone(v: WebView, x: RenderProcessGoneDetail): Boolean { end(); return true } }
     private fun cool() { spare?.destroy(); spare = null }
     companion object {
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */

@@ -3,6 +3,7 @@
   // and rows and buttons a finger can hit. The overall size comes from Android, as the page's base text size.
   const css = new CSSStyleSheet(); css.replaceSync(`@media (pointer:coarse){
     *{scrollbar-width:none!important} html{-webkit-tap-highlight-color:transparent;touch-action:manipulation}
+    .xterm{touch-action:none} .xterm .scrollbar{display:none!important}
     .cds-root{--cds-h-control:2.25rem!important;--cds-h-control--xs:1.75rem!important;--cds-h-control--sm:2rem!important;--cds-h-control--lg:2.75rem!important}
     .dframe-root,.df-sidebar-geometry{--df-row-h:2.5rem!important;--df-row-ctl:1.75rem!important}}`);
   const dress = () => { if (!document.adoptedStyleSheets.includes(css)) document.adoptedStyleSheets = [...document.adoptedStyleSheets, css]; };
@@ -29,6 +30,18 @@
   }, true);
   // Some keyboards send no key at all, only the edit.
   addEventListener('beforeinput', (e) => { if (!e.isTrusted || e.inputType !== 'insertParagraph' || last !== 'Unidentified') return; const t = box(e.target); if (t) line(e, t); }, true);
+  // Claude's terminal scrolls only by wheel, and a swipe there would drag the screen around it. So a swipe becomes wheel turns that
+  // keep the text under the finger, and runs on a little after a flick. The terminal counts wheelDelta in steps of 120 for 50 pixels.
+  let swipe = null, glide = 0;
+  const turn = (s, y) => s.on.dispatchEvent(new WheelEvent('wheel', { deltaY: y, wheelDeltaY: -y * 2.4, clientX: s.x, clientY: s.y, bubbles: true, cancelable: true, composed: true }));
+  addEventListener('touchstart', (e) => { cancelAnimationFrame(glide); const t = e.touches[0]; swipe = e.touches.length === 1 && e.target.closest?.('.xterm') ? { on: e.target, x: t.clientX, y: t.clientY, at: e.timeStamp, speed: 0, moved: false } : null; }, { capture: true, passive: true });
+  addEventListener('touchmove', (e) => {
+    const s = swipe, t = e.touches[0]; if (!s) return; const y = s.y - t.clientY; if (!s.moved && Math.abs(y) < 8) return;
+    s.moved = true; s.speed = s.speed * 0.6 + (y / Math.max(1, e.timeStamp - s.at)) * 0.4; s.y = t.clientY; s.at = e.timeStamp; turn(s, y); }, { capture: true, passive: true });
+  addEventListener('touchend', (e) => {
+    const s = swipe; swipe = null; if (!s?.moved || e.timeStamp - s.at > 80) return; let last = performance.now();
+    const run = (now) => { const ms = Math.min(50, now - last); last = now; s.speed *= 0.997 ** ms; if (Math.abs(s.speed) < 0.03 || !s.on.isConnected) return; turn(s, s.speed * ms); glide = requestAnimationFrame(run); }; glide = requestAnimationFrame(run); }, { capture: true, passive: true });
+  addEventListener('touchcancel', () => { swipe = null; }, { capture: true, passive: true });
   // The back gesture first closes what lies on top, as in any Android app. What ignores Escape once does not hold up the next one.
   const tried = new WeakSet();
   Object.defineProperty(window, '__cdaBack', { value: () => {
@@ -45,6 +58,7 @@
       dot.clearRect(0, 0, 1, 1); dot.fillStyle = getComputedStyle(e).backgroundColor; dot.fillRect(0, 0, 1, 1); const [r, g, b, a] = dot.getImageData(0, 0, 1, 1).data; if (!a) continue;
       if (a === 255 && tint !== (tint = `${r},${g},${b}`)) post(JSON.stringify({ t: 'tint', r, g, b })); return; } };
   const soon = () => { due ||= setTimeout(look, 150); };
+  Object.defineProperty(window, '__cdaTint', { value: () => { tint = ''; soon(); } }); // asked for again when the phone changes between light and dark
   addEventListener('load', soon); addEventListener('DOMContentLoaded', () => { soon(); new MutationObserver(soon).observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-mode', 'data-theme'] }); });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', soon); addEventListener('popstate', soon); setTimeout(soon, 4000);
 })(typeof port === 'function' ? port : port.postMessage.bind(port));
