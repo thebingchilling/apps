@@ -47,6 +47,10 @@ folders need a restart of Claude. Files Claude makes on the page are saved to th
 - Ubuntu packages (git, curl) are installed once and not updated automatically.
 
 ## Build
+Every push to `main` that changes this folder runs the [workflow](../.github/workflows/claude-desktop-android.yml), which publishes
+a GitHub Release, `claude-desktop-android-0.1-<build>`, with the APK. Install the newest one over the last. Two things must stay
+as they are, or phones refuse the update: this app's own key (`app/debug.keystore`), and the workflow's file name, whose run
+count is the version code. To build by hand:
 ```bash
 tools/fetch-proot.sh && tools/fetch-icon.sh && gradle :app:assembleDebug
 ```

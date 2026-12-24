@@ -1,10 +1,21 @@
-name: claude-desktop-android
+name: Build claude-desktop-android
+
 on:
   push:
-    paths: ['claude-desktop-android/**', '.github/workflows/claude-desktop-android.yml']
+    branches: [main]
+    paths:
+      - 'claude-desktop-android/**'
+      - '!claude-desktop-android/**.md'
+      - '.github/workflows/claude-desktop-android.yml'
   workflow_dispatch:
+
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: claude-desktop-android
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -24,5 +35,15 @@ jobs:
       - run: node test/unit.js
       - run: bash test/start.sh
       - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug
-      - uses: actions/upload-artifact@v7
-        with: { name: desktop-compat-apk, path: claude-desktop-android/app/build/outputs/apk/debug/app-debug.apk, if-no-files-found: error }
+      - name: Publish a release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/.*versionName = "\([^"]*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/debug/app-debug.apk claude-desktop-android.apk
+          echo "APK: $(du -h claude-desktop-android.apk | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+          git log -1 --format=%B "$GITHUB_SHA" | grep -viE '^(co-authored-by|claude-session):' > notes.md
+          gh release create "claude-desktop-android-$version-$GITHUB_RUN_NUMBER" claude-desktop-android.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Claude Desktop on Android $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md
