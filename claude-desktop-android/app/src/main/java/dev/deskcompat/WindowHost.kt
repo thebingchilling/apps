@@ -88,11 +88,14 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     @Suppress("DEPRECATION") private fun paint(w: Wc) = paint(w.web)
     @Suppress("DEPRECATION") private fun paint(v: WebView) { if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) { WebSettingsCompat.setForceDark(v.settings, if (dark()) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) } }
     fun configured() { wcs.values.forEach { paint(it); size(it) }; wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
-    /** The phone's text size counts up to 130%: Claude's rows and buttons have fixed heights that cut off anything larger. */
-    private fun size(w: Wc, v: WebView = w.web) { v.settings.textZoom = (100 * w.zoom * a.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)).toInt() }
+    /** Claude's whole interface is built on the page's base text size. A computer's 16 is small for a finger, so rows, buttons and
+     *  text all grow together here, along with the phone's own text size and Claude's zoom. */
+    private fun size(w: Wc, v: WebView = w.web) { val c = a.resources.configuration; val wide = c.smallestScreenWidthDp; val base = if (wide in 340..599) 18f else 17f
+        val text = (base * c.fontScale.coerceIn(0.85f, 1.35f)).coerceAtMost(maxOf(base, wide / 18f)) // larger than this leaves too few words on a line
+        v.settings.textZoom = 100; v.settings.defaultFontSize = Math.round(text * w.zoom.toFloat()).coerceIn(9, 40) }
     private var told = ""
     fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
-    fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
+    fun clear() { cool(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
     private fun map(u: String) = Regex("^([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE).find(u)?.let { val (s, h, r) = it.destructured; if (s == "https" || s == "http") u else "https://${h.ifEmpty { "local" }}.$s$FAKE${r.ifEmpty { "/" }}" } ?: u
@@ -173,7 +176,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
              mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua }
         paint(v); size(w, v)
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
-        v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
+        v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER; v.isVerticalScrollBarEnabled = false; v.isHorizontalScrollBarEnabled = false
         if (!w.direct) { WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
         WebViewCompat.addDocumentStartJavaScript(v, w.cfg.getString("script"), setOf("*")) }
         v.setDownloadListener { url, ua, cd, mime, _ -> if (w.direct) Unit else if (url.startsWith("blob:")) { if (w.partition.isEmpty()) post(w, msg("", "k" to "blob", "url" to url)) } else act?.download(url, cd, mime, ua) }
@@ -181,6 +184,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
+        "tint" -> if (w.url.startsWith("https://claude.ai")) { prefs.edit().putInt("tint", Color.rgb(m.getInt("r"), m.getInt("g"), m.getInt("b"))).putInt("tintFor", a.resources.configuration.uiMode and 48).apply(); act?.tint() }
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
         "ipc" -> if (origin(m.optString("href")) == source.toString()) { if (w.proxy == null) w.proxy = proxy; send(m.put("wc", w.id).put("url", unmap(m.getString("href")))) }
@@ -220,7 +224,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url), *hist(v)); if (w.partition.isEmpty()) remember(url) } else ev(w, "hist", *hist(v)) }
         override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (url.startsWith("https://claude.ai")) shown() }
         /** Claude's page is on screen, or would be if there were a network. Either way this version works. */
-        private fun shown() { if (healthy) return; healthy = true; if (!w.broken) send(msg("healthy")); onShown() }
+        private fun shown() { if (healthy) return; healthy = true; cool(); if (!w.broken) send(msg("healthy")); onShown() }
         override fun onPageFinished(v: WebView, url: String) { if (w.offline && url.startsWith("https://claude.ai")) shown(); ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to (NET[w.why] ?: -2), "desc" to w.why); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else w.why); if (w.failed) put("code", NET[w.why] ?: -2) })); w.loadId = 0 } }
         override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) { w.failed = true; w.why = e.description?.toString()?.removePrefix("net::")?.takeIf { it in NET } ?: "ERR_FAILED"; if (e.errorCode in setOf(ERROR_HOST_LOOKUP, ERROR_CONNECT, ERROR_TIMEOUT, ERROR_IO)) w.offline = true } }
         override fun onRenderProcessGone(v: WebView, x: RenderProcessGoneDetail): Boolean { (v.parent as? FrameLayout)?.removeView(v); v.destroy(); w.proxy = null; w.web = build(w); place(w); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().put("error", "ERR_FAILED"))); w.loadId = 0 }
@@ -260,7 +264,14 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun open(d: AlertDialog) { dialogs.removeAll { !it.isShowing }; dialogs += d; d.show() }
 
     /** Back: close the top extra window, then go back in the page. False means there was nothing to do. */
-    fun back(): Boolean { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return true }; val w = wcs.values.filter { it.place?.optBoolean("visible") == true && it.url.startsWith("https://claude.ai") }.maxByOrNull { it.place!!.optInt("z") } ?: return false; if (!w.web.canGoBack()) return false; w.web.goBack(); return true }
+    /** Back closes a window, then whatever lies open on the page, then goes a page back. `none` runs if there was nothing. */
+    fun back(none: () -> Unit) { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return }
+        val w = wcs.values.filter { it.place?.optBoolean("visible") == true && it.url.startsWith("https://claude.ai") }.maxByOrNull { it.place!!.optInt("z") } ?: return none()
+        w.web.evaluateJavascript("window.__cdaBack?.()") { r -> if (r == "true" || wcs[w.id] !== w) Unit else if (w.web.canGoBack()) w.web.goBack() else none() } }
+    /** While Claude's main part starts, get the browser part going too: its process and a connection to claude.ai. */
+    private var spare: WebView? = null
+    fun warm() { if (spare == null && wcs.isEmpty()) runCatching { spare = WebView(a).apply { loadDataWithBaseURL("https://claude.ai/", "<link rel=preconnect href=https://claude.ai><link rel=preconnect href=https://claude.ai crossorigin>", "text/html", "utf-8", null) } } }
+    private fun cool() { spare?.destroy(); spare = null }
     companion object {
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
         val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
