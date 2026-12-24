@@ -31,7 +31,7 @@ class MainActivity : Activity(), Engine.Ui {
         listOf(spin, status, detail, go).forEach { panel.addView(it, LinearLayout.LayoutParams(-2, -2)) }; root.addView(panel); setContentView(root)
         val old = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         if (old) { status.text = "Update Android System WebView"; detail.text = "Version ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} is too old. Update it in the Play Store, then reopen this app."; go.visibility = View.GONE; return }
-        cover = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; setBackgroundColor(getColor(R.color.bg)); visibility = View.GONE; setOnTouchListener { _, _ -> if (engine.isReady) uncover(); true } }; root.addView(cover)
+        cover = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; setBackgroundColor(getColor(R.color.bg)); visibility = View.GONE; isClickable = true }; root.addView(cover)
         host.attach(this); if (linux.installed || engine.settingUp) { if (quiet) { panel.visibility = View.GONE; if (!engine.isReady) standIn() }; begin() } else { go.text = "Set up"; go.setOnClickListener { askFolders { begin() } } }
         if (s == null) extras(intent)
         runCatching { getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts = listOf(android.content.pm.ShortcutInfo.Builder(this, "options").setShortLabel("Phone options").setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher)).setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra("options", true)).build()) }
