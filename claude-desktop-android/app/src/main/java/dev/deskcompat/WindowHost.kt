@@ -22,7 +22,7 @@ import java.util.concurrent.*
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
 class WindowHost(private val a: MainActivity, private val stage: FrameLayout, private val link: () -> HostLink?, private val linux: Linux) {
     private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; val secret = cfg.getString("secret"); val partition = cfg.optString("partition") }
-    private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false)
+    private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
     private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>()
     private val seq = java.util.concurrent.atomic.AtomicInteger(); private val d get() = a.resources.displayMetrics.density; private var healthy = false; var onHealthy: () -> Unit = {}
@@ -32,11 +32,13 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
 
     init {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() { override fun shouldInterceptRequest(r: WebResourceRequest) = if (r.url.path?.endsWith(SYNC) == true) sync(r) else null })
-        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { wins.filter { it.value.main }.forEach { (id, w) -> resized(id, w) }; state() } }
+        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { if (!keyboard()) { wins.filter { it.value.main }.forEach { (id, w) -> resized(id, w) }; state() } } }
     }
+    /** The keyboard shrinks the page directly. Claude's window code, written for computers, never hears about it. */
+    @Suppress("DEPRECATION") private fun keyboard() = stage.rootWindowInsets?.let { it.systemWindowInsetBottom > it.stableInsetBottom } ?: false
     private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", (stage.height / d).toInt())
-    private fun resized(id: Int, w: Win) { if (stage.width == 0) return; w.b = size(); send(msg("win.resized", "win" to id, "bounds" to w.b)) }
-    fun state() { if (stage.width > 0) send(msg("state", "state" to size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32))) }
+    private fun resized(id: Int, w: Win) { if (stage.width == 0) return; val n = size(); if (n.toString() == w.sent) return; w.sent = n.toString(); w.b = n; send(msg("win.resized", "win" to id, "bounds" to w.b)) }
+    fun state() { if (stage.width > 0 && !keyboard()) send(msg("state", "state" to size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32))) }
     fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; fetches.clear(); syncs.clear(); healthy = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
@@ -62,14 +64,14 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         "wc.eval" -> w?.web?.evaluateJavascript(m.getString("code")) { r -> re(m, if (r == null) null else JSONArray("[$r]").get(0)) }
         "wc.css" -> { val k = JSONObject.quote("cda-" + m.getString("key")); w?.web?.evaluateJavascript(if (m.isNull("css")) "document.getElementById($k)?.remove()" else "(()=>{const s=document.createElement('style');s.id=$k;s.textContent=${JSONObject.quote(m.getString("css"))};document.documentElement.append(s)})()", null); re(m, true) }
         "wc.place" -> w?.let { it.place = m; place(it) }
-        "wc.go" -> w?.web?.goBackOrForward(m.getInt("offset")); "wc.reload" -> w?.web?.reload(); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.requestFocus()
+        "wc.go" -> w?.web?.goBackOrForward(m.getInt("offset")); "wc.reload" -> w?.web?.reload(); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
         "wc.zoom" -> w?.web?.settings?.textZoom = (m.getDouble("zoom") * 100).toInt(); "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
         "wc.find" -> w?.web?.let { if (m.isNull("text")) it.clearMatches() else it.findAllAsync(m.getString("text")) }
         "wc.edit" -> w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
         "wc.destroy" -> w?.let { wcs.remove(it.id); (it.web.parent as? FrameLayout)?.removeView(it.web); it.web.destroy() }
         "wc.capture" -> re(m, null)
         "win.create" -> { val main = m.optBoolean("main"); val box = FrameLayout(a).apply { visibility = View.GONE; if (!main) elevation = 8 * d; if (!m.optBoolean("transparent")) setBackgroundColor(a.getColor(R.color.bg)) }; val n = Win(box, main, m.getJSONObject("bounds")); wins[m.getInt("win")] = n; stage.addView(box); fit(n); if (main) resized(m.getInt("win"), n) }
-        "win.show" -> wins[m.getInt("win")]?.let { it.shown = true; it.box.visibility = View.VISIBLE; it.box.bringToFront() }; "win.focus" -> wins[m.getInt("win")]?.takeIf { it.shown }?.box?.bringToFront()
+        "win.show" -> wins[m.getInt("win")]?.let { it.shown = true; it.box.visibility = View.VISIBLE; front(it.box) }; "win.focus" -> wins[m.getInt("win")]?.takeIf { it.shown }?.let { front(it.box) }
         "win.hide" -> wins[m.getInt("win")]?.let { it.shown = false; it.box.visibility = View.GONE }; "win.minimize" -> if (wins[m.getInt("win")]?.main == true) a.moveTaskToBack(true)
         "win.bounds" -> wins[m.getInt("win")]?.let { it.b = m.getJSONObject("bounds"); fit(it) }; "win.destroy" -> wins.remove(m.getInt("win"))?.let { stage.removeView(it.box) }
         "answer" -> navs.remove(m.getString("rid"))?.let { (v, u) -> if (m.optBoolean("ok") && wcs[v.id] === v) v.web.loadUrl(u) }
@@ -93,13 +95,16 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         val b = m.getJSONObject("bounds"); val lp = FrameLayout.LayoutParams((b.getDouble("width") * d).toInt(), (b.getDouble("height") * d).toInt()).apply { leftMargin = (b.getDouble("x") * d).toInt(); topMargin = (b.getDouble("y") * d).toInt() }
         // Whole-window views match exactly, so rounding never leaves a hairline gap.
         if (b.getInt("x") == 0 && Math.abs(b.getInt("width") - win.b.getInt("width")) <= 1) lp.width = -1; if (b.getInt("y") + b.getInt("height") >= win.b.getInt("height") - 1) lp.height = if (b.getInt("y") == 0) -1 else maxOf(0, win.box.height - lp.topMargin).let { if (it == 0) lp.height else it }
-        w.web.layoutParams = lp; w.web.translationZ = m.optInt("z").toFloat(); w.web.visibility = if (m.optBoolean("visible", true)) View.VISIBLE else View.INVISIBLE }
+        val was = w.web.layoutParams as? FrameLayout.LayoutParams; if (was == null || was.width != lp.width || was.height != lp.height || was.leftMargin != lp.leftMargin || was.topMargin != lp.topMargin) w.web.layoutParams = lp
+        val z = m.optInt("z").toFloat(); if (w.web.translationZ != z) w.web.translationZ = z; val vis = if (m.optBoolean("visible", true)) View.VISIBLE else View.INVISIBLE; if (w.web.visibility != vis) w.web.visibility = vis }
+    private fun front(b: View) { if (stage.indexOfChild(b) != stage.childCount - 1) b.bringToFront() }
 
     // ---- web views
     private fun profile(p: String) = if (p.isEmpty() || !WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) null else ProfileStore.getInstance().getOrCreateProfile(p.replace(Regex("[^A-Za-z0-9_-]"), "_").take(60))
     private fun jar(p: String): CookieManager = profile(p)?.cookieManager ?: CookieManager.getInstance(); private fun store(p: String): WebStorage = profile(p)?.webStorage ?: WebStorage.getInstance()
     private fun build(w: Wc): WebView { val v = WebView(a); profile(w.partition)?.let { WebViewCompat.setProfile(v, it.name) }
-        v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; useWideViewPort = true; loadWithOverviewMode = true; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; javaScriptCanOpenWindowsAutomatically = true; setSupportMultipleWindows(true); builtInZoomControls = true; displayZoomControls = false; mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua; offscreenPreRaster = true }
+        v.settings.apply { javaScriptEnabled = true; domStorageEnabled = true; databaseEnabled = true; useWideViewPort = true; loadWithOverviewMode = false; mediaPlaybackRequiresUserGesture = false; allowFileAccess = false; allowContentAccess = false; javaScriptCanOpenWindowsAutomatically = true; setSupportMultipleWindows(true); setSupportZoom(false); builtInZoomControls = false; // zooming moves the page when a text box gets focus
+             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW; if (w.ua.isNotEmpty()) userAgentString = w.ua; offscreenPreRaster = true }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK)) @Suppress("DEPRECATION") { val dark = a.resources.configuration.uiMode and 48 == 32; WebSettingsCompat.setForceDark(v.settings, if (dark) WebSettingsCompat.FORCE_DARK_ON else WebSettingsCompat.FORCE_DARK_OFF); if (WebViewFeature.isFeatureSupported(WebViewFeature.FORCE_DARK_STRATEGY)) WebSettingsCompat.setForceDarkStrategy(v.settings, WebSettingsCompat.DARK_STRATEGY_WEB_THEME_DARKENING_ONLY) }
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
