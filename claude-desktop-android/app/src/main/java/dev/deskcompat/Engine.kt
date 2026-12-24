@@ -82,7 +82,7 @@ class Engine private constructor(private val app: Context) {
         else -> host.onMessage(m) } }
 
     // ---- staying alive: a notification appears only while Claude Code works and the app is off screen
-    fun shown(on: Boolean) { visible = on; if (!on) host.saveState(); keepAlive(); if (on) { if (isReady) main.postDelayed({ checkForUpdate() }, 90_000); host.noticeCookies() } }
+    fun shown(on: Boolean) { visible = on; if (!on) host.saveState(); keepAlive(); host.visible(on); if (on && isReady) main.postDelayed({ checkForUpdate() }, 90_000) }
     private fun working(on: Boolean) { busy = on; keepAlive() }
     private fun hold(on: Boolean) { if (on) { if (wake == null) wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cda:task").apply { acquire(6 * 3600_000L) } } else { wake?.takeIf { it.isHeld }?.release(); wake = null } }
     private fun keepAlive() { hold(busy || settingUp)
@@ -90,9 +90,12 @@ class Engine private constructor(private val app: Context) {
         val on = visible || busy; if (on != awake && link != null) { awake = on; link?.send(msg("lifecycle", "foreground" to on)) }
         WorkService.title = if (settingUp) "Setting up Claude" else "Claude Code is working"; val want = (busy || settingUp) && !visible; if (want == WorkService.wanted) return; WorkService.wanted = want; if (want) runCatching { app.startForegroundService(Intent(app, WorkService::class.java)) }.onFailure { WorkService.wanted = false; line("could not stay in the background: $it") } else WorkService.live?.stopSelf() }
 
-    /** Fetches a newer release for the next start, at most daily. */
-    private fun checkForUpdate() { val now = System.currentTimeMillis(); if (updating || link == null || now - prefs.getLong("checked", 0) < 86_400_000L) return; updating = true
-        thread(name = "update") { val r = runCatching { linux.setup("update") { s -> line("update: ${s.removePrefix("STEP ")}") } }.getOrDefault(-1); if (r == 0) prefs.edit().putLong("checked", now).apply() else line("update: failed (code $r)"); main.post { updating = false } } }
+    /** Fetches a newer release for the next start. By itself at most daily, on Wi-Fi only (about 180 MB), and six hours after a failure. */
+    fun checkForUpdate(asked: ((String) -> Unit)? = null) { val now = System.currentTimeMillis(); if (updating || link == null) { asked?.invoke("Already checking, or Claude is not running yet"); return }
+        if (asked == null && (now - prefs.getLong("checked", 0) < 86_400_000L || now - prefs.getLong("tried", 0) < 6 * 3600_000L || app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)) return
+        if (app.filesDir.usableSpace < 1_500_000_000L) { line("update: skipped, less than 1.5 GB free"); asked?.invoke("An update needs 1.5 GB of free space"); return }
+        updating = true; prefs.edit().putLong("tried", now).apply(); var last = ""
+        thread(name = "update") { val r = runCatching { linux.setup("update") { s -> if (s.startsWith("STEP ")) last = s.drop(5); line("update: ${s.removePrefix("STEP ")}") } }.getOrDefault(-1); if (r == 0) prefs.edit().putLong("checked", now).apply() else line("update: failed (code $r)"); main.post { updating = false; asked?.invoke(if (r != 0) "The update did not work. See Copy log." else if (last.endsWith("is ready")) "$last. It starts with the next restart." else last) } } }
     /** Starts Claude afresh, for example to use newly shared folders. */
     fun restart() { val p = proc ?: return; again = true; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
 

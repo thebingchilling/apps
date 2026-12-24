@@ -40,7 +40,7 @@ class Linux(private val c: Context) {
 
     fun installBase(step: (String) -> Unit) {
         if (File(root, "etc/.base-ok").exists()) return
-        wipe(root); val tmp = File(c.cacheDir, "base.tar.gz"); step("Downloading Ubuntu")
+        wipe(root); if (c.filesDir.usableSpace < 2_500_000_000L) throw java.io.IOException("Not enough free space. Setting up needs about 2.5 GB free."); val tmp = File(c.cacheDir, "base.tar.gz"); step("Downloading Ubuntu")
         val md = MessageDigest.getInstance("SHA-256"); val con = URL(url).openConnection().apply { connectTimeout = 20000; readTimeout = 30000 }; val total = con.contentLengthLong; var got = 0L; var shown = -1L
         con.getInputStream().use { i -> tmp.outputStream().use { o -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n); o.write(b, 0, n); got += n; if (total > 0 && got * 20 / total != shown) { shown = got * 20 / total; step("Downloading Ubuntu ${shown * 5}%") } } } }
         val sum = md.digest().joinToString("") { "%02x".format(it) }; if (sum != sha) { tmp.delete(); throw SecurityException("Ubuntu download did not match its checksum") }
@@ -59,7 +59,7 @@ class Linux(private val c: Context) {
     /** Ends everything running in the environment. proot ignores polite signals, and only our own processes share our user id. */
     fun killAll() { val me = android.os.Process.myPid(); val uid = android.os.Process.myUid(); File("/proc").list()?.mapNotNull { it.toIntOrNull() }?.filter { it != me && runCatching { Os.stat("/proc/$it").st_uid }.getOrNull() == uid }?.forEach { android.os.Process.killProcess(it) } }
 
-    fun setup(what: String, line: (String) -> Unit): Int { val p = process("/bin/bash", "/opt/cda/setup.sh", what); p.outputStream.close(); p.inputStream.bufferedReader().forEachLine(line); return p.waitFor() }
+    fun setup(what: String, line: (String) -> Unit): Int { val cmd = arrayOf("/bin/bash", "/opt/cda/setup.sh", what); val p = if (what == "update") process("/usr/bin/nice", "-n", "19", *cmd) else process(*cmd); p.outputStream.close(); p.inputStream.bufferedReader().forEachLine(line); return p.waitFor() }
 
     /** Real file behind a path inside the environment. */
     fun real(path: String): File { for (f in folders) { val m = "/root/Phone/$f"; if (path == m || path.startsWith("$m/")) return File(Environment.getExternalStorageDirectory(), f + path.removePrefix(m)) }; return File(root, path.trimStart('/')) }
