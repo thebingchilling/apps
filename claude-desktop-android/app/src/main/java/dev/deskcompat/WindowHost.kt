@@ -27,7 +27,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private val a = MutableContextWrapper(android.view.ContextThemeWrapper(app, R.style.App)); val stage = FrameLayout(a); private val ui = android.os.Handler(android.os.Looper.getMainLooper())
     private var act: MainActivity? = null; private val waiting = ArrayList<JSONObject>(); private val prefs = app.getSharedPreferences("app", 0); private var restored = false
     fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
-    fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.toList().forEach { it.dismiss() }; (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
+    fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.forEach { (d, m) -> if (m != null) { d.setOnDismissListener(null); waiting += m }; d.dismiss() }; dialogs.clear(); (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
     /** Off screen, a page Android removed stays removed: loading it again would only get it removed again. */
     private var visible = true
     fun visible(on: Boolean) { visible = on; if (on) { noticeCookies(); wcs.values.filter { it.gone != null }.forEach(::tellGone) } }
@@ -46,11 +46,8 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && ours(it.url) }
     /** An open incognito chat exists nowhere else, so stopping would lose it. */
     fun fleeting() = wcs.values.any { it.partition.isEmpty() && "incognito" in it.url.lowercase() }
-    /** Calls back once claude.ai has stopped filling in, so that nothing moves under the user's finger afterwards. */
-    fun settled(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 8000; var before = ""; var since = 0L
-        fun look() { val w = claude(); val now = android.os.SystemClock.uptimeMillis(); if (w == null || w.offline || now > end) return then(); w.web.evaluateJavascript(FILLED) { r -> val on = r != null && r.startsWith("\"1 "); if (!on) since = 0 else if (since == 0L) since = now
-            // A reply that is still being written never holds still, so do not wait for that.
-            if (on && (r == before || now - since > 4000)) ui.postDelayed(then, 60) else { before = r.orEmpty(); ui.postDelayed(::look, 200) } } }
+    fun usable(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 3000
+        fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(); w.web.evaluateJavascript(USABLE) { r -> if (r == "true") then() else ui.postDelayed(::look, 40) } }
         look() }
     private fun page() = prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L }
     /** On a full start, Claude opens a home page. Go to the page that was open last instead. */
@@ -60,7 +57,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
     private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>(); private val asks = ConcurrentHashMap<String, CompletableFuture<String>>()
-    private val seq = java.util.concurrent.atomic.AtomicInteger(); private val d get() = a.resources.displayMetrics.density; private var healthy = false; var onShown: () -> Unit = {}; private var theme = "system"; private val dialogs = HashSet<AlertDialog>()
+    private val seq = java.util.concurrent.atomic.AtomicInteger(); private val d get() = a.resources.displayMetrics.density; private var healthy = false; var onShown: () -> Unit = {}; private var theme = "system"; private val dialogs = HashMap<AlertDialog, JSONObject?>()
     private fun send(m: JSONObject) { link()?.send(m) }
     private fun ev(w: Wc, e: String, vararg kv: Pair<String, Any?>) = send(msg("wc.event", "wc" to w.id, "e" to e, *kv))
     private fun hist(v: WebView) = v.copyBackForwardList().let { l -> arrayOf<Pair<String, Any?>>("at" to l.currentIndex, "hist" to JSONArray((0 until l.size).map { l.getItemAtIndex(it) }.map { JSONObject().put("url", unmap(it.url)).put("title", it.title.orEmpty()) })) }
@@ -68,7 +65,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
 
     init {
         ServiceWorkerController.getInstance().setServiceWorkerClient(object : ServiceWorkerClient() { override fun shouldInterceptRequest(r: WebResourceRequest) = if (r.url.path?.endsWith(SYNC) == true) sync(r) else null })
-        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { wins.values.forEach(::fit); ui.removeCallbacks(settle); ui.postDelayed(settle, 80); if (keyboard()) ui.postDelayed(::reveal, 200) } }
+        stage.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob -> if (r - l != or - ol || b - t != ob - ot) stage.post { wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80); if (keyboard()) ui.postDelayed(::reveal, 200) } }
         // The space for the keyboard, bars and camera cut-out is already taken off this view. New WebViews would take the keyboard off a second time if they heard of it.
         stage.setOnApplyWindowInsetsListener { _, i -> if (android.os.Build.VERSION.SDK_INT >= 30) android.view.WindowInsets.CONSUMED else @Suppress("DEPRECATION") i.consumeSystemWindowInsets().consumeStableInsets().consumeDisplayCutout() }
     }
@@ -88,9 +85,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     fun configured() { wcs.values.forEach { paint(it); size(it) }; wins.values.forEach(::fit); wcs.values.forEach(::place); ui.removeCallbacks(settle); ui.postDelayed(settle, 80) }
     /** The phone's text size counts up to 130%: Claude's rows and buttons have fixed heights that cut off anything larger. */
     private fun size(w: Wc, v: WebView = w.web) { v.settings.textZoom = (100 * w.zoom * a.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)).toInt() }
-    private var told = ""
-    fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
-    fun clear() { cool(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
+    private var told = ""; private fun may(p: String) = if (app.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "not-determined"
+    fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32).put("media", JSONObject().put("microphone", may(android.Manifest.permission.RECORD_AUDIO)).put("camera", may(android.Manifest.permission.CAMERA))); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
+    fun clear() { cool(); dialogs.keys.forEach { it.setOnDismissListener(null); it.dismiss() }; dialogs.clear(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
     private fun map(u: String) = Regex("^([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE).find(u)?.let { val (s, h, r) = it.destructured; if (s == "https" || s == "http") u else "https://${h.ifEmpty { "local" }}.$s$FAKE${r.ifEmpty { "/" }}" } ?: u
@@ -108,7 +105,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     } }
     private fun post(w: Wc, m: JSONObject) { val p = w.proxy; if (p == null) { if (m.optString("k") != "reply") w.queue += m.toString() } else p.postMessage(m.toString()) }
 
-    private val needsScreen = setOf("dialog", "menu", "open", "save", "openExternal", "download", "win.minimize")
+    private val needsScreen = setOf("dialog", "menu", "open", "save", "openExternal", "download", "win.minimize", "media.ask")
     private fun handle(m: JSONObject) { if (act == null && m.getString("t") in needsScreen) { waiting += m; return }; val w = if (m.has("wc")) wcs[m.getInt("wc")] else null
         when (m.getString("t")) {
         "wc.create" -> { val n = Wc(m.getInt("wc"), m); n.web = build(n); wcs[n.id] = n }
@@ -120,7 +117,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "wc.go" -> w?.let { it.failed = false; it.web.goBackOrForward(m.getInt("offset")) }; "wc.reload" -> w?.let(::reload); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
         "wc.zoom" -> w?.let { it.zoom = m.getDouble("zoom"); size(it) }; "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
         "wc.find" -> w?.web?.let { if (m.isNull("text")) it.clearMatches() else it.findAllAsync(m.getString("text")) }
-        "wc.edit" -> w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
+        "wc.edit" -> if (m.getString("cmd") == "paste") clip()?.let { w?.web?.evaluateJavascript("document.execCommand('insertText',false,${JSONObject.quote(it)})", null) } else w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
         "wc.destroy" -> w?.let { wcs.remove(it.id); (it.web.parent as? FrameLayout)?.removeView(it.web); it.web.destroy() }
         "wc.capture" -> re(m, null)
         "win.create" -> { val main = m.optBoolean("main"); val box = FrameLayout(a).apply { visibility = View.GONE; if (!main) elevation = 8 * d; if (!m.optBoolean("transparent")) setBackgroundColor(a.getColor(R.color.bg)) }; val n = Win(box, main, m.getJSONObject("bounds")); wins[m.getInt("win")] = n; stage.addView(box); fit(n); if (main) resized(m.getInt("win"), n) }
@@ -134,6 +131,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "openPath" -> { Toast.makeText(a, "Saved in ${m.getString("path")}", Toast.LENGTH_LONG).show(); if (m.has("id")) re(m, true) }
         "download" -> act!!.download(m.getString("url"), null, null, null)
         "clip" -> a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", m.getString("text")))
+        "clip.read" -> re(m, clip()); "media.ask" -> act!!.media(listOf(m.optString("kind"))) { re(m, it) }
         "toast", "error" -> Toast.makeText(a, m.optString("text", m.optString("title")), Toast.LENGTH_LONG).show()
         "dialog" -> dialog(m); "menu" -> menu(m, m.getJSONArray("items"))
         "open" -> { val p = m.getJSONArray("properties").toString(); act!!.pick("openDirectory" in p, false, m.optString("defaultPath"), null) { re(m, JSONArray(listOfNotNull(it))) } }
@@ -142,6 +140,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         else -> if (m.has("id")) re(m, null)
     } }
 
+    private fun clip(): String? = runCatching { a.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(a)?.toString() }.getOrNull()
     private fun strings(m: JSONObject, k: String) = m.optJSONArray(k)?.let { l -> List(l.length()) { l.getString(it) } }
     /** Clears exactly what was asked for: null kinds or origins mean all of them. */
     private fun clearData(p: String, kinds: List<String>?, origins: List<String>?) { if (p.isNotEmpty() && profile(p) == null) return // old WebViews keep one shared store; never clear Claude's own sign-in through it
@@ -158,6 +157,8 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         val b = m.getJSONObject("bounds"); val lp = FrameLayout.LayoutParams((b.getDouble("width") * d).toInt(), (b.getDouble("height") * d).toInt()).apply { leftMargin = (b.getDouble("x") * d).toInt(); topMargin = (b.getDouble("y") * d).toInt() }
         // Whole-window views match exactly, so rounding never leaves a hairline gap.
         if (b.getInt("x") == 0 && Math.abs(b.getInt("width") - win.b.getInt("width")) <= 1) lp.width = -1; if (b.getInt("y") + b.getInt("height") >= win.b.getInt("height") - 1) lp.height = -1 // fills what is left below its top margin, also while the keyboard is open
+        // A pane that ends above the window's edge, such as a preview, must make room for the keyboard too.
+        else if (win.main && covered() > 0 && lp.topMargin + lp.height > stage.height && stage.height - lp.topMargin > 120 * d) lp.height = stage.height - lp.topMargin
         val was = w.web.layoutParams as? FrameLayout.LayoutParams; if (was == null || was.width != lp.width || was.height != lp.height || was.leftMargin != lp.leftMargin || was.topMargin != lp.topMargin) w.web.layoutParams = lp
         val z = m.optInt("z").toFloat(); if (w.web.translationZ != z) w.web.translationZ = z; val vis = if (m.optBoolean("visible", true)) View.VISIBLE else View.INVISIBLE; if (w.web.visibility != vis) w.web.visibility = vis }
     private fun front(b: View) { if (stage.indexOfChild(b) != stage.childCount - 1) b.bringToFront() }
@@ -180,6 +181,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
         "open" -> send(msg("wc.open", "wc" to w.id, "url" to unmap(m.getString("url"))))
+        "clip.read" -> if (w.partition.isEmpty() && ours("$source")) post(w, msg("", "k" to "clip", "rid" to m.getInt("rid"), "doc" to m.getString("doc"), "text" to clip().orEmpty()))
         "named" -> w.named = m.getString("url") to m.getString("name")
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
@@ -231,7 +233,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         override fun onReceivedTitle(v: WebView, t: String) = ev(w, "title", "title" to t)
         override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, res: Message): Boolean { if (!gesture) return false; val t = WebView(a); (res.obj as WebView.WebViewTransport).webView = t.also { it.webViewClient = NewWindow(w, it) }; res.sendToTarget(); return true }
         override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean { val x = act ?: return false; x.chooseFiles(p, cb); return true }
-        override fun onPermissionRequest(r: PermissionRequest) { if (r.origin.toString().trimEnd('/') == "https://claude.ai" && r.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))) act?.microphone { if (it) r.grant(r.resources) else r.deny() } ?: r.deny() else r.deny() }
+        override fun onPermissionRequest(r: PermissionRequest) { val names = mapOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE to "microphone", PermissionRequest.RESOURCE_VIDEO_CAPTURE to "camera"); val kinds = r.resources.mapNotNull { names[it] }; if (kinds.isEmpty() || kinds.size != r.resources.size) return r.deny()
+            val from = r.origin.toString().trimEnd('/'); fun ask() { act?.media(kinds) { if (it) r.grant(r.resources) else r.deny() } ?: r.deny() }; if (from == "https://claude.ai" && kinds == listOf("microphone")) return ask()
+            val rid = "p${seq.incrementAndGet()}"; val f = CompletableFuture<String>(); asks[rid] = f; f.thenAccept { x -> ui.post { if (x == "ok") ask() else r.deny() } }
+            send(msg("ask.permission", "wc" to w.id, "rid" to rid, "origin" to from, "main" to (origin(w.url) == from), "kinds" to JSONArray(kinds.map { if (it == "camera") "video" else "audio" }))) }
     }
 
     private fun cookies(m: JSONObject) { val j = jar(m.optString("partition")); when (m.getString("t")) {
@@ -248,16 +253,15 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
                 val login = n.startsWith("sessionKey"); val o = JSONObject().put("name", n).put("value", parts[0].substringAfter('=', "")).put("domain", dom.ifEmpty { host }).put("hostOnly", dom.isEmpty()).put("path", at["path"] ?: "/").put("secure", if (full) "secure" in at else u.startsWith("https")).put("httpOnly", if (full) "httponly" in at else login).put("session", full && exp == null).put("sameSite", when (at["samesite"]?.lowercase()) { "none" -> "no_restriction"; "strict" -> "strict"; "lax" -> "lax"; else -> "unspecified" })
                 if (exp != null) o.put("expirationDate", exp); out.put(o) }; re(m, out) } } }
 
-    private fun dialog(m: JSONObject) { val b = m.getJSONArray("buttons").let { l -> List(l.length()) { l.getString(it).replace("&", "") } }; val cancel = m.optInt("cancelId", -1); var checked = m.optBoolean("checked"); var done = false
+    private fun dialog(m: JSONObject) { val b = m.getJSONArray("buttons").let { l -> List(l.length()) { l.getString(it).replace("&", "") } }; val cancel = m.optInt("cancelId", -1); var checked = m.optBoolean("checked"); var done = false; val must = cancel < 0 && b.size > 1
         fun end(i: Int) { if (!done) { done = true; re(m, JSONObject().put("response", i).put("checked", checked)) } }
-        val box = android.widget.LinearLayout(a).apply { orientation = android.widget.LinearLayout.VERTICAL; val p = (20 * d).toInt(); setPadding(p, p / 2, p, 0) }; val dl = AlertDialog.Builder(a).setTitle(m.optString("message").take(200)).setView(android.widget.ScrollView(a).apply { addView(box) }).setOnDismissListener { end(if (cancel >= 0) cancel else b.lastIndex) }.create()
+        val box = android.widget.LinearLayout(a).apply { orientation = android.widget.LinearLayout.VERTICAL; val p = (20 * d).toInt(); setPadding(p, p / 2, p, 0) }; val dl = AlertDialog.Builder(a).setTitle(m.optString("message").take(200)).setView(android.widget.ScrollView(a).apply { addView(box) }).setOnDismissListener { end(cancel.coerceAtLeast(0)) }.setCancelable(!must).create()
         if (!m.isNull("detail") && m.optString("detail").isNotEmpty()) box.addView(android.widget.TextView(a).apply { text = m.getString("detail"); setTextIsSelectable(true) })
         if (!m.isNull("checkbox") && m.optString("checkbox").isNotEmpty()) box.addView(android.widget.CheckBox(a).apply { text = m.getString("checkbox"); isChecked = checked; setOnCheckedChangeListener { _, c -> checked = c } })
-        b.forEachIndexed { i, t -> box.addView(android.widget.Button(a).apply { text = t; isAllCaps = false; setOnClickListener { end(i); dl.dismiss() } }) }; open(dl) }
+        b.forEachIndexed { i, t -> box.addView(android.widget.Button(a).apply { text = t; isAllCaps = false; setOnClickListener { end(i); dl.dismiss() } }) }; open(dl, m) }
     private fun menu(m: JSONObject, items: JSONArray, root: Boolean = true) { val l = List(items.length()) { items.getJSONObject(it) }.filter { it.optString("type") != "separator" && it.optString("label").isNotEmpty() }; if (l.isEmpty()) { re(m, null); return }; var chosen = false
-        AlertDialog.Builder(a).setItems(l.map { (if (it.optBoolean("checked")) "✓ " else "") + it.getString("label") + if (it.has("sub")) " ›" else "" }.toTypedArray()) { _, i -> chosen = true; val x = l[i]; if (x.has("sub")) menu(m, x.getJSONArray("sub"), false) else re(m, if (x.optBoolean("enabled", true)) x.getInt("id") else null) }.setOnDismissListener { if (!chosen) re(m, null) }.create().let(::open) }
-    /** Shown dialogs are closed with their screen, so Claude always gets an answer. */
-    private fun open(d: AlertDialog) { dialogs.removeAll { !it.isShowing }; dialogs += d; d.show() }
+        AlertDialog.Builder(a).setItems(l.map { (if (it.optBoolean("checked")) "✓ " else "") + it.getString("label") + if (it.has("sub")) " ›" else "" }.toTypedArray()) { _, i -> chosen = true; val x = l[i]; if (x.has("sub")) menu(m, x.getJSONArray("sub"), false) else re(m, if (x.optBoolean("enabled", true)) x.getInt("id") else null) }.setOnDismissListener { if (!chosen) re(m, null) }.create().let { open(it) } }
+    private fun open(d: AlertDialog, question: JSONObject? = null) { dialogs.keys.removeAll { !it.isShowing }; dialogs[d] = question; d.show() }
 
     /** Back closes a window, then whatever lies open on the page, then goes a page back. `none` runs if there was nothing. */
     fun back(none: () -> Unit) { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return }
@@ -284,6 +288,6 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
         val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
         const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any()
-        const val FILLED = "(()=>{const v=(q)=>[...document.querySelectorAll(q)].some((e)=>e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&e.getBoundingClientRect().height>0);return v('textarea,[contenteditable=true],input:not([type=hidden])')?'1 '+(v('[aria-busy=true],.animate-pulse,.cds-skeleton,[data-skeleton]')?performance.now():document.querySelectorAll('*').length+' '+document.body.innerText.length):'0'})()"
+        const val USABLE = "(()=>{const v=(q)=>[...document.querySelectorAll(q)].some((e)=>e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&e.getBoundingClientRect().height>0);return v('textarea,[contenteditable=true],input:not([type=hidden])')||document.readyState==='complete'&&v('button')&&!v('[aria-busy=true],.animate-pulse,.cds-skeleton,[data-skeleton]')})()"
         const val REVEAL = "(()=>{const e=document.activeElement;if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)))return;const r=e.getBoundingClientRect();if(r.height<innerHeight&&(r.top<0||r.bottom>innerHeight))e.scrollIntoView({block:'center'})})()" }
 }

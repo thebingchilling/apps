@@ -59,6 +59,7 @@ claude() {
   mv "$t/resources/app.asar" "$t/app.asar.file"
   /opt/node/bin/node /opt/cda/unasar.js "$t/app.asar.file" "$t/resources/app.asar.unpacked" "$t/resources/app.asar"; rm "$t/app.asar.file" ./*.deb; lean_version "$t"
   touch "$t/.complete"; rm -rf "$root/versions/$v"; mv "$t" "$root/versions/$v"; ln -sfn "versions/$v" "$root/next"
+  if [ "${1:-}" = prime ]; then nice -n 10 /opt/node/bin/node /opt/cda/runtime/prime.js "$root/versions/$v/resources" || true; fi
   echo "STEP Claude Desktop $v is ready"
 }
-case "${1:-}" in install) [ -e /opt/cda-base-1 ] || base; claude; slim;; update) claude;; slim) slim;; *) echo "usage: setup.sh install|update|slim"; exit 2;; esac
+case "${1:-}" in install) [ -e /opt/cda-base-1 ] || base; claude; slim;; update) claude prime;; slim) slim;; *) echo "usage: setup.sh install|update|slim"; exit 2;; esac

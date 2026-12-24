@@ -36,13 +36,22 @@
   addEventListener('beforeinput', (e) => { if (!e.isTrusted || e.inputType !== 'insertParagraph' || last !== 'Unidentified') return; const t = box(e.target); if (t) line(e, t); }, true);
   // Claude puts the cursor in the message box whenever a chat opens, which on a phone throws the keyboard up. So the box gets the
   // cursor, but the keyboard waits for a tap on it. Search and name fields, opened on purpose, are left alone.
-  let tap = null; const quiet = new WeakSet();
-  const near = (e) => { const r = e.getBoundingClientRect(); return tap && !tap.button && tap.x > r.left - 12 && tap.x < r.right + 12 && tap.y > r.top - 12 && tap.y < r.bottom + 12; };
+  // A tap that leads to typing opens it: on the box or the frame around it, or on a choice that brings up a text field.
+  let tap = null, tall = [0, 0]; const quiet = new WeakSet(), known = new WeakSet();
+  const near = (e) => { const r = e.getBoundingClientRect(); return tap.x > r.left - 12 && tap.x < r.right + 12 && tap.y > r.top - 12 && tap.y < r.bottom + 12; };
+  const inside = (e) => { if (!tap || tap.button) return false; if (near(e)) return true; const most = e.getBoundingClientRect().height + 160;
+    for (let p = e.parentElement, i = 0; p && i < 6 && p.getBoundingClientRect().height <= most; p = p.parentElement, i++) if (p.contains(tap.on)) return true; return false; };
+  // The page is only as tall as the keyboard leaves it, so a page shorter than it has been means the keyboard is open.
+  const measure = () => { tall = [innerWidth, tall[0] === innerWidth ? Math.max(tall[1], innerHeight) : innerHeight]; }; measure(); addEventListener('resize', measure);
+  const meant = (e) => { if (inside(e)) return true; if (!tap || performance.now() - tap.at > 1500 || tap.link || tap.url !== location.href) return false; return tap.field === e ? tap.up : !known.has(e); };
   const typing = (t) => t instanceof HTMLElement && !t.closest('.xterm') && (t.isContentEditable || t.tagName === 'TEXTAREA');
-  addEventListener('pointerdown', (e) => { if (!e.isTrusted) return; tap = { x: e.clientX, y: e.clientY, button: !!e.target.closest?.('button,a,[role=button],[role=menuitem],[role=option]') };
-    const a = document.activeElement; if (quiet.has(a) && near(a)) { quiet.delete(a); a.removeAttribute('inputmode'); } }, true);
+  addEventListener('pointerdown', (e) => { if (!e.isTrusted) return; const a = document.activeElement, on = (q) => !!e.target.closest?.(q);
+    tap = { x: e.clientX, y: e.clientY, on: e.target, at: performance.now(), url: location.href, link: on('a,[role=link]'), button: on('button,a,[role=button],[role=menuitem],[role=option],[role=radio],[role=checkbox]'), field: a, up: innerHeight < tall[1] - 120 };
+    if (!quiet.has(a) || !inside(a)) return; quiet.delete(a); a.removeAttribute('inputmode');
+    const mine = tap; if (!near(a)) addEventListener('click', () => { a.blur(); tap = mine; a.focus(); }, { once: true }); }, true); // it has the cursor already, and only a new focus brings the keyboard
+
   addEventListener('focusin', (e) => { const t = e.target; if (!typing(t)) return;
-    if (near(t)) { if (quiet.delete(t)) t.removeAttribute('inputmode'); } else if (!t.hasAttribute('inputmode')) { quiet.add(t); t.setAttribute('inputmode', 'none'); } tap = null; }, true);
+    if (meant(t)) { if (quiet.delete(t)) t.removeAttribute('inputmode'); } else { known.add(t); if (!t.hasAttribute('inputmode')) { quiet.add(t); t.setAttribute('inputmode', 'none'); } } tap = null; }, true);
   // Claude's terminal scrolls only by wheel, and a swipe there would drag the screen around it. So a swipe becomes wheel turns that
   // keep the text under the finger, and runs on a little after a flick. The terminal counts wheelDelta in steps of 120 for 50 pixels.
   let swipe = null, glide = 0;

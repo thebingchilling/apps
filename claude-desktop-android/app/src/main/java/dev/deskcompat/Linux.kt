@@ -15,6 +15,8 @@ class Linux(private val c: Context) {
     val socket get() = File(root, "run/cda.sock"); private val prefs = c.getSharedPreferences("app", 0)
     val installed get() = File(root, "opt/claude/current").let { java.nio.file.Files.isSymbolicLink(it.toPath()) } || java.nio.file.Files.isSymbolicLink(File(root, "opt/claude/next").toPath())
     var folders: Set<String> get() = prefs.getStringSet("folders", emptySet())!!; set(v) { prefs.edit().putStringSet("folders", v).apply() }
+    /** A version downloaded but not yet started. */
+    val waiting get() = java.nio.file.Files.isSymbolicLink(File(root, "opt/claude/next").toPath())
     private val url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-${if (arm) "arm64" else "amd64"}.tar.gz"
     private val sha = if (arm) "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2" else "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
 
@@ -22,8 +24,8 @@ class Linux(private val c: Context) {
     private fun wipe(f: File) { val p = f.toPath(); if (!java.nio.file.Files.exists(p, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return; java.nio.file.Files.walk(p).use { s -> s.sorted(Comparator.reverseOrder()).forEach { java.nio.file.Files.delete(it) } } }
 
     /** Copies our scripts in on every start, so an APK update also updates them. */
-    fun syncScripts() {
-        val dst = File(root, "opt/cda"); val ver = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString(); val mark = File(dst, ".app"); val fresh = runCatching { mark.readText() }.getOrNull() == ver; if (!fresh) wipe(dst)
+    fun syncScripts() = synchronized(ALL) {
+        val dst = File(root, "opt/cda"); val ver = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString(); val mark = File(dst, ".app"); val fresh = runCatching { mark.readText() }.getOrNull() == ver; if (!fresh) { wipe(dst); File(root, "opt/claude").listFiles { f -> f.name.startsWith("bad-") }?.forEach { it.delete() } } // what failed under the old app may work now
         fun copy(a: String, d: File) { val l = c.assets.list(a)!!; if (l.isEmpty()) { d.parentFile!!.mkdirs(); c.assets.open(a).use { i -> d.outputStream().use { i.copyTo(it) } }; if (a.endsWith(".sh")) Os.chmod(d.path, 493) } else l.forEach { copy("$a/$it", File(d, it)) } }
         if (!fresh) { copy("cda", dst); mark.writeText(ver) }
         dns(c.getSystemService(ConnectivityManager::class.java).let { m -> m.getLinkProperties(m.activeNetwork) })
@@ -51,7 +53,7 @@ class Linux(private val c: Context) {
     fun process(vararg cmd: String, env: Map<String, String> = emptyMap()): Process {
         val a = mutableListOf("$lib/libproot.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.path, "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/proc/self/fd:/dev/fd", "-b", "${root.path}/tmp:/dev/shm", "-w", "/root/projects")
         for (f in listOf("stat", "loadavg", "uptime", "version", "vmstat")) if (runCatching { File("/proc/$f").readText() }.isFailure) a += listOf("-b", "${c.filesDir}/proc/$f:/proc/$f")
-        val sd = Environment.getExternalStorageDirectory(); for (f in folders) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += listOf("-b", "${it.path}:/root/Phone/$f") }
+        val sd = Environment.getExternalStorageDirectory(); if (ALL in folders && sd.canRead()) { File(root, "root/Phone").mkdirs(); a += listOf("-b", "${sd.path}:/root/Phone") } else for (f in folders - ALL) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += listOf("-b", "${it.path}:/root/Phone/$f") }
         a += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash", "TMPDIR=/tmp", "MALLOC_ARENA_MAX=2", "MALLOC_TRIM_THRESHOLD_=131072", "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ=${java.util.TimeZone.getDefault().id}") + env.map { "${it.key}=${it.value}" } + cmd
         return ProcessBuilder(a).redirectErrorStream(true).apply { environment().apply { clear(); put("LD_LIBRARY_PATH", lib); put("PROOT_LOADER", "$lib/libproot-loader.so"); put("PROOT_TMP_DIR", c.cacheDir.path); put("HOME", c.filesDir.path) } }.start()
     }
@@ -62,5 +64,6 @@ class Linux(private val c: Context) {
     fun setup(what: String, line: (String) -> Unit): Int { val cmd = arrayOf("/bin/bash", "/opt/cda/setup.sh", what); val p = if (what == "update") process("/usr/bin/nice", "-n", "19", *cmd) else process(*cmd); p.outputStream.close(); p.inputStream.bufferedReader().forEachLine(line); return p.waitFor() }
 
     /** Real file behind a path inside the environment. */
-    fun real(path: String): File { for (f in folders) { val m = "/root/Phone/$f"; if (path == m || path.startsWith("$m/")) return File(Environment.getExternalStorageDirectory(), f + path.removePrefix(m)) }; return File(root, path.trimStart('/')) }
+    fun real(path: String): File { val sd = Environment.getExternalStorageDirectory(); if (ALL in folders && (path == "/root/Phone" || path.startsWith("/root/Phone/"))) return File(sd, path.removePrefix("/root/Phone")); for (f in folders - ALL) { val m = "/root/Phone/$f"; if (path == m || path.startsWith("$m/")) return File(sd, f + path.removePrefix(m)) }; return File(root, path.trimStart('/')) }
+    companion object { const val ALL = "*" }
 }

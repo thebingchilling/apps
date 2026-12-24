@@ -12,7 +12,7 @@ class HostLink(private val path: File, private val onMessage: (JSONObject) -> Un
     private val out = LinkedBlockingQueue<String>(); private val sock = LocalSocket(); @Volatile private var open = true
     fun connect(alive: () -> Boolean): Boolean {
         val end = System.currentTimeMillis() + 90_000
-        while (alive() && System.currentTimeMillis() < end) { try { sock.connect(LocalSocketAddress(path.path, LocalSocketAddress.Namespace.FILESYSTEM)); start(); return true } catch (e: java.io.IOException) { Thread.sleep(50) } }
+        while (alive() && System.currentTimeMillis() < end) { try { sock.connect(LocalSocketAddress(path.path, LocalSocketAddress.Namespace.FILESYSTEM)); start(); return true } catch (e: java.io.IOException) { Thread.sleep(10) } }
         return false
     }
     private fun start() {

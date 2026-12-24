@@ -1,6 +1,6 @@
 plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
-    // One shared debug key, so every build installs over the last one. It is public: it proves nothing about who built an APK.
+    // One shared debug key, so every build installs over the last one. It is public: it proves nothing about who built an APK, so the workflow adds a private one.
     signingConfigs { getByName("debug") { storeFile = file("debug.keystore"); storePassword = "android"; keyAlias = "androiddebugkey"; keyPassword = "android" } }
     namespace = "dev.deskcompat"; compileSdk = 36
     defaultConfig {
@@ -26,4 +26,4 @@ val cdaAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("cda-assets/cda")); from(rootProject.file("device")); from(rootProject.file("runtime")) { into("runtime") }
 }
 tasks.named("preBuild") { dependsOn(cdaAssets) }
-dependencies { implementation("androidx.webkit:webkit:1.14.0"); testImplementation("junit:junit:4.13.2") }
+dependencies { implementation("androidx.webkit:webkit:1.14.0"); testImplementation("junit:junit:4.13.2"); testImplementation("org.json:json:20250517") }

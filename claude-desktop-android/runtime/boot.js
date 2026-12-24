@@ -42,6 +42,10 @@ require('./host.js').listen(process.env.CDA_SOCKET || path.join(electron.app.get
 const entry = path.join(appPath, pkg.main);
 process.nextTick(() => electron.app.__start());
 Module._load(entry, null, true);
+// Remote Control works only while this keeps running, and Android stops apps nobody looks at. So say when it is switched on.
+{ const dir = electron.app.getPath('userData'), name = 'remote-control-state.json', host = require('./host.js'); let was, soon;
+  const look = () => { let on = false; try { on = /"serve"\s*:\s*("on"|true)/.test(fs.readFileSync(path.join(dir, name), 'utf8')); } catch {} if (on !== was) host.send({ t: 'reach', on: was = on }); };
+  look(); try { fs.watch(dir, (_e, f) => { if (f && !f.startsWith(name)) return; clearTimeout(soon); soon = setTimeout(look, 300); }).unref(); } catch (e) { console.error('[reach]', e.message); } }
 // Give back what starting up left behind, once things are quiet, and again whenever the app goes to the background.
 let gc; const settle = () => { try { if (!gc) { require('node:v8').setFlagsFromString('--expose-gc'); gc = require('node:vm').runInNewContext('gc'); } gc({ type: 'major', flavor: 'last-resort' }); } catch {} };
 electron.app.once('web-contents-created', () => setTimeout(keepCode.started, 1000).unref());
