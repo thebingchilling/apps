@@ -21,13 +21,18 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
+import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
 import android.view.Surface;
 
+import java.io.IOException;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -45,6 +50,10 @@ final class CastServer {
     static final int NEARBY = 7;
     static final int LINKED = 8;
     static final int FAILED = 9;
+    static final int APP = 10;
+    static final int WHOLE = 11;
+    static final int APP_STATE = 12;
+    static final int TEST = 13;
     private static final String TAG = "HdmiAspect";
     private static final int DENSITY = 240;
     private static final int THROUGHPUT_MBPS = 50;
@@ -66,8 +75,14 @@ final class CastServer {
     private WifiP2pManager.Channel channel;
     private BroadcastReceiver changes;
     private VirtualDisplay display;
+    private AppCast app;
+    private Surface picture;
+    private int width;
+    private int height;
+    private int fps;
     private String target;
     private boolean linked;
+    private Doorman door;
 
     CastServer(XposedModule module, Context context, Handler handler) {
         this.module = module;
@@ -141,12 +156,30 @@ final class CastServer {
                 case CONNECT:
                     connect(data.getString("address"));
                     break;
+                case TEST:
+                    drop();
+                    open(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0, true);
+                    break;
                 case DROP:
                     drop();
                     break;
                 case SHOW:
                     data.setClassLoader(Surface.class.getClassLoader());
-                    show(data.getParcelable("surface"), m.arg1, m.arg2, data.getInt("fps"));
+                    hide();
+                    picture = data.getParcelable("surface");
+                    width = m.arg1;
+                    height = m.arg2;
+                    fps = data.getInt("fps");
+                    whole();
+                    break;
+                case WHOLE:
+                    clear();
+                    whole();
+                    break;
+                case APP:
+                    clear();
+                    if (picture == null) break;
+                    app = new AppCast(module, context, handler, copy(picture), width, height, DENSITY, fps, m.arg1, this::appState);
                     break;
                 case HIDE:
                     hide();
@@ -156,7 +189,8 @@ final class CastServer {
             }
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "cast request " + m.what + " failed", t);
-            if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
+            if (m.what == APP) appState(AppCast.BROKEN);
+            else if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
         }
         return true;
     }
@@ -179,21 +213,53 @@ final class CastServer {
         tell(FAILED, data);
     }
 
-    private void show(Surface surface, int width, int height, int fps) {
-        hide();
-        if (surface == null) return;
+    private void appState(int state) {
+        Bundle data = new Bundle();
+        data.putInt("state", state);
+        tell(APP_STATE, data);
+    }
+
+    private void whole() {
+        if (picture == null) return;
         DisplayManager displays = context.getSystemService(DisplayManager.class);
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR;
-        if (Build.VERSION.SDK_INT >= 34) {
+        if (paced()) {
             display = displays.createVirtualDisplay(new VirtualDisplayConfig.Builder(Cast.DISPLAY, width, height, DENSITY)
-                    .setSurface(surface).setFlags(flags).setRequestedRefreshRate(fps).build());
+                    .setSurface(copy(picture)).setFlags(flags).setRequestedRefreshRate(fps).build());
         } else {
-            display = displays.createVirtualDisplay(Cast.DISPLAY, width, height, DENSITY, surface, flags);
+            display = displays.createVirtualDisplay(Cast.DISPLAY, width, height, DENSITY, copy(picture), flags);
         }
         if (display == null) failed("Android didn't allow copying the screen");
     }
 
+    // Android 14 can do this too, but its screen compositor crashes, and Android with it, when windows change
+    // in a frame it skips for the display.
+    static boolean paced() {
+        return Build.VERSION.SDK_INT >= 35;
+    }
+
+    // Android destroys the surface along with the display it was given to.
+    private static Surface copy(Surface of) {
+        Parcel parcel = Parcel.obtain();
+        try {
+            of.writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            return Surface.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
     private void hide() {
+        clear();
+        if (picture != null) picture.release();
+        picture = null;
+    }
+
+    private void clear() {
+        AppCast one = app;
+        app = null;
+        if (one != null) attempt("stop casting one app", one::stop);
         VirtualDisplay old = display;
         display = null;
         if (old != null) attempt("remove the display", old::release);
@@ -373,11 +439,50 @@ final class CastServer {
             handler.removeCallbacks(timeout);
             linked = true;
             miracast(MIRACAST_SOURCE);
-            Bundle data = new Bundle();
-            data.putByteArray("address", ours.getAddress());
-            tell(LINKED, data);
+            open(ours, CastSession.PORT, false);
         } catch (Exception e) {
-            failed("The display gave no network address");
+            failed("Couldn't connect: " + e.getMessage());
+        }
+    }
+
+    private void open(InetAddress on, int port, boolean test) throws IOException {
+        Doorman opened = new Doorman(on, port);
+        door = opened;
+        new Thread(() -> {
+            Bundle links = new Bundle();
+            String problem = null;
+            try {
+                if (test) {
+                    try (Socket us = opened.call(); DatagramSocket packets = new DatagramSocket(0, on)) {
+                        packets.setReceiveBufferSize(1 << 22);
+                        links.putBundle("test", SharedLink.pack(us, packets));
+                    }
+                }
+                opened.await((talk, packets) -> links.putBundle("display", SharedLink.pack(talk, packets)));
+            } catch (SocketTimeoutException e) {
+                problem = "The display didn't answer";
+            } catch (Throwable t) {
+                problem = "Couldn't connect: " + t.getMessage();
+            }
+            String why = problem;
+            handler.post(() -> {
+                boolean wanted = door == opened;
+                if (wanted) door = null;
+                if (wanted && why == null) tell(LINKED, links);
+                if (wanted && why != null) failed(why);
+                SharedLink.discard(links);
+            });
+        }, "hdmi169-door").start();
+    }
+
+    private void shut() {
+        Doorman old = door;
+        door = null;
+        if (old == null) return;
+        try {
+            old.close();
+        } catch (IOException e) {
+            module.log(Log.WARN, TAG, "cast: port left open", e);
         }
     }
 
@@ -412,6 +517,7 @@ final class CastServer {
 
     private void drop() {
         handler.removeCallbacks(timeout);
+        shut();
         if (target == null) return;
         boolean joined = linked;
         String left = target;

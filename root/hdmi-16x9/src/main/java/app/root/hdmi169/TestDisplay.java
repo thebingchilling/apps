@@ -2,11 +2,9 @@ package app.root.hdmi169;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.Socket;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -16,35 +14,54 @@ final class TestDisplay {
             + "01 08 0001FFFF 00000000 00000000 00 0000 0000 00 none none";
     private static final Pattern PRESENTATION = Pattern.compile("(rtsp://\\S+)");
 
+    private static final int MOST_RECENT = 180;
+
+    interface Viewer {
+        void picture(byte[] data, int length, boolean key);
+    }
+
     volatile int frames;
     volatile int keyFrames;
     volatile int lost;
     volatile int errors;
     volatile long bytes;
-    private final int port;
-    private final InetAddress address;
-    private Socket socket;
-    private DatagramSocket rtp;
-    private OutputStream out;
+    private final Link link;
     private int cseq;
     private int sequence = -1;
     private int counter = -1;
     private int pmtPid = -1;
     private int videoPid = -1;
     private volatile boolean closed;
+    private volatile Viewer viewer;
+    private Viewer ready;
+    private final List<byte[]> recent = new ArrayList<>();
+    private byte[] shown = new byte[1 << 16];
+    private int filled;
+    private boolean shownKey;
 
-    TestDisplay(InetAddress address, int port) {
-        this.address = address;
-        this.port = port;
+    TestDisplay(Link link) {
+        this.link = link;
     }
 
     void start() {
         thread(this::talk, "hdmi169-test");
     }
 
-    // Waits for the connection being made in talk().
-    synchronized boolean owns(int clientPort) {
-        return socket != null && socket.getLocalPort() == clientPort;
+    void watch(Viewer by) {
+        viewer = by;
+        if (by == null) return;
+        thread(() -> {
+            try {
+                // A still screen sends nothing new, so what's on it now comes from here.
+                synchronized (recent) {
+                    for (int i = 0; i < recent.size(); i++) by.picture(recent.get(i), recent.get(i).length, i == 0);
+                    ready = by;
+                }
+                ask("SET_PARAMETER " + Rtsp.URL, "", "wfd_idr_request\r\n");
+            } catch (Throwable t) {
+                close();
+            }
+        }, "hdmi169-test-ask");
     }
 
     private static void thread(Runnable r, String name) {
@@ -55,14 +72,7 @@ final class TestDisplay {
 
     private void talk() {
         try {
-            synchronized (this) {
-                if (closed) return;
-                socket = new Socket(address, port);
-                rtp = new DatagramSocket(0, address);
-            }
-            rtp.setReceiveBufferSize(1 << 22);
-            out = socket.getOutputStream();
-            BufferedInputStream in = new BufferedInputStream(socket.getInputStream());
+            BufferedInputStream in = new BufferedInputStream(link.in());
             String url = Rtsp.URL + "/streamid=0";
             int setup = -1;
             boolean greeted = false;
@@ -79,7 +89,7 @@ final class TestDisplay {
                 boolean formats = m.method().equals("GET_PARAMETER") && m.body.containsKey("wfd_video_formats");
                 answer(m.cseq(), formats ? "wfd_content_protection: none\r\nwfd_video_formats: " + FORMATS
                         + "\r\nwfd_audio_codecs: none\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast "
-                        + rtp.getLocalPort() + " 0 mode=play\r\n" : "");
+                        + link.packetPort() + " 0 mode=play\r\n" : "");
                 if (!greeted) {
                     greeted = true;
                     ask("OPTIONS *", "Require: org.wfa.wfd1.0\r\n", "");
@@ -88,7 +98,7 @@ final class TestDisplay {
                 if (given.find()) url = given.group(1);
                 String trigger = m.body.getOrDefault("wfd_trigger_method", "");
                 if (trigger.equals("SETUP")) {
-                    setup = ask("SETUP " + url, "Transport: RTP/AVP/UDP;unicast;client_port=" + rtp.getLocalPort() + "\r\n", "");
+                    setup = ask("SETUP " + url, "Transport: RTP/AVP/UDP;unicast;client_port=" + link.packetPort() + "\r\n", "");
                 } else if (trigger.equals("TEARDOWN")) {
                     ask("TEARDOWN " + url, "Session: 1\r\n", "");
                 }
@@ -99,24 +109,19 @@ final class TestDisplay {
     }
 
     private synchronized int ask(String line, String extra, String body) throws IOException {
-        out.write(Rtsp.build(line + " RTSP/1.0", ++cseq, extra, body));
-        out.flush();
+        link.write(Rtsp.build(line + " RTSP/1.0", ++cseq, extra, body));
         return cseq;
     }
 
     private synchronized void answer(int seq, String body) throws IOException {
-        out.write(Rtsp.build("RTSP/1.0 200 OK", seq, "", body));
-        out.flush();
+        link.write(Rtsp.build("RTSP/1.0 200 OK", seq, "", body));
     }
 
     private void receive() {
         byte[] buffer = new byte[2048];
-        DatagramPacket packet = new DatagramPacket(buffer, buffer.length);
         try {
             while (!closed) {
-                packet.setLength(buffer.length);
-                rtp.receive(packet);
-                int length = packet.getLength();
+                int length = link.receive(buffer);
                 if (length < 12 || (buffer[1] & 0x7f) != 33 || (length - 12) % TsMuxer.PACKET != 0) {
                     errors++;
                     continue;
@@ -151,8 +156,33 @@ final class TestDisplay {
             int next = b[at + 3] & 15;
             if (counter >= 0 && next != (counter + 1 & 15)) errors++;
             counter = next;
-            if (start) picture(b, at + 4 + ((b[at + 3] & 0x20) != 0 ? 1 + (b[at + 4] & 0xff) : 0), at + TsMuxer.PACKET);
+            int data = at + 4 + ((b[at + 3] & 0x20) != 0 ? 1 + (b[at + 4] & 0xff) : 0);
+            if (start) {
+                int before = keyFrames;
+                picture(b, data, at + TsMuxer.PACKET);
+                view(keyFrames != before);
+                data += 9 + (b[data + 8] & 0xff);
+            }
+            keep(b, data, at + TsMuxer.PACKET - data);
         }
+    }
+
+    private void view(boolean nextIsKey) {
+        synchronized (recent) {
+            if (shownKey || recent.size() >= MOST_RECENT) recent.clear();
+            if (filled > 0 && (shownKey || !recent.isEmpty())) recent.add(Arrays.copyOf(shown, filled));
+            Viewer to = viewer;
+            if (to != null && to == ready && filled > 0) to.picture(shown, filled, shownKey);
+        }
+        filled = 0;
+        shownKey = nextIsKey;
+    }
+
+    private void keep(byte[] b, int from, int length) {
+        if (length <= 0) return;
+        if (filled + length > shown.length) shown = Arrays.copyOf(shown, shown.length * 2);
+        System.arraycopy(b, from, shown, filled, length);
+        filled += length;
     }
 
     private void picture(byte[] b, int at, int end) {
@@ -176,11 +206,10 @@ final class TestDisplay {
         return good;
     }
 
-    synchronized void close() {
+    void close() {
         closed = true;
         try {
-            if (rtp != null) rtp.close();
-            if (socket != null) socket.close();
+            link.close();
         } catch (IOException ignored) {
         }
     }

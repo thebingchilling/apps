@@ -15,9 +15,6 @@ import android.util.Log;
 import android.view.Surface;
 
 import java.io.IOException;
-import java.net.InetAddress;
-import java.net.Socket;
-import java.net.UnknownHostException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -137,6 +134,7 @@ final class Cast {
             switch (m.what) {
                 case CastServer.HELLO:
                     server = m.replyTo;
+                    if (run == null) problem = null;
                     scan();
                     changed();
                     break;
@@ -147,9 +145,12 @@ final class Cast {
                     changed();
                     break;
                 case CastServer.LINKED:
-                    if (run != null && !run.test && run.session == null) {
-                        run.listen(InetAddress.getByAddress(data.getByteArray("address")), CastSession.PORT);
-                    }
+                    if (run == null || run.session != null || run.test != data.containsKey("test")) SharedLink.discard(data);
+                    else run.begin(data);
+                    break;
+                case CastServer.APP_STATE:
+                    if (run != null && run.app != null) run.appState = data.getInt("state");
+                    changed();
                     break;
                 case CastServer.FAILED:
                     if (run != null) run.fail(data.getString("why"));
@@ -179,6 +180,29 @@ final class Cast {
         return run == null ? null : run.display;
     }
 
+    String app() {
+        return run == null ? null : run.app;
+    }
+
+    int appState() {
+        return run == null ? 0 : run.appState;
+    }
+
+    void castApp(int task, String name) {
+        if (run == null || run.mode == null) return;
+        run.app = name;
+        run.appState = 0;
+        tell(CastServer.APP, task, 0, null);
+        if (menu != null) menu.dismiss();
+    }
+
+    void castScreen() {
+        if (run == null || run.app == null) return;
+        run.app = null;
+        tell(CastServer.WHOLE, 0, 0, null);
+        changed();
+    }
+
     void connect(int index) {
         if (run != null || index >= addresses.size()) return;
         run = new Run(names.get(index), false);
@@ -196,11 +220,7 @@ final class Cast {
         run = new Run(TEST_NAME, true);
         problem = null;
         scan();
-        try {
-            run.listen(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0);
-        } catch (UnknownHostException e) {
-            run.fail(e.toString());
-        }
+        tell(CastServer.TEST, 0, 0, null);
         changed();
     }
 
@@ -214,7 +234,8 @@ final class Cast {
         CastSession session;
         volatile TestDisplay display;
         VideoMode mode;
-        private InetAddress address;
+        String app;
+        int appState;
         private String why;
 
         Run(String name, boolean test) {
@@ -222,9 +243,10 @@ final class Cast {
             this.test = test;
         }
 
-        void listen(InetAddress on, int port) {
-            address = on;
-            session = new CastSession(on, port, new ScreenVideo(this::screen), this);
+        void begin(Bundle links) throws IOException {
+            if (test) display = new TestDisplay(new SharedLink(links.getBundle("test")));
+            session = new CastSession(new SharedLink(links.getBundle("display")), new ScreenVideo(this::screen), this);
+            if (test) display.start();
             session.start();
         }
 
@@ -246,18 +268,6 @@ final class Cast {
         }
 
         @Override
-        public void listening(int port) {
-            if (!test) return;
-            display = new TestDisplay(address, port);
-            display.start();
-        }
-
-        @Override
-        public boolean trusts(Socket client) throws IOException {
-            return test ? display.owns(client.getPort()) : !CastSession.isThisPhone(client.getInetAddress());
-        }
-
-        @Override
         public void playing(VideoMode size) {
             main.post(() -> {
                 if (run != this) return;
@@ -276,7 +286,7 @@ final class Cast {
                 problem = why != null ? why : reason;
                 module.log(Log.INFO, TAG, "cast ended: " + (problem == null ? "asked to" : problem));
                 tell(CastServer.HIDE, 0, 0, null);
-                if (!test) tell(CastServer.DROP, 0, 0, null);
+                tell(CastServer.DROP, 0, 0, null);
                 scan();
                 changed();
             });

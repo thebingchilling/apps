@@ -1,19 +1,30 @@
 package app.root.hdmi169;
 
+import android.app.ActivityManager;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
+import android.graphics.Outline;
+import android.graphics.SurfaceTexture;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.SystemClock;
 import android.text.TextUtils;
 import android.view.Gravity;
+import android.view.Surface;
+import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
@@ -26,6 +37,9 @@ import android.widget.TextView;
 final class CastMenu extends Dialog {
     private static final int TYPE_STATUS_BAR_SUB_PANEL = 2017;
     private static final int MAX_WIDTH_DP = 640;
+    private static final int ACTIVITY_TYPE_STANDARD = 1;
+    private static final int MAX_TASKS = 30;
+    private static final int MAX_APPS = 8;
 
     private final Cast cast;
     private final Handler handler;
@@ -43,6 +57,9 @@ final class CastMenu extends Dialog {
     private String shown = "";
     private int lastFrames;
     private long lastTick;
+    private boolean choosing;
+    private TestDisplay watched;
+    private Preview preview;
 
     CastMenu(Context context, Cast cast, Handler handler) {
         super(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
@@ -62,6 +79,7 @@ final class CastMenu extends Dialog {
         setCanceledOnTouchOutside(true);
         setOnDismissListener(d -> {
             handler.removeCallbacks(tick);
+            unwatch();
             handler.post(cast::closed);
         });
         update();
@@ -71,28 +89,25 @@ final class CastMenu extends Dialog {
         window.setType(TYPE_STATUS_BAR_SUB_PANEL);
         window.setBackgroundDrawable(new ColorDrawable(0));
         window.setDecorFitsSystemWindows(false);
-        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND | WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
         window.setDimAmount(0.32f);
         window.setGravity(Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
         window.setWindowAnimations(android.R.style.Animation_InputMethod);
         window.setTitle("Cast to TV");
         WindowManager.LayoutParams lp = window.getAttributes();
-        lp.setFitInsetsTypes(WindowInsets.Type.statusBars());
+        lp.setFitInsetsTypes(WindowInsets.Type.systemBars());
         window.setAttributes(lp);
 
         sheet = new LinearLayout(getContext());
         sheet.setOrientation(LinearLayout.VERTICAL);
         GradientDrawable background = new GradientDrawable();
         background.setColor(surface);
-        background.setCornerRadii(new float[] {dp(28), dp(28), dp(28), dp(28), 0, 0, 0, 0});
+        background.setCornerRadius(dp(28));
         ScrollView scroll = new ScrollView(getContext());
-        scroll.setBackground(background);
+        // Clear of the navigation bar and the edges.
+        scroll.setBackground(new InsetDrawable(background, dp(8), 0, dp(8), dp(8)));
         scroll.addView(sheet);
-        scroll.setOnApplyWindowInsetsListener((v, insets) -> {
-            sheet.setPadding(dp(16), dp(12), dp(16), dp(20)
-                    + insets.getInsets(WindowInsets.Type.navigationBars()).bottom);
-            return insets;
-        });
+        sheet.setPadding(dp(16), dp(12), dp(16), dp(20));
         setContentView(scroll);
         int width = getContext().getResources().getDisplayMetrics().widthPixels;
         window.setLayout(width > dp(MAX_WIDTH_DP) ? dp(MAX_WIDTH_DP) : ViewGroup.LayoutParams.MATCH_PARENT,
@@ -103,7 +118,8 @@ final class CastMenu extends Dialog {
         handler.removeCallbacks(tick);
         // Only what changed is rebuilt, so a row isn't replaced under a finger.
         String state = cast.name() + "|" + (cast.mode() != null) + "|" + cast.problem + "|" + cast.wifi + "|"
-                + cast.serverReady() + "|" + (cast.name() == null ? cast.names : "");
+                + cast.serverReady() + "|" + (cast.name() == null ? cast.names : "") + "|" + cast.app() + "|"
+                + cast.appState() + "|" + choosing;
         if (!state.equals(shown)) {
             shown = state;
             build();
@@ -115,6 +131,7 @@ final class CastMenu extends Dialog {
     }
 
     private void build() {
+        unwatch();
         sheet.removeAllViews();
         View handle = new View(getContext());
         handle.setBackground(shape(quiet, 2));
@@ -125,6 +142,11 @@ final class CastMenu extends Dialog {
         sheet.addView(handle, bar);
         String name = cast.name();
         boolean on = cast.mode() != null;
+        if (!on) choosing = false;
+        if (choosing) {
+            chooseApp();
+            return;
+        }
         label(sheet, name == null ? "Cast to TV" : on ? "Casting to " + name : "Connecting to " + name, 24, text, false);
         String hint = !cast.wifi ? "Turn on Wi-Fi to find TVs nearby." : "Looking for TVs nearby. Open screen mirroring on the TV if it isn't listed.";
         detail = label(sheet, name == null ? hint : on ? "" : "Say yes on the TV if it asks.", 14, quiet, false);
@@ -134,15 +156,129 @@ final class CastMenu extends Dialog {
         if (name == null) {
             for (int i = 0; i < cast.names.size(); i++) {
                 int index = i;
-                row(cast.names.get(i), "Wireless display", () -> cast.connect(index));
+                row(cast.names.get(i), "Wireless display", icon(), () -> cast.connect(index));
             }
-            if (cast.serverReady()) row(Cast.TEST_NAME, "On this phone, no TV needed", cast::connectTest);
+            if (cast.serverReady()) row(Cast.TEST_NAME, "On this phone, no TV needed", icon(), cast::connectTest);
         } else {
+            if (on) {
+                if (cast.test() != null) preview();
+                if (cast.app() != null) row("Whole screen", "Everything on the phone, in 16:9", icon(), cast::castScreen);
+                row(cast.app() == null ? "One app" : "Another app", "Only the app, in Android's floating window", icon(),
+                        () -> choose(true));
+            }
             button(on ? "Disconnect" : "Cancel", cast::disconnect);
         }
     }
 
+    private void choose(boolean on) {
+        choosing = on;
+        update();
+    }
+
+    private void chooseApp() {
+        label(sheet, "Cast one app", 24, text, false);
+        detail = label(sheet, "", 14, quiet, false);
+        sheet.addView(new View(getContext()), new LinearLayout.LayoutParams(1, dp(16)));
+        PackageManager packages = getContext().getPackageManager();
+        int added = 0;
+        for (ActivityManager.RunningTaskInfo task : getContext().getSystemService(ActivityManager.class).getRunningTasks(MAX_TASKS)) {
+            if (added == MAX_APPS || task.topActivity == null || !isApp(task)) continue;
+            try {
+                ApplicationInfo app = packages.getApplicationInfo(task.topActivity.getPackageName(), 0);
+                String name = packages.getApplicationLabel(app).toString();
+                int id = task.taskId;
+                row(name, null, packages.getApplicationIcon(app), () -> cast.castApp(id, name));
+                added++;
+            } catch (PackageManager.NameNotFoundException ignored) {
+            }
+        }
+        button("Back", () -> choose(false));
+    }
+
+    // Not the home screen or the list of recent apps.
+    private static boolean isApp(ActivityManager.RunningTaskInfo task) {
+        try {
+            return task.getClass().getField("topActivityType").getInt(task) == ACTIVITY_TYPE_STANDARD;
+        } catch (ReflectiveOperationException e) {
+            return true;
+        }
+    }
+
+    // What a TV would show, played from what the test display received.
+    private void preview() {
+        TestDisplay test = cast.test();
+        VideoMode mode = cast.mode();
+        TextureView video = new TextureView(getContext());
+        video.setOutlineProvider(new ViewOutlineProvider() {
+            @Override
+            public void getOutline(View view, Outline outline) {
+                outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), dp(16));
+            }
+        });
+        video.setClipToOutline(true);
+        video.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
+            @Override
+            public void onSurfaceTextureAvailable(SurfaceTexture texture, int width, int height) {
+                try {
+                    texture.setDefaultBufferSize(mode.width, mode.height);
+                    preview = new Preview(new Surface(texture), mode);
+                    watched = test;
+                    test.watch(preview);
+                } catch (Exception e) {
+                    video.setVisibility(View.GONE);
+                }
+            }
+
+            @Override
+            public void onSurfaceTextureSizeChanged(SurfaceTexture texture, int width, int height) {
+            }
+
+            @Override
+            public boolean onSurfaceTextureDestroyed(SurfaceTexture texture) {
+                unwatch();
+                return true;
+            }
+
+            @Override
+            public void onSurfaceTextureUpdated(SurfaceTexture texture) {
+            }
+        });
+        int width = Math.min(getContext().getResources().getDisplayMetrics().widthPixels, dp(MAX_WIDTH_DP)) - dp(48);
+        LinearLayout.LayoutParams size = new LinearLayout.LayoutParams(width, width * mode.height / mode.width);
+        size.bottomMargin = dp(16);
+        sheet.addView(video, size);
+    }
+
+    private void unwatch() {
+        if (watched != null) watched.watch(null);
+        if (preview != null) preview.close();
+        watched = null;
+        preview = null;
+    }
+
     private String describe() {
+        if (choosing) return "Pick from the apps that are open. Notifications and the rest of the phone stay off the TV.";
+        return subject() + size();
+    }
+
+    private String subject() {
+        String app = cast.app();
+        if (app == null) return "";
+        switch (cast.appState()) {
+            case AppCast.FLOATING:
+                return "Only " + app + ". The rest of the phone is yours.\n";
+            case AppCast.FULL_SCREEN:
+                return "Only " + app + ". It has no floating window, so the TV goes black when you leave it.\n";
+            case AppCast.CLOSED:
+                return app + " was closed, so the TV is black.\n";
+            case AppCast.BROKEN:
+                return "This phone couldn't cast " + app + " on its own, so the TV is black.\n";
+            default:
+                return "Opening " + app + "\u2026\n";
+        }
+    }
+
+    private String size() {
         VideoMode mode = cast.mode();
         TestDisplay test = cast.test();
         String size = mode.width + " × " + mode.height;
@@ -158,15 +294,20 @@ final class CastMenu extends Dialog {
                 + test.lost + ", errors: " + test.errors;
     }
 
-    private void row(String title, String about, Runnable action) {
+    private Drawable icon() {
+        return new BitmapDrawable(getContext().getResources(), CastIcon.draw(dp(24), accent));
+    }
+
+    private void row(String title, String about, Drawable picture, Runnable action) {
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         row.setMinimumHeight(dp(72));
         row.setBackground(pressable(container, text, 20));
         ImageView icon = new ImageView(getContext());
-        icon.setImageBitmap(CastIcon.draw(dp(24), accent));
-        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(24), dp(24));
+        icon.setImageDrawable(picture);
+        int side = dp(about == null ? 40 : 24);
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(side, side);
         iconSize.setMarginEnd(dp(16));
         row.addView(icon, iconSize);
         LinearLayout words = new LinearLayout(getContext());
@@ -174,7 +315,7 @@ final class CastMenu extends Dialog {
         TextView first = label(words, title, 16, text, false);
         first.setMaxLines(1);
         first.setEllipsize(TextUtils.TruncateAt.END);
-        label(words, about, 14, quiet, false);
+        if (about != null) label(words, about, 14, quiet, false);
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setOnClickListener(v -> handler.post(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,

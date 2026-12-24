@@ -9,7 +9,7 @@ final class CastIcon {
     private CastIcon() {
     }
 
-    // Drawn, because modules carry no image files: a screen outline with waves in its lower left corner.
+    // Material's "cast" icon, drawn because modules carry no image files.
     static Bitmap draw(int size, int color) {
         Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);
@@ -28,8 +28,10 @@ final class CastIcon {
         screen.quadTo(22, 20, 21, 20);
         screen.lineTo(14, 20);
         canvas.drawPath(screen, paint);
-        canvas.drawArc(-7, 12, 9, 28, -90, 90, false, paint);
-        canvas.drawArc(-3, 16, 5, 24, -90, 90, false, paint);
+        canvas.drawArc(-9, 11, 11, 31, -90, 90, false, paint);
+        canvas.drawArc(-5, 15, 7, 27, -90, 90, false, paint);
+        paint.setStyle(Paint.Style.FILL);
+        canvas.drawArc(-2, 18, 4, 24, -90, 90, true, paint);
         return bitmap;
     }
 }

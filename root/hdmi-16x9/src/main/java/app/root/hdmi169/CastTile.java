@@ -12,7 +12,9 @@ public class CastTile extends TileService {
     public void onStartListening() {
         Tile tile = getQsTile();
         if (tile == null) return;
-        tile.setIcon(Icon.createWithBitmap(CastIcon.draw(96, Color.WHITE)));
+        // At the size it's shown: some phones don't shrink a larger one, which pushes it off centre.
+        int size = Math.round(24 * getResources().getDisplayMetrics().density);
+        tile.setIcon(Icon.createWithBitmap(CastIcon.draw(size, Color.WHITE)));
         tile.setLabel("Cast to TV");
         tile.setState(Tile.STATE_INACTIVE);
         tile.updateTile();

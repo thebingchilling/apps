@@ -2,13 +2,6 @@ package app.root.hdmi169;
 
 import java.io.BufferedInputStream;
 import java.io.IOException;
-import java.io.OutputStream;
-import java.net.BindException;
-import java.net.DatagramPacket;
-import java.net.DatagramSocket;
-import java.net.InetAddress;
-import java.net.ServerSocket;
-import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.HashMap;
 import java.util.Map;
@@ -22,7 +15,6 @@ final class CastSession implements Runnable {
     private static final int OLD_DONGLE_PORT = 19000;
     private static final int TS_PER_RTP = 7;
     private static final int BURST = 10;
-    private static final int CONNECT_MS = 30_000;
     private static final int REPLY_MS = 15_000;
     private static final int SILENCE_MS = 60_000;
     private static final int KEEP_ALIVE_MS = 20_000;
@@ -41,10 +33,6 @@ final class CastSession implements Runnable {
     }
 
     interface Listener {
-        void listening(int port);
-
-        boolean trusts(Socket client) throws IOException;
-
         void playing(VideoMode mode);
 
         void ended(String problem);
@@ -52,18 +40,13 @@ final class CastSession implements Runnable {
 
     private enum Step { HELLO, ASK_FORMATS, SET_FORMAT, TRIGGER, OTHER }
 
-    private final InetAddress address;
-    private final int port;
+    private final Link link;
     private final Video video;
     private final Listener listener;
     private final Map<Integer, Step> waiting = new HashMap<>();
     private final TsMuxer muxer = new TsMuxer();
     private final byte[] packet = new byte[12 + TS_PER_RTP * TsMuxer.PACKET];
-    private final DatagramPacket datagram = new DatagramPacket(packet, packet.length);
-    private ServerSocket server;
-    private Socket socket;
-    private OutputStream out;
-    private DatagramSocket rtp;
+    private boolean ready;
     private int clientPort;
     private VideoMode mode;
     private String rtpPorts;
@@ -75,9 +58,8 @@ final class CastSession implements Runnable {
     private volatile boolean closed;
     private volatile boolean broken;
 
-    CastSession(InetAddress address, int port, Video video, Listener listener) {
-        this.address = address;
-        this.port = port;
+    CastSession(Link link, Video video, Listener listener) {
+        this.link = link;
         this.video = video;
         this.listener = listener;
     }
@@ -90,22 +72,8 @@ final class CastSession implements Runnable {
     public void run() {
         String problem = null;
         try {
-            // Only on the address shared with the display, so nothing else on the network can ask for the picture.
-            ServerSocket s = new ServerSocket(port, 1, address);
-            synchronized (this) {
-                server = s;
-            }
-            if (closed) return;
-            listener.listening(s.getLocalPort());
-            Socket client = accept(s);
-            synchronized (this) {
-                socket = client;
-                out = client.getOutputStream();
-            }
-            s.close();
-            client.setTcpNoDelay(true);
-            client.setSoTimeout(REPLY_MS);
-            talk(new BufferedInputStream(client.getInputStream()));
+            link.readTimeout(REPLY_MS);
+            talk(new BufferedInputStream(link.in()));
         } catch (SocketTimeoutException e) {
             problem = started ? "The display stopped answering" : "The display didn't answer";
         } catch (Throwable t) {
@@ -118,27 +86,6 @@ final class CastSession implements Runnable {
             } catch (Throwable ignored) {
             }
             listener.ended(broken ? "The picture couldn't be sent" : asked ? null : problem);
-        }
-    }
-
-    private Socket accept(ServerSocket s) throws IOException {
-        long end = System.nanoTime() + CONNECT_MS * 1_000_000L;
-        while (true) {
-            int left = (int) ((end - System.nanoTime()) / 1_000_000);
-            if (left <= 0) throw new SocketTimeoutException();
-            s.setSoTimeout(left);
-            Socket client = s.accept();
-            if (listener.trusts(client)) return client;
-            client.close();
-        }
-    }
-
-    // An app on this phone can reach the port too, from any of the phone's addresses; only those can be bound.
-    static boolean isThisPhone(InetAddress address) throws IOException {
-        try (ServerSocket mine = new ServerSocket(0, 1, address)) {
-            return true;
-        } catch (BindException e) {
-            return false;
         }
     }
 
@@ -163,7 +110,7 @@ final class CastSession implements Runnable {
             rtpPorts = message.body.get("wfd_client_rtp_ports");
             if (rtpPorts == null) rtpPorts = "RTP/AVP/UDP;unicast " + OLD_DONGLE_PORT + " 0 mode=play";
             request(Step.SET_FORMAT, "SET_PARAMETER " + Rtsp.URL, "", "wfd_video_formats: " + mode.spec()
-                    + "\r\nwfd_presentation_URL: rtsp://" + socket.getLocalAddress().getHostAddress()
+                    + "\r\nwfd_presentation_URL: rtsp://" + link.address()
                     + "/wfd1.0/streamid=0 none\r\nwfd_client_rtp_ports: " + rtpPorts + "\r\n");
         } else if (step == Step.SET_FORMAT) {
             request(Step.TRIGGER, "SET_PARAMETER " + Rtsp.URL, "", "wfd_trigger_method: SETUP\r\n");
@@ -184,7 +131,7 @@ final class CastSession implements Runnable {
                 setup(seq, message.headers.get("transport"));
                 return true;
             case "PLAY":
-                if (rtp == null) {
+                if (!ready) {
                     send(Rtsp.build("RTSP/1.0 455 Method Not Valid in This State", seq, "", ""));
                     return true;
                 }
@@ -213,21 +160,18 @@ final class CastSession implements Runnable {
 
     private void setup(int seq, String transport) throws IOException {
         if (transport == null || !transport.startsWith("RTP/AVP") || transport.startsWith("RTP/AVP/TCP")
-                || rtp != null || mode == null) {
+                || ready || mode == null) {
             send(Rtsp.build("RTSP/1.0 461 Unsupported Transport", seq, "", ""));
             return;
         }
         Matcher m = CLIENT_PORT.matcher(transport);
         boolean given = m.find();
         clientPort = given ? Integer.parseInt(m.group(1)) : OLD_DONGLE_PORT;
-        DatagramSocket s = new DatagramSocket(0, socket.getLocalAddress());
-        s.setSendBufferSize(1 << 20);
-        synchronized (this) {
-            rtp = s;
-        }
+        ready = true;
+        int ours = link.packetPort();
         String both = given && m.group(3) != null ? "-" + m.group(3) : "";
         reply(seq, "Session: 1;timeout=30\r\nTransport: RTP/AVP/UDP;unicast;client_port=" + clientPort + both
-                + ";server_port=" + s.getLocalPort() + (both.isEmpty() ? "" : "-" + (s.getLocalPort() + 1)) + "\r\n");
+                + ";server_port=" + ours + (both.isEmpty() ? "" : "-" + (ours + 1)) + "\r\n");
     }
 
     private void play() throws Exception {
@@ -237,7 +181,7 @@ final class CastSession implements Runnable {
             return;
         }
         started = true;
-        socket.setSoTimeout(SILENCE_MS);
+        link.readTimeout(SILENCE_MS);
         video.start(mode, this::frame);
         Thread alive = new Thread(this::keepAlive, "hdmi169-alive");
         alive.setDaemon(true);
@@ -268,8 +212,6 @@ final class CastSession implements Runnable {
         if (paused || closed) return;
         byte[] ts = muxer.packetize(data, ptsUs, System.nanoTime() / 1000, key);
         int size = TS_PER_RTP * TsMuxer.PACKET;
-        datagram.setAddress(socket.getInetAddress());
-        datagram.setPort(clientPort);
         for (int offset = 0, n = 1; offset < ts.length; offset += size, n++) {
             int length = Math.min(size, ts.length - offset);
             long time = System.nanoTime() / 1000 * 9 / 100;
@@ -283,8 +225,7 @@ final class CastSession implements Runnable {
             }
             System.arraycopy(ts, offset, packet, 12, length);
             try {
-                datagram.setLength(12 + length);
-                rtp.send(datagram);
+                link.send(packet, 12 + length, clientPort);
                 sendErrors = 0;
             } catch (IOException e) {
                 if (++sendErrors > 500) frame(null, 0, false);
@@ -307,9 +248,7 @@ final class CastSession implements Runnable {
     }
 
     private synchronized void send(byte[] message) throws IOException {
-        if (out == null) throw new IOException("closed");
-        out.write(message);
-        out.flush();
+        link.write(message);
     }
 
     // Asks the display to hang up first; one that is cut off keeps showing the last picture for a while.
@@ -339,11 +278,9 @@ final class CastSession implements Runnable {
     private synchronized void close() {
         closed = true;
         notifyAll();
-        for (java.io.Closeable c : new java.io.Closeable[] {server, socket, rtp}) {
-            try {
-                if (c != null) c.close();
-            } catch (IOException ignored) {
-            }
+        try {
+            link.close();
+        } catch (IOException ignored) {
         }
     }
 }

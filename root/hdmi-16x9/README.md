@@ -107,12 +107,22 @@ cast. No root request: it runs inside Android's own processes.
 - The TV gets the phone's screen at up to 1920x1080, 30 pictures a second, plus
   everything above: 16:9, the black screen and quiet notifications.
 - **No sound yet**: it stays on the phone.
+- **One app.** While casting, **One app** lists the apps that are open. Pick one and
+  it goes into Android's own floating window (picture-in-picture), the TV shows
+  only that app, and the phone goes back to its normal shape and works as usual:
+  no black screen, and nothing else on the phone reaches the TV. Moving the window
+  doesn't move the picture. An app without a floating window of its own is cast
+  while it's open, and the TV goes black when you leave it. Turning the phone's
+  screen off stops the app, so the picture stops too. **Whole screen** goes back.
 - **Test display.** The last entry in the menu is a display that exists only on
   this phone, for trying things without a TV. It answers like a TV, receives and
-  checks the picture, and shows it nowhere; the menu says how many pictures
-  arrived, and what was lost or broken. It covers everything except finding a TV
+  checks the picture, and the menu plays what arrived, as a TV would show it, with
+  how many pictures came and what was lost or broken. It covers everything except finding a TV
   and joining it over Wi-Fi Direct, and what a particular TV is fussy about.
 - Android only copies what may be shown elsewhere: protected video stays black.
+- System UI may not open network connections, so system_server opens the ones for
+  the TV and hands them over, which Android's rules allow. System UI gets no access
+  to anything else on the network.
 - The TV connection only listens on the address shared with that TV, and refuses
   anything connecting from the phone itself, so another app can't get at the
   picture. The test display's connection takes only the test display.
@@ -128,10 +138,13 @@ cast. No root request: it runs inside Android's own processes.
   running, and hooks that check one value and move on.
 - **Opening Quick Settings** doesn't start the module's app; only tapping the tile
   does, which is why the tile isn't lit while casting.
-- **While casting**, the phone's own video chip does the encoding. On Android 14
+- **While casting**, the phone's own video chip does the encoding. On Android 15
   and later the copy for the TV is drawn only as often as it's sent (30 times a
-  second), not at the phone's full 90 or 120. Android 12 and 13 can't limit it. On
-  a still screen the last picture is repeated 10 times a second, so TVs stay on.
+  second), not at the phone's full 90 or 120. Android 12 and 13 can't limit it, and
+  Android 14's screen compositor can crash when asked to. On
+  a still screen the last picture is repeated for about a second, then nothing is
+  sent until something changes.
+- **While casting one app**, the module checks its size and window four times a second.
 - The test display costs as much as a real cast, so disconnect it when done.
 
 ## Mirroring only
@@ -151,6 +164,7 @@ so that never happens. Switching the module off brings the choice back.
 | The status bar and notification shade marked for the phone's own screen only (`setSkipScreenshot`, put on again each time Android gives them a new surface) | SystemUI process | Keeps notifications off the TV while connected |
 | Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | While casting: a virtual display that copies the screen, and a video encoder | system_server and SystemUI | The picture for the TV. Both go when casting ends or System UI stops |
+| While casting one app: a private virtual display with a copy of that app's picture, and the app put in picture-in-picture | system_server | Android's own way of sharing one app pauses while the app is in the floating window (Android 15 and later) |
 | While the menu is open or casting: a Wi-Fi Direct search and connection, announcing the phone as a Miracast source | system_server | Finds the TV and joins it. Android forgets the announcement when Wi-Fi is switched off |
 | A Quick Settings tile, a service in the module's own app | The module's app | Opens the menu. It holds no permissions and does nothing else |
 | Two receivers, one for the tile and one for System UI | SystemUI and system_server | Open the menu, and carry requests between the two. The first only obeys this module's app, the second only System UI |
