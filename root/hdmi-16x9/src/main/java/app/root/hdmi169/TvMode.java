@@ -312,7 +312,7 @@ final class TvMode {
         }
     }
 
-    private void note(int priority, String message, Throwable t) {
+    void note(int priority, String message, Throwable t) {
         module.log(priority, TAG, message, t);
         ServerSide.status(settings, message + (t == null ? "" : ": " + t));
     }

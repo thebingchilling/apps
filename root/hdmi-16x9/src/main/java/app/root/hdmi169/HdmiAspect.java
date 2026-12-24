@@ -64,6 +64,7 @@ public class HdmiAspect extends XposedModule {
             log(Log.ERROR, TAG, "save hook skipped; a crash could keep 16:9", t);
         }
         new ServerSide(this).install(param.getClassLoader());
+        new Wireless(this).install(param.getClassLoader());
     }
 
     private static String sizeBefore(Object wm) throws Exception {
@@ -168,6 +169,7 @@ public class HdmiAspect extends XposedModule {
             boolean fresh = tv == Display.INVALID_DISPLAY;
             tv = d.getDisplayId();
             if (!fresh) return;
+            tvMode.note(Log.INFO, Wireless.describe(d), null);
             tvMode.connected(true);
             plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
         } catch (Throwable t) {
@@ -342,7 +344,8 @@ public class HdmiAspect extends XposedModule {
     static Display externalDisplay(DisplayManager displays) throws Exception {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (int) getType.invoke(d) == TYPE_EXTERNAL) {
+            int type = (int) getType.invoke(d);
+            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (type == TYPE_EXTERNAL || type == Wireless.TYPE_WIFI)) {
                 Display.Mode mode = d.getMode();
                 if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
                 return d;

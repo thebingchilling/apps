@@ -1,6 +1,6 @@
 # HDMI 16:9
 
-Vector (LSPosed) module. When an HDMI or USB-C display is connected, the
+Vector (LSPosed) module. When an HDMI, USB-C or wireless display is connected, the
 phone's screen is cut to 16:9, so the mirrored picture fills the TV; when it's
 disconnected, the screen goes back to normal. Only the shape changes: the
 screen keeps its own width, resolution and density, so everything stays the
@@ -12,6 +12,11 @@ While a display is plugged in it also does what Smart View does for a mirrored
 screen (see [While connected](#while-connected)): the power button and the
 screen timeout show a black screen on the phone instead of locking it, so the
 TV keeps playing, and notifications never show or ring on the TV.
+
+A wireless display (Miracast, which Smart View uses) counts as HDMI: Android
+itself is told it's a plugged-in display, so everything here, and Android's own
+desktop mode where the phone has it for HDMI, treats it the same (see
+[Wireless](#wireless)).
 
 Built for general Android 12+ (API 31+): it uses standard Android code, with
 Samsung's own calls as an extra, looked up at runtime and skipped when they
@@ -25,7 +30,7 @@ aren't there.
 
 ## When 16:9 is on
 
-- **On:** only when you plug in an HDMI or USB-C display and it's confirmed
+- **On:** only when you connect an HDMI, USB-C or wireless display and it's confirmed
   connected (it reports a real resolution). Nothing else switches 16:9 on.
 - **Off:** when the display is unplugged: once Android has removed it and it
   hasn't come back within 1.5 seconds. Nothing else switches 16:9 off; in
@@ -91,6 +96,23 @@ copied.
 - Toasts (short messages like "Copied") aren't notifications and can still
   show on the TV.
 
+## Wireless
+
+- **Connecting and disconnecting stay the same.** You start and stop casting
+  where you always did, and the module doesn't touch that code. Android asks
+  before using a newly plugged-in display; that step is skipped for a wireless
+  one, since you already picked it.
+- **Mirror or desktop follows HDMI.** A wireless display opens the way a
+  plugged-in one is set to. If HDMI is set to open a desktop, so does wireless.
+- **Losing the connection counts as unplugging**, once the display hasn't come
+  back within 1.5 seconds: the size is restored, and the phone locks if the
+  black screen was up.
+- **Nothing is remembered.** Android saves mirror or desktop for each display;
+  for wireless ones the module keeps that from being saved, so disabling it
+  leaves nothing behind.
+- If Android's code for any of this isn't found, wireless displays stay
+  wireless: 16:9 and the black screen still work, desktop doesn't.
+
 ## What it changes
 
 | Change | Where | Why |
@@ -111,9 +133,12 @@ Hooks:
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
 | `PowerManagerService.dozePowerGroupLocked` | system_server | Where a power press, the screen timeout, and other screen-offs start turning the screen off. Every reason is held back except device admin, lid or cover, fold, HDMI-CEC standby and the system's own (force suspend, quiescent, display groups), so Samsung's own reasons count too. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Its own fallbacks skip the doze step so they're never held back. Android 12 doesn't have this method, so there everything locks as usual. The status setting notes every screen-off reason let through while connected. A phone set to skip the doze step goes another way and locks as usual |
+| `WifiDisplayAdapter.WifiDisplayDevice.getDisplayDeviceInfoLocked` | system_server | Reports a wireless display as a plugged-in one, with the flag that lets Android switch it between mirroring and desktop (Android 16 and later, when it does that for HDMI) |
+| `ExternalDisplayPolicy.handleExternalDisplayConnectedLocked` | system_server | Skipped for wireless displays only, so connecting gets no extra confirm step. Not there before Android 15 |
+| `DisplayWindowSettingsProvider.getOverrideSettings` and `updateOverrideSettings` | system_server | For wireless displays only: files their settings the way Android files a virtual display's, which it never saves. Only where the flag above exists |
 | `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
 
-That's four hooks, one of them removed straight after start. The
+That's eight hooks, one of them removed straight after start. The
 system_server side starts itself the first time one of its hooks runs (its own
 display listener and the armed setting), so it needs no start hook; calls and
 alarms are seen from System UI without one.
@@ -139,8 +164,8 @@ nothing changes. A TV that isn't 16:9 (an old 4:3 projector, say) still gets a
 It restores exactly the size the screen had before, never a 16:9 one: if the
 screen was already 16:9 when you plugged in (Smart View's own mode, say), it
 goes back to the phone's own size. If you change the size yourself while
-connected, it leaves yours alone, unless yours is 16:9 too. Wireless casting
-and virtual displays don't count as connected.
+connected, it leaves yours alone, unless yours is 16:9 too. Virtual displays
+don't count as connected.
 
 ## Never sticks
 
@@ -191,6 +216,10 @@ the phone.
 
 ## Limits
 
+- Wireless means Miracast. Google Cast (Chromecast) doesn't create a wireless
+  display in Android, so it isn't covered.
+- Android can switch plugged-in displays off when the phone is critically hot;
+  that now goes for wireless ones too.
 - Samsung DeX, or a phone set to open its own desktop on HDMI, replaces
   mirroring; the module only helps with mirroring.
 
@@ -198,3 +227,4 @@ the phone.
 
 - Samsung, One UI 8.5 (Android 16), wired HDMI: 16:9 with Smart View's fit mode, and
   the power button showing the black screen instead of locking (3.5).
+- Wireless (3.9): not tested on a phone yet.
