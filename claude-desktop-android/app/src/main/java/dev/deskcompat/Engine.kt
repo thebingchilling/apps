@@ -82,8 +82,8 @@ class Engine private constructor(private val app: Context) {
         else -> host.onMessage(m) } }
 
     // ---- staying alive: a notification appears only while Claude Code works and the app is off screen
-    fun shown(on: Boolean) { visible = on; if (!on) host.saveState(); keepAlive(); host.visible(on); if (on && isReady) main.postDelayed({ checkForUpdate() }, 90_000) }
-    private fun working(on: Boolean) { busy = on; keepAlive() }
+    fun shown(on: Boolean) { visible = on; idle = SystemClock.elapsedRealtime(); if (!on) host.saveState(); keepAlive(); host.visible(on); if (on && isReady) main.postDelayed({ checkForUpdate() }, 90_000) }
+    private fun working(on: Boolean) { busy = on; idle = SystemClock.elapsedRealtime(); keepAlive() }
     private fun hold(on: Boolean) { if (on) { if (wake == null) wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cda:task").apply { acquire(6 * 3600_000L) } } else { wake?.takeIf { it.isHeld }?.release(); wake = null } }
     private fun keepAlive() { hold(busy || settingUp); planRest()
         // Claude treats "suspend" as the computer going to sleep, so never say it while work goes on.
@@ -96,12 +96,14 @@ class Engine private constructor(private val app: Context) {
         if (app.filesDir.usableSpace < 1_000_000_000L) { line("update: skipped, less than 1 GB free"); asked?.invoke("An update needs 1 GB of free space for a moment"); return }
         updating = true; prefs.edit().putLong("tried", now).apply(); var last = ""
         thread(name = "update") { val r = runCatching { linux.setup("update") { s -> if (s.startsWith("STEP ")) last = s.drop(5); line("update: ${s.removePrefix("STEP ")}") } }.getOrDefault(-1); if (r == 0) prefs.edit().putLong("checked", now).apply() else line("update: failed (code $r)"); main.post { updating = false; asked?.invoke(if (r != 0) "The update did not work. See Copy log." else if (last.endsWith("is ready")) "$last. It starts with the next restart." else last) } } }
-    /** Half an hour unused and nothing running: stop completely, so Claude takes no memory. Opening the app starts it again on the same page. */
     /** A crash is met with a quiet restart, but not over and over. */
     fun mayRetry(): Boolean { val now = SystemClock.elapsedRealtime(); fails.removeAll { now - it > 10 * 60_000 }; fails += now; return fails.size < 3 }
     private val fails = ArrayList<Long>()
-    var resting = false; val stopped get() = !running; private var restAt = 0L
-    private val rest = Runnable { if (!visible && !busy && !settingUp && link != null) { if (updating || host.fleeting() || SystemClock.elapsedRealtime() > restAt + 60_000) planRest(2 * 60_000L) else { line("resting: unused for a while"); resting = true; stop(false) } } } // late means the phone slept or had us frozen: the user may be coming back right now, so look again shortly
+    /** Unused for half an hour and memory is getting short, or unused for hours: stop completely, so Claude takes no memory.
+     *  Opening the app starts it again on the same page. While there is room, it stays, because coming back is then instant. */
+    private fun roomy() = ActivityManager.MemoryInfo().let { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it); !it.lowMemory && it.availMem > it.totalMem / 4 }
+    var resting = false; val stopped get() = !running; private var restAt = 0L; private var idle = 0L
+    private val rest = Runnable { if (!visible && !busy && !settingUp && link != null) { if (updating || host.fleeting() || SystemClock.elapsedRealtime() > restAt + 60_000) planRest(2 * 60_000L) else if (roomy() && SystemClock.elapsedRealtime() - idle < LONG) planRest() else { line("resting: unused for a while"); resting = true; stop(false) } } } // late means the phone slept or had us frozen: the user may be coming back right now, so look again shortly
     private fun planRest(ms: Long = REST) { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + ms; main.postDelayed(rest, ms) } }
     private fun stop(startAgain: Boolean) { val p = proc ?: return; again = startAgain; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
     /** Starts Claude afresh, for example to use newly shared folders. */
@@ -118,7 +120,7 @@ class Engine private constructor(private val app: Context) {
         p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).commit(); return v
     }
 
-    companion object { const val REST = 30 * 60_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
+    companion object { const val REST = 30 * 60_000L; const val LONG = 4 * 3600_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
 }
 
 /** Exists only while Claude Code is working and the app is off screen. Android requires its notification. */

@@ -6,7 +6,7 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 ## How it works
 | Folder | What it is |
 |---|---|
-| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page |
+| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `touch.js` is the phone layer on top of Claude's own styles, `cache.js` keeps compiled code for faster starts |
 | `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot |
 | `device/` | Scripts that run on the phone: `setup.sh` installs and updates, `start.sh` starts and rolls back |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
@@ -17,7 +17,7 @@ checksum. The new version is used at the next start. If it fails to start, the l
 If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
 
 ## Closing and reopening
-Reopening within half an hour continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
+Reopening within four hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background,
 because Android requires one for that. After setup there are no loading screens: a picture of the last screen, kept in the
 app's private storage, stands in until the live page can be used. It is deleted on sign-out and never taken of incognito chats.
@@ -25,8 +25,8 @@ app's private storage, stands in until the live page can be used. It is deleted 
 ## Storage and memory
 Setup leaves out what a phone does not use: the bundled pages only business setups open, V8 caches made for Electron, files
 stored twice, Node's headers, manuals and apt's package lists. Older setups are trimmed once at the next start. The previous
-version is deleted once the new one has started properly. After 30 minutes unused, with no Claude Code work running, Claude
-stops completely and frees its memory. Opening the app starts it again on the same page.
+version is deleted once the new one has started properly. With no Claude Code work running, Claude stops completely
+and frees its memory after 30 minutes unused if memory is getting short, and after four hours in any case. Opening the app starts it again on the same page.
 
 ## Phone options
 Updates of Claude (about 180 MB) are fetched on Wi-Fi only, at most daily, and used at the next start.
@@ -35,7 +35,9 @@ folders need a restart of Claude. Files Claude makes on the page are saved to th
 
 ## On a phone
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
-- The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.
+- Text, rows and buttons are about an eighth larger than on a computer. The phone's text size is followed up to 135%, less on narrow screens.
+- The back gesture closes the top menu or dialog first, then goes back a page.
+- Claude's own zoom setting comes on top.
 
 ## Limits
 - Sideload only. It targets Android API 28, because later targets may not run downloaded programs.

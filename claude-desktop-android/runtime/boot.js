@@ -22,6 +22,7 @@ Module.syncBuiltinESMExports();
 process.on('uncaughtException', (e) => console.error('[uncaught]', e)); process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 process.argv = [path.join(path.dirname(resources), 'claude-desktop'), ...process.argv.slice(3)];
 if (process.env.CDA_KEY_STDIN) { delete process.env.CDA_KEY_STDIN; process.env.CDA_KEY = fs.readFileSync(0, 'utf8').trim(); } // electron.js takes it out of the environment again
+const keepCode = require('./cache.js')(appPath, path.join(resources, '..', 'code-cache'));
 const electron = require('./electron.js')({ appPath, pkg, resources });
 const load = Module._load;
 Module._load = function (id, parent, main) {
@@ -43,4 +44,4 @@ process.nextTick(() => electron.app.__start());
 Module._load(entry, null, true);
 // Give back what starting up left behind, once things are quiet, and again whenever the app goes to the background.
 let gc; const settle = () => { try { if (!gc) { require('node:v8').setFlagsFromString('--expose-gc'); gc = require('node:vm').runInNewContext('gc'); } gc({ type: 'major', flavor: 'last-resort' }); } catch {} };
-setTimeout(settle, 12000).unref(); require('./host.js').on('lifecycle', (m) => { if (!m.foreground) setTimeout(settle, 1000).unref(); });
+setTimeout(keepCode, 8000).unref(); setTimeout(settle, 14000).unref(); require('./host.js').on('lifecycle', (m) => { if (!m.foreground) setTimeout(settle, 1000).unref(); });

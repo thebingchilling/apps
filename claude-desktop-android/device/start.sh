@@ -24,7 +24,7 @@ cur=$(readlink current)
 ( [ -L trying ] && prev=$(readlink previous 2>/dev/null) || { prev=; rm -f previous; }; for d in versions/*/; do d=${d%/}; [ -d "$d" ] && [ "$d" != "$cur" ] && [ "$d" != "$prev" ] && nice -n 19 rm -rf "$d"; done ) & # does not hold up the start
 [ -e /opt/cda-slim-1 ] || /bin/bash /opt/cda/setup.sh slim < /dev/null   # once, for setups made before this existed
 rt="$cur/runtime"
-CDA_ELECTRON=$(sed -n 's/^Electron\///p' "$rt" 2>/dev/null | head -1); CDA_CHROME=$(sed -n 's/^Chrome\///p' "$rt" 2>/dev/null | tail -1); export CDA_ELECTRON CDA_CHROME CDA_HEALTHY="$root/healthy" CDA_REPORT="$root/missing.txt"
+CDA_ELECTRON=; CDA_CHROME=; if [ -r "$rt" ]; then while IFS=/ read -r k v || [ -n "$k" ]; do case $k in Electron) CDA_ELECTRON=${CDA_ELECTRON:-$v};; Chrome) CDA_CHROME=$v;; esac; done < "$rt"; fi; export CDA_ELECTRON CDA_CHROME CDA_HEALTHY="$root/healthy" CDA_REPORT="$root/missing.txt"
 [ -n "$CDA_ELECTRON" ] || unset CDA_ELECTRON; [ -n "$CDA_CHROME" ] || unset CDA_CHROME
 /opt/node/bin/node /opt/cda/runtime/boot.js "$root/$cur/resources" "$@"; code=$?
 if [ -L trying ]; then
