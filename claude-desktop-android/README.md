@@ -7,7 +7,7 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 | Folder | What it is |
 |---|---|
 | `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page |
-| `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `RuntimeService.kt` keeps it running, `Linux.kt` enters the Ubuntu environment through proot |
+| `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot |
 | `device/` | Scripts that run on the phone: `setup.sh` installs and updates, `start.sh` starts and rolls back |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
 
@@ -15,6 +15,11 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 Once a day the app asks Anthropic's signed apt repository for a newer version. `apt` checks the signature and
 checksum. The new version is used at the next start. If it fails to start, the last working one comes back.
 If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
+
+## Closing and reopening
+Reopening continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
+still signed in, on the page that was open. A notification shows only while Claude Code works in the background,
+because Android requires one for that. The Home screen icon is read from the package the phone downloaded.
 
 ## Limits
 - Sideload only. It targets Android API 28, because later targets may not run downloaded programs.

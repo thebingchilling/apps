@@ -2,7 +2,9 @@ package dev.deskcompat
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.Context
 import android.content.Intent
+import android.content.MutableContextWrapper
 import android.graphics.Color
 import android.net.Uri
 import android.os.Message
@@ -20,7 +22,18 @@ import java.util.concurrent.*
 
 /** Draws Electron's windows: each WebContents is a WebView, placed where Claude Desktop asks. */
 @SuppressLint("SetJavaScriptEnabled", "RequiresFeature")
-class WindowHost(private val a: MainActivity, private val stage: FrameLayout, private val link: () -> HostLink?, private val linux: Linux) {
+class WindowHost(private val app: Context, private val link: () -> HostLink?, private val linux: Linux) {
+    // Views must outlive any one activity, so they get a context whose base can be swapped.
+    private val a = MutableContextWrapper(android.view.ContextThemeWrapper(app, R.style.App)); val stage = FrameLayout(a); private val ui = android.os.Handler(android.os.Looper.getMainLooper())
+    private var act: MainActivity? = null; private val waiting = ArrayList<JSONObject>(); private val prefs = app.getSharedPreferences("app", 0); private var restored = false
+    fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
+    fun detach(x: MainActivity) { if (act !== x) return; act = null; (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
+    /** Android may end the process any time after this, so put sign-in cookies on disk now. */
+    fun saveState() { wcs.values.map { it.partition }.toSet().plus("").forEach { jar(it).flush() } }
+    private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
+    /** On a full start, Claude opens its home page. Go to the page that was open last instead. */
+    private fun resume(url: String): String { if (restored || Uri.parse(url).let { it.host != "claude.ai" || it.path.orEmpty().length > 1 || it.query != null }) return url; restored = true; return prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L } ?: url }
+
     private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; val secret = cfg.getString("secret"); val partition = cfg.optString("partition") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
@@ -39,7 +52,7 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
     private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", (stage.height / d).toInt())
     private fun resized(id: Int, w: Win) { if (stage.width == 0) return; val n = size(); if (n.toString() == w.sent) return; w.sent = n.toString(); w.b = n; send(msg("win.resized", "win" to id, "bounds" to w.b)) }
     fun state() { if (stage.width > 0 && !keyboard()) send(msg("state", "state" to size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32))) }
-    fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; fetches.clear(); syncs.clear(); healthy = false }
+    fun clear() { wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
     private fun map(u: String) = Regex("^([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE).find(u)?.let { val (s, h, r) = it.destructured; if (s == "https" || s == "http") u else "https://${h.ifEmpty { "local" }}.$s$FAKE${r.ifEmpty { "/" }}" } ?: u
@@ -51,15 +64,16 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         "fetch.head" -> fetches[m.getString("rid")]?.head?.complete(m)
         "fetch.data" -> fetches[m.getString("rid")]?.body?.put(Base64.decode(m.getString("d"), Base64.DEFAULT))
         "fetch.end" -> fetches.remove(m.getString("rid"))?.let { if (!it.head.isDone) it.head.completeExceptionally(java.io.IOException(m.optString("error", "no response"))); it.body.put(END) }
-        "ipc.reply" -> syncs.remove(m.optString("rid"))?.complete(m) ?: a.runOnUiThread { wcs[m.getInt("wc")]?.let { post(it, m.put("k", "reply")) } }
-        else -> a.runOnUiThread { try { handle(m) } catch (e: Exception) { android.util.Log.e("cda", "message ${m.optString("t")}", e); if (m.has("id")) send(JSONObject().put("re", m.getInt("id")).put("error", "$e")) } }
+        "ipc.reply" -> syncs.remove(m.optString("rid"))?.complete(m) ?: ui.post { wcs[m.getInt("wc")]?.let { post(it, m.put("k", "reply")) } }
+        else -> ui.post { try { handle(m) } catch (e: Exception) { android.util.Log.e("cda", "message ${m.optString("t")}", e); if (m.has("id")) send(JSONObject().put("re", m.getInt("id")).put("error", "$e")) } }
     } }
     private fun post(w: Wc, m: JSONObject) { val p = w.proxy; if (p == null) { if (m.optString("k") != "reply") w.queue += m.toString() } else p.postMessage(m.toString()) }
 
-    private fun handle(m: JSONObject) { val w = if (m.has("wc")) wcs[m.getInt("wc")] else null
+    private val needsScreen = setOf("dialog", "menu", "open", "save", "openExternal", "download", "win.minimize")
+    private fun handle(m: JSONObject) { if (act == null && m.getString("t") in needsScreen) { waiting += m; return }; val w = if (m.has("wc")) wcs[m.getInt("wc")] else null
         when (m.getString("t")) {
         "wc.create" -> { val n = Wc(m.getInt("wc"), m); n.web = build(n); wcs[n.id] = n }
-        "wc.load" -> w?.let { it.loadId = m.getInt("id"); it.failed = false; if (m.optString("ua").isNotEmpty()) it.web.settings.userAgentString = m.getString("ua"); if (m.optString("url") == "about:blank") { it.web.loadUrl("about:blank") } else if (m.getString("url").startsWith("data:") && m.optString("base").isNotEmpty()) it.web.loadDataWithBaseURL(m.getString("base"), Uri.decode(m.getString("url").substringAfter(',')), "text/html", "utf-8", null) else it.web.loadUrl(map(m.getString("url"))) } ?: re(m, JSONObject().put("error", "ERR_ABORTED"))
+        "wc.load" -> w?.let { it.loadId = m.getInt("id"); it.failed = false; if (m.optString("ua").isNotEmpty()) it.web.settings.userAgentString = m.getString("ua"); if (m.optString("url") == "about:blank") { it.web.loadUrl("about:blank") } else if (m.getString("url").startsWith("data:") && m.optString("base").isNotEmpty()) it.web.loadDataWithBaseURL(m.getString("base"), Uri.decode(m.getString("url").substringAfter(',')), "text/html", "utf-8", null) else it.web.loadUrl(resume(map(m.getString("url")))) } ?: re(m, JSONObject().put("error", "ERR_ABORTED"))
         "wc.post" -> w?.let { post(it, m.getJSONObject("m")) }
         "wc.eval" -> w?.web?.evaluateJavascript(m.getString("code")) { r -> re(m, if (r == null) null else JSONArray("[$r]").get(0)) }
         "wc.css" -> { val k = JSONObject.quote("cda-" + m.getString("key")); w?.web?.evaluateJavascript(if (m.isNull("css")) "document.getElementById($k)?.remove()" else "(()=>{const s=document.createElement('style');s.id=$k;s.textContent=${JSONObject.quote(m.getString("css"))};document.documentElement.append(s)})()", null); re(m, true) }
@@ -72,19 +86,19 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         "wc.capture" -> re(m, null)
         "win.create" -> { val main = m.optBoolean("main"); val box = FrameLayout(a).apply { visibility = View.GONE; if (!main) elevation = 8 * d; if (!m.optBoolean("transparent")) setBackgroundColor(a.getColor(R.color.bg)) }; val n = Win(box, main, m.getJSONObject("bounds")); wins[m.getInt("win")] = n; stage.addView(box); fit(n); if (main) resized(m.getInt("win"), n) }
         "win.show" -> wins[m.getInt("win")]?.let { it.shown = true; it.box.visibility = View.VISIBLE; front(it.box) }; "win.focus" -> wins[m.getInt("win")]?.takeIf { it.shown }?.let { front(it.box) }
-        "win.hide" -> wins[m.getInt("win")]?.let { it.shown = false; it.box.visibility = View.GONE }; "win.minimize" -> if (wins[m.getInt("win")]?.main == true) a.moveTaskToBack(true)
+        "win.hide" -> wins[m.getInt("win")]?.let { it.shown = false; it.box.visibility = View.GONE }; "win.minimize" -> if (wins[m.getInt("win")]?.main == true) act!!.moveTaskToBack(true)
         "win.bounds" -> wins[m.getInt("win")]?.let { it.b = m.getJSONObject("bounds"); fit(it) }; "win.destroy" -> wins.remove(m.getInt("win"))?.let { stage.removeView(it.box) }
         "answer" -> navs.remove(m.getString("rid"))?.let { (v, u) -> if (m.optBoolean("ok") && wcs[v.id] === v) v.web.loadUrl(u) }
         "cookies.get", "cookies.set", "cookies.remove", "cookies.header", "cookies.store" -> cookies(m)
         "ses.clear" -> { val o = m.optJSONObject("options"); if (m.getString("what") == "cache") wcs.values.firstOrNull { it.partition == m.optString("partition") }?.web?.clearCache(true) else { val org = o?.optString("origin").orEmpty(); if (org.isNotEmpty()) store(m.optString("partition")).deleteOrigin(map(org)) else { val kinds = o?.optJSONArray("storages")?.let { s -> List(s.length()) { s.getString(it) } }; if (kinds == null || "cookies" in kinds) jar(m.optString("partition")).removeAllCookies(null); if (kinds == null || "localstorage" in kinds || "indexdb" in kinds) store(m.optString("partition")).deleteAllData() } }; if (m.has("id")) re(m, true) }
-        "openExternal" -> { val u = Uri.parse(m.getString("url")); if (u.scheme in setOf("https", "http", "mailto")) { a.startActivity(Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); re(m, true) } else send(JSONObject().put("re", m.getInt("id")).put("error", "blocked link type")) }
+        "openExternal" -> { val u = Uri.parse(m.getString("url")); if (u.scheme in setOf("https", "http", "mailto")) { act!!.startActivity(Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); re(m, true) } else send(JSONObject().put("re", m.getInt("id")).put("error", "blocked link type")) }
         "openPath" -> { Toast.makeText(a, "Saved in ${m.getString("path")}", Toast.LENGTH_LONG).show(); if (m.has("id")) re(m, true) }
-        "download" -> a.download(m.getString("url"), null, null)
+        "download" -> act!!.download(m.getString("url"), null, null)
         "clip" -> a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", m.getString("text")))
         "toast", "error" -> Toast.makeText(a, m.optString("text", m.optString("title")), Toast.LENGTH_LONG).show()
         "dialog" -> dialog(m); "menu" -> menu(m, m.getJSONArray("items"))
-        "open" -> { val p = m.getJSONArray("properties").toString(); a.pick("openDirectory" in p, false, m.optString("defaultPath"), null) { re(m, JSONArray(listOfNotNull(it))) } }
-        "save" -> { val f = m.optString("defaultPath"); a.pick(true, true, f.substringBeforeLast('/', ""), f.substringAfterLast('/').ifEmpty { "file" }) { re(m, it) } }
+        "open" -> { val p = m.getJSONArray("properties").toString(); act!!.pick("openDirectory" in p, false, m.optString("defaultPath"), null) { re(m, JSONArray(listOfNotNull(it))) } }
+        "save" -> { val f = m.optString("defaultPath"); act!!.pick(true, true, f.substringBeforeLast('/', ""), f.substringAfterLast('/').ifEmpty { "file" }) { re(m, it) } }
         "theme" -> {} ; "relaunch", "app.focus", "ses.ua" -> {}
         else -> if (m.has("id")) re(m, null)
     } }
@@ -110,7 +124,7 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER
         WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
         WebViewCompat.addDocumentStartJavaScript(v, w.cfg.getString("script"), setOf("*"))
-        v.setDownloadListener { url, ua, cd, mime, _ -> a.download(url, cd, mime) }
+        v.setDownloadListener { url, ua, cd, mime, _ -> act?.download(url, cd, mime) }
         v.webViewClient = Client(w); v.webChromeClient = Chrome(w); return v }
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = JSONObject(text); when (m.getString("t")) {
@@ -143,8 +157,8 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
             // Side sessions are Claude's locked-down previews: its own request filters must see everything.
             w.partition.isNotEmpty() -> viaMain(w, r); else -> null } }
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { if (!r.isForMainFrame || r.isRedirect) return false; val rid = "n${seq.incrementAndGet()}"; navs[rid] = w to r.url.toString(); send(msg("ask.navigate", "wc" to w.id, "rid" to rid, "url" to unmap(r.url.toString()))); return true }
-        override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)) }
-        override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url)) } }
+        override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)); if (w.partition.isEmpty()) { remember(url); jar("").flush() } }
+        override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url)); if (w.partition.isEmpty()) remember(url) } }
         override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (!healthy && !w.broken && url.startsWith("https://claude.ai")) { healthy = true; send(msg("healthy")); onHealthy() } }
         override fun onPageFinished(v: WebView, url: String) { ev(w, if (w.failed) "fail" else "finish", "url" to unmap(url), "code" to -2, "desc" to "ERR_FAILED"); if (w.loadId != 0) { send(JSONObject().put("re", w.loadId).put("result", JSONObject().apply { if (w.failed) put("error", if (url.contains(FAKE)) "ERR_FILE_NOT_FOUND" else "ERR_FAILED") })); w.loadId = 0 } }
         override fun onReceivedError(v: WebView, r: WebResourceRequest, e: WebResourceError) { if (r.isForMainFrame) w.failed = true }
@@ -154,8 +168,8 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         override fun onConsoleMessage(m: ConsoleMessage): Boolean { ev(w, "console", "level" to if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) "error" else "info", "message" to m.message(), "line" to m.lineNumber(), "source" to m.sourceId()); return true }
         override fun onReceivedTitle(v: WebView, t: String) = ev(w, "title", "title" to t)
         override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, res: Message): Boolean { if (!gesture) return false; val t = WebView(a); t.webViewClient = object : WebViewClient() { override fun shouldOverrideUrlLoading(x: WebView, r: WebResourceRequest): Boolean { send(msg("wc.open", "wc" to w.id, "url" to unmap(r.url.toString()))); x.post { x.destroy() }; return true } }; (res.obj as WebView.WebViewTransport).webView = t; res.sendToTarget(); return true }
-        override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean { a.chooseFiles(p, cb); return true }
-        override fun onPermissionRequest(r: PermissionRequest) { if (r.origin.toString().trimEnd('/') == "https://claude.ai" && r.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))) a.microphone { if (it) r.grant(r.resources) else r.deny() } else r.deny() }
+        override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean { val x = act ?: return false; x.chooseFiles(p, cb); return true }
+        override fun onPermissionRequest(r: PermissionRequest) { if (r.origin.toString().trimEnd('/') == "https://claude.ai" && r.resources.contentEquals(arrayOf(PermissionRequest.RESOURCE_AUDIO_CAPTURE))) act?.microphone { if (it) r.grant(r.resources) else r.deny() } else r.deny() }
     }
 
     private fun cookies(m: JSONObject) { val j = jar(m.optString("partition")); when (m.getString("t")) {
@@ -163,8 +177,14 @@ class WindowHost(private val a: MainActivity, private val stage: FrameLayout, pr
         "cookies.store" -> m.getJSONArray("set").let { for (i in 0 until it.length()) j.setCookie(m.getString("url"), it.getString(i)) }
         "cookies.set" -> { val c = m.getJSONObject("cookie"); val exp = c.optDouble("expirationDate", 0.0); j.setCookie(c.getString("url"), "${c.optString("name")}=${c.optString("value")}; Path=${c.optString("path", "/")}" + (if (c.has("domain")) "; Domain=${c.getString("domain")}" else "") + (if (c.optBoolean("secure")) "; Secure" else "") + (if (c.optBoolean("httpOnly")) "; HttpOnly" else "") + (when (c.optString("sameSite")) { "no_restriction" -> "; SameSite=None"; "lax" -> "; SameSite=Lax"; "strict" -> "; SameSite=Strict"; else -> "" }) + (if (exp > 0) "; Max-Age=${(exp - System.currentTimeMillis() / 1000).toLong()}" else "")) { ok -> if (ok) re(m, true) else send(JSONObject().put("re", m.getInt("id")).put("error", "Failed to set cookie")) } }
         "cookies.remove" -> j.setCookie(m.getString("url"), "${m.getString("name")}=; Path=/; Max-Age=0; Secure") { re(m, true) }
-        else -> { val f = m.getJSONObject("filter"); val u = f.optString("url").ifEmpty { "https://" + f.optString("domain", "claude.ai").trimStart('.') }; val host = Uri.parse(u).host; val out = JSONArray()
-            for (c in j.getCookie(u)?.split("; ").orEmpty()) { val n = c.substringBefore('='); if (n.isNotEmpty() && (!f.has("name") || f.getString("name") == n)) out.put(JSONObject().put("name", n).put("value", c.substringAfter('=', "")).put("domain", host).put("hostOnly", true).put("path", "/").put("secure", true).put("httpOnly", false).put("session", false).put("expirationDate", System.currentTimeMillis() / 1000 + 86400).put("sameSite", "lax")) }; re(m, out) } } }
+        else -> { val f = m.getJSONObject("filter"); val want = f.optString("domain").trimStart('.'); val u = f.optString("url").ifEmpty { "https://" + want.ifEmpty { "claude.ai" } }; val host = Uri.parse(u).host.orEmpty(); val out = JSONArray(); val now = System.currentTimeMillis() / 1000.0
+            val full = WebViewFeature.isFeatureSupported(WebViewFeature.GET_COOKIE_INFO); val list = if (full) CookieManagerCompat.getCookieInfo(j, u) else j.getCookie(u)?.split("; ").orEmpty()
+            for (c in list) { val parts = c.split(";").map { it.trim() }; val n = parts[0].substringBefore('='); if (n.isEmpty() || (f.has("name") && f.getString("name") != n)) continue
+                val at = parts.drop(1).associate { it.substringBefore('=').lowercase() to it.substringAfter('=', "") }; val dom = at["domain"].orEmpty(); if (want.isNotEmpty() && dom.trimStart('.').let { it.isNotEmpty() && it != want && !it.endsWith(".$want") }) continue
+                val exp = at["expires"]?.let { e -> runCatching { java.text.SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", java.util.Locale.US).parse(e.replace('-', ' '))!!.time / 1000.0 }.getOrNull() } ?: at["max-age"]?.toDoubleOrNull()?.let { now + it }
+                // Old WebViews hide the attributes. Claude's sign-in cookies are always secure and httpOnly, so say that for them only.
+                val login = n.startsWith("sessionKey"); val o = JSONObject().put("name", n).put("value", parts[0].substringAfter('=', "")).put("domain", dom.ifEmpty { host }).put("hostOnly", dom.isEmpty()).put("path", at["path"] ?: "/").put("secure", if (full) "secure" in at else u.startsWith("https")).put("httpOnly", if (full) "httponly" in at else login).put("session", full && exp == null).put("sameSite", when (at["samesite"]?.lowercase()) { "none" -> "no_restriction"; "strict" -> "strict"; "lax" -> "lax"; else -> "unspecified" })
+                if (exp != null) o.put("expirationDate", exp); out.put(o) }; re(m, out) } } }
 
     private fun dialog(m: JSONObject) { val b = m.getJSONArray("buttons").let { l -> List(l.length()) { l.getString(it).replace("&", "") } }; val cancel = m.optInt("cancelId", -1); var checked = m.optBoolean("checked"); var done = false
         fun end(i: Int) { if (!done) { done = true; re(m, JSONObject().put("response", i).put("checked", checked)) } }

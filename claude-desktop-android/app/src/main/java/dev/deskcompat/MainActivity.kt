@@ -17,34 +17,42 @@ import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.File
 
-class MainActivity : Activity(), RuntimeService.Ui {
-    private lateinit var stage: FrameLayout; private lateinit var panel: LinearLayout; private lateinit var status: TextView; private lateinit var detail: TextView; private lateinit var go: Button; private lateinit var spin: ProgressBar
-    private var svc: RuntimeService? = null; private lateinit var host: WindowHost; private lateinit var linux: Linux; private var url: String? = null; private var files: ValueCallback<Array<Uri>>? = null; private var after: ((Boolean) -> Unit)? = null
+class MainActivity : Activity(), Engine.Ui {
+    lateinit var root: FrameLayout; private set
+    private lateinit var engine: Engine; private val host get() = engine.host; private val linux get() = engine.linux; private lateinit var panel: LinearLayout; private lateinit var status: TextView; private lateinit var detail: TextView; private lateinit var go: Button; private lateinit var spin: ProgressBar
+    private var url: String? = null; private var files: ValueCallback<Array<Uri>>? = null; private var after: ((Boolean) -> Unit)? = null
     private val d get() = resources.displayMetrics.density
-    private val conn = object : ServiceConnection { override fun onServiceConnected(n: ComponentName, b: IBinder) { svc = (b as RuntimeService.Local).service; svc!!.ui = this@MainActivity; svc!!.launch(WebSettings.getDefaultUserAgent(this@MainActivity), url); url = null }; override fun onServiceDisconnected(n: ComponentName) { svc = null } }
 
-    override fun onCreate(s: Bundle?) { super.onCreate(s); linux = Linux(this); url = link(intent)
-        val root = FrameLayout(this); stage = FrameLayout(this); root.addView(stage); val p = (28 * d).toInt()
+    override fun onCreate(s: Bundle?) { super.onCreate(s); engine = Engine.get(this); url = link(intent)
+        root = FrameLayout(this); val p = (28 * d).toInt()
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(p, p, p, p); setBackgroundColor(getColor(R.color.bg)); isClickable = true }
         fun text(size: Float, t: String) = TextView(this).apply { textSize = size; text = t; setTextColor(getColor(R.color.fg)); gravity = Gravity.CENTER; setPadding(0, p / 4, 0, p / 4) }
         spin = ProgressBar(this).apply { visibility = View.GONE }; status = text(20f, "Claude Desktop on Android"); detail = text(14f, "Unofficial. This downloads Claude Desktop from Anthropic and a small Linux system for Claude Code: about 350 MB to download and 1.5 GB of space. Use Wi-Fi."); go = Button(this).apply { isAllCaps = false }
         listOf(spin, status, detail, go).forEach { panel.addView(it, LinearLayout.LayoutParams(-2, -2)) }; root.addView(panel); setContentView(root)
-        host = WindowHost(this, stage, { svc?.link }, linux); host.onHealthy = { panel.visibility = View.GONE; svc?.checkForUpdate() }
         val old = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         if (old) { status.text = "Update Android System WebView"; detail.text = "Version ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} is too old. Update it in the Play Store, then reopen this app."; go.visibility = View.GONE; return }
-        if (linux.installed) begin() else { go.text = "Set up"; go.setOnClickListener { askFolders { begin() } } }
+        host.attach(this); branding(); if (linux.installed) begin() else { go.text = "Set up"; go.setOnClickListener { askFolders { begin() } } }
     }
     private fun link(i: Intent?) = i?.data?.takeIf { it.scheme == "claude" }?.toString()
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { if (svc?.link != null) svc!!.link!!.send(msg("openUrl", "url" to it)) else url = it }; i.getStringExtra("notify")?.let { svc?.link?.send(msg("notify.click", "id" to it)) } }
-    private fun begin() { go.visibility = View.GONE; spin.visibility = View.VISIBLE; detail.text = ""; val i = Intent(this, RuntimeService::class.java); startForegroundService(i); val b = svc; if (b != null) b.launch(WebSettings.getDefaultUserAgent(this), url) else bindService(i, conn, BIND_AUTO_CREATE) }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { if (engine.link != null) engine.link!!.send(msg("openUrl", "url" to it)) else url = it }; i.getStringExtra("notify")?.let { engine.link?.send(msg("notify.click", "id" to it)) } }
+    private fun begin() { go.visibility = View.GONE; spin.visibility = View.VISIBLE; detail.text = ""; engine.launch(WebSettings.getDefaultUserAgent(this), url); url = null; engine.ui = this }
 
     override fun step(s: String) { status.text = s }
-    override fun connected() { host.state(); detail.text = "The first start can take a minute" }
-    override fun message(m: JSONObject) = host.onMessage(m)
-    override fun stopped() { host.clear(); panel.visibility = View.VISIBLE; spin.visibility = View.GONE; status.text = "Claude Desktop is closed"; detail.text = ""; buttons("Open") }
-    override fun failed(s: String) { host.clear(); panel.visibility = View.VISIBLE; spin.visibility = View.GONE; status.text = "Something went wrong"; detail.text = s; buttons("Try again") }
-    private fun buttons(t: String) { go.visibility = View.VISIBLE; go.text = t; go.setOnClickListener { begin() }; go.setOnLongClickListener { more(); true }; detail.setOnClickListener { more() }; detail.append("\nTap here for shared folders and the log") }
-    private fun more() { AlertDialog.Builder(this).setItems(arrayOf("Shared phone folders", "Copy log")) { _, i -> if (i == 0) askFolders { } else getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", svc?.logText() ?: "")) }.show() }
+    override fun connected() { status.text = "Opening Claude" }
+    override fun ready() { if (panel.visibility == View.VISIBLE) panel.animate().alpha(0f).setDuration(150).withEndAction { panel.visibility = View.GONE; panel.alpha = 1f }; branding(); offerShortcut() }
+    override fun stopped() { show("Claude is closed", ""); buttons("Open") }
+    override fun failed(s: String) { show("Something went wrong", s); buttons("Try again") }
+    private fun show(a: String, b: String) { panel.animate().cancel(); panel.alpha = 1f; panel.visibility = View.VISIBLE; spin.visibility = View.GONE; status.text = a; detail.text = b }
+
+    // ---- Claude's own icon, read from the package this phone downloaded; this app does not ship a copy
+    private fun icon() = android.graphics.BitmapFactory.decodeFile(File(linux.root, "opt/claude/current/resources/icon.png").path)
+    private fun branding() { val b = runCatching { icon() }.getOrNull() ?: return; @Suppress("DEPRECATION") setTaskDescription(android.app.ActivityManager.TaskDescription("Claude", b)) }
+    private fun offerShortcut(again: Boolean = false) { val p = getSharedPreferences("app", 0); val sm = getSystemService(android.content.pm.ShortcutManager::class.java); if ((!again && p.getBoolean("offered", false)) || !sm.isRequestPinShortcutSupported) return; val b = icon() ?: return; p.edit().putBoolean("offered", true).apply()
+        // Launchers crop adaptive icons to the middle two thirds, so fill the edges with the icon's own colour.
+        val full = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888); android.graphics.Canvas(full).apply { drawColor(b.getPixel(b.width / 2, b.height / 25)); drawBitmap(b, null, android.graphics.Rect(66, 66, 366, 366), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
+        sm.requestPinShortcut(android.content.pm.ShortcutInfo.Builder(this, "claude").setShortLabel("Claude").setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(full)).setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).build(), null) }
+    private fun buttons(t: String) { go.visibility = View.VISIBLE; go.text = t; go.setOnClickListener { begin() }; go.setOnLongClickListener { more(); true }; detail.setOnClickListener { more() }; detail.append("\nTap here for shared folders, the log and the icon") }
+    private fun more() { AlertDialog.Builder(this).setItems(arrayOf("Shared phone folders", "Copy log", "Add Claude to the Home screen")) { _, i -> when (i) { 0 -> askFolders { }; 1 -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); else -> offerShortcut(true) } }.show() }
 
     private fun askFolders(then: () -> Unit) { ask(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (!ok) { linux.folders = emptySet(); then(); return@ask }
         val names = Environment.getExternalStorageDirectory().listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && it.name != "Android" }?.map { it.name }?.sorted().orEmpty().toTypedArray(); val on = linux.folders.toMutableSet()
@@ -71,6 +79,7 @@ class MainActivity : Activity(), RuntimeService.Ui {
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (panel.visibility == View.VISIBLE || !host.back()) moveTaskToBack(true) }
     override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); host.state() }
-    override fun onStart() { super.onStart(); svc?.link?.send(msg("lifecycle", "foreground" to true)) }
-    override fun onDestroy() { if (svc != null) { svc!!.ui = null; if (isFinishing) svc!!.stopAll(); unbindService(conn) }; host.clear(); super.onDestroy() }
+    override fun onStart() { super.onStart(); engine.shown(true) }
+    override fun onStop() { super.onStop(); engine.shown(false) }
+    override fun onDestroy() { if (engine.ui === this) engine.ui = null; host.detach(this); super.onDestroy() }
 }
