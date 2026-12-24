@@ -1,0 +1,7 @@
+node_modules/
+*.deb
+local.properties
+.gradle/
+build/
+app/src/main/jniLibs/
+app/src/icon/
