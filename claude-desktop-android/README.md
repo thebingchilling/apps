@@ -36,6 +36,7 @@ folders need a restart of Claude. Files Claude makes on the page are saved to th
 ## On a phone
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
 - Text, rows and buttons are about an eighth larger than on a computer. The phone's text size is followed up to 135%, less on narrow screens. Claude's own zoom setting comes on top.
+- Swiping scrolls the terminal. Phone keyboards have no Ctrl, Esc or Tab, so stopping a command there needs a keyboard app that does.
 - The back gesture closes the top menu or dialog first, then goes back a page.
 
 ## Limits

@@ -105,7 +105,7 @@ class MainActivity : Activity(), Engine.Ui {
         show() }
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (panel.visibility == View.VISIBLE || cover.visibility == View.VISIBLE ) moveTaskToBack(true) else host.back { moveTaskToBack(true) } }
-    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); val bg = getColor(R.color.bg); window.setBackgroundDrawableResource(R.color.bg); panel.setBackgroundColor(bg); cover.setBackgroundColor(bg); if (cover.visibility == View.VISIBLE) cover.setImageBitmap(null); tint(); host.configured() }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); if (!::cover.isInitialized) return; val bg = getColor(R.color.bg); window.setBackgroundDrawableResource(R.color.bg); panel.setBackgroundColor(bg); cover.setBackgroundColor(bg); if (cover.visibility == View.VISIBLE) cover.setImageBitmap(null); tint(); host.configured() }
     override fun onStart() { super.onStart(); here = true; engine.shown(true); if (engine.resting) { standIn(); if (engine.stopped) wake() } }
     override fun onStop() { super.onStop(); here = false; engine.shown(false) }
     override fun onDestroy() { if (engine.ui === this) engine.ui = null; host.detach(this); super.onDestroy() }

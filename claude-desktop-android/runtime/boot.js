@@ -44,4 +44,6 @@ process.nextTick(() => electron.app.__start());
 Module._load(entry, null, true);
 // Give back what starting up left behind, once things are quiet, and again whenever the app goes to the background.
 let gc; const settle = () => { try { if (!gc) { require('node:v8').setFlagsFromString('--expose-gc'); gc = require('node:vm').runInNewContext('gc'); } gc({ type: 'major', flavor: 'last-resort' }); } catch {} };
-setTimeout(keepCode, 8000).unref(); setTimeout(settle, 14000).unref(); require('./host.js').on('lifecycle', (m) => { if (!m.foreground) setTimeout(settle, 1000).unref(); });
+electron.app.once('web-contents-created', () => setTimeout(keepCode.started, 1000).unref());
+// Code is kept first: tidying up throws compiled code away and changes a flag that kept code depends on.
+const tidy = () => keepCode(settle), link = require('./host.js'); link.once('healthy', () => setTimeout(tidy, 8000).unref()); setTimeout(tidy, 60000).unref(); link.on('lifecycle', (m) => { if (!m.foreground) setTimeout(tidy, 1000).unref(); });
