@@ -169,7 +169,7 @@ final class ServerSide {
         }
     }
 
-    // On Samsung and in AOSP, both a power press and the screen timeout start here.
+    // Both a power press and the screen timeout start here.
     private void hookDoze(ClassLoader loader) throws Exception {
         Class<?> pms = loader.loadClass("com.android.server.power.PowerManagerService");
         Class<?> group = loader.loadClass("com.android.server.power.PowerGroup");
@@ -185,7 +185,7 @@ final class ServerSide {
                 Object powerGroup = chain.getArg(0);
                 boolean awake = HdmiAspect.findField(powerGroup.getClass(), "mWakefulness").getInt(powerGroup) == WAKEFULNESS_AWAKE;
                 if (armed && awake && holdsBack(reason)) {
-                    // A TV showing a desktop has a group of its own; it stays on and isn't the phone's screen.
+                    // A display with a power group of its own stays on and isn't the phone's screen.
                     if (groupId != null && groupId.getInt(powerGroup) != DEFAULT_GROUP) return false;
                     tell(reason == REASON_POWER_BUTTON ? "power" : "reason " + reason);
                     note(Log.INFO, "screen off held back, reason " + reason);
@@ -208,7 +208,7 @@ final class ServerSide {
         try {
             return HdmiAspect.findField(group, "mGroupId");
         } catch (NoSuchFieldException e) {
-            module.log(Log.WARN, TAG, "no power group id; a TV desktop is treated as the phone's screen");
+            module.log(Log.WARN, TAG, "no power group id; every display is treated as the phone's screen");
             return null;
         }
     }

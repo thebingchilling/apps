@@ -7,7 +7,6 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.res.Resources;
 import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.os.Build;
@@ -15,13 +14,12 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
-import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.List;
+import java.util.Set;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -29,19 +27,18 @@ public class HdmiAspect extends XposedModule {
     private static final String TAG = "HdmiAspect";
     private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
     private static final int TYPE_EXTERNAL = 2;
-    private static final int ACTIVITY_TYPE_HOME = 2;
+    private static final int TYPE_WIFI = 3;
     private static final String RESET = "reset";
     private static final long BOOT_GRACE_MS = 60_000;
     private static final long UNPLUG_MS = 1_500;
-    private static final long[] DESKTOP_CHECKS_MS = {1_500, 4_000, 8_000};
+    private static final Set<String> CUTOUT_USERS = Set.of("computeScreenConfiguration", "updateDisplayAndOrientation",
+            "updateDisplayFrames", "startFixedRotationTransform");
 
     private HookHandle startHook;
     private DisplayManager displays;
     private Handler main;
     private int tv = Display.INVALID_DISPLAY;
     private boolean plugged;
-    private boolean desktop;
-    private Runnable desktopCheck;
     private long startedAt;
     private TvMode tvMode;
 
@@ -69,7 +66,69 @@ public class HdmiAspect extends XposedModule {
             log(Log.ERROR, TAG, "save hook skipped; a crash could keep 16:9", t);
         }
         new ServerSide(this).install(param.getClassLoader());
-        new Wireless(this).install(param.getClassLoader());
+        try {
+            hookMirrorOnly(param.getClassLoader());
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "mirror only skipped; a TV could still open a desktop", t);
+        }
+        try {
+            hookCutout(param.getClassLoader());
+        } catch (Throwable t) {
+            log(Log.ERROR, TAG, "cutout hook skipped; apps may keep a bar for the camera", t);
+        }
+    }
+
+    // Android asks this before it lets a display open a desktop. Only Android 16 and later has it.
+    private void hookMirrorOnly(ClassLoader loader) throws Exception {
+        Class<?> device = loader.loadClass("com.android.server.display.DisplayDevice");
+        Method onlyMirror;
+        try {
+            onlyMirror = device.getDeclaredMethod("shouldOnlyMirror");
+        } catch (NoSuchMethodException e) {
+            log(Log.INFO, TAG, "no mirror only switch on this Android");
+            return;
+        }
+        Method getInfo = device.getDeclaredMethod("getDisplayDeviceInfoLocked");
+        getInfo.setAccessible(true);
+        Field type = findField(loader.loadClass("com.android.server.display.DisplayDeviceInfo"), "type");
+        hook(onlyMirror).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain ->
+                (boolean) chain.proceed() || isTv(type.getInt(getInfo.invoke(chain.getThisObject()))));
+        // Too small to hook reliably on its own: compiled code may hold a copy of it.
+        deoptimize(loader.loadClass("com.android.server.display.LogicalDisplay"), Set.of("validateCanHostTasksLocked"));
+    }
+
+    // The camera is outside a 16:9 picture on a longer screen, but Android still reports it inside.
+    private void hookCutout(ClassLoader loader) throws Exception {
+        Class<?> content = loader.loadClass("com.android.server.wm.DisplayContent");
+        Field baseWidth = findField(content, "mBaseDisplayWidth");
+        Field baseHeight = findField(content, "mBaseDisplayHeight");
+        Field initialWidth = findField(content, "mInitialDisplayWidth");
+        Field initialHeight = findField(content, "mInitialDisplayHeight");
+        int hooked = 0;
+        for (Method m : content.getDeclaredMethods()) {
+            if (!m.getName().equals("calculateDisplayCutoutForRotation")) continue;
+            Object none = findField(m.getReturnType(), "NO_CUTOUT").get(null);
+            hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                Object display = chain.getThisObject();
+                boolean cut = displayId(display) == Display.DEFAULT_DISPLAY
+                        && isSixteenByNine(new Point(baseWidth.getInt(display), baseHeight.getInt(display)))
+                        && !isSixteenByNine(new Point(initialWidth.getInt(display), initialHeight.getInt(display)));
+                return cut ? none : chain.proceed();
+            });
+            hooked++;
+        }
+        if (hooked == 0) throw new NoSuchMethodException("calculateDisplayCutoutForRotation");
+        deoptimize(content, CUTOUT_USERS);
+        try {
+            deoptimize(loader.loadClass("com.android.server.wm.DisplayPolicy$DecorInsets$Info"), Set.of("update"));
+        } catch (ClassNotFoundException ignored) {
+        }
+    }
+
+    private void deoptimize(Class<?> type, Set<String> names) {
+        for (Method m : type.getDeclaredMethods()) {
+            if (names.contains(m.getName())) deoptimize(m);
+        }
     }
 
     private static String sizeBefore(Object wm) throws Exception {
@@ -120,7 +179,6 @@ public class HdmiAspect extends XposedModule {
             if (already != null) tv = already.getDisplayId();
             main = new Handler(Looper.getMainLooper());
             tvMode = new TvMode(this, context, main);
-            desktopCheck = () -> checkDesktop(context);
             tvMode.connected(already != null);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -166,10 +224,7 @@ public class HdmiAspect extends XposedModule {
     // Only removing the TV's display counts as unplugging: popup view briefly changes what it reports.
     private void found(Context context) {
         try {
-            if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) {
-                scheduleDesktopChecks();
-                return;
-            }
+            if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) return;
             Display d = externalDisplay(displays);
             if (d == null) {
                 if (tv != Display.INVALID_DISPLAY) main.postDelayed(() -> lost(context), UNPLUG_MS);
@@ -177,13 +232,10 @@ public class HdmiAspect extends XposedModule {
             }
             boolean fresh = tv == Display.INVALID_DISPLAY;
             tv = d.getDisplayId();
-            scheduleDesktopChecks();
             if (!fresh) return;
-            tvMode.note(Log.INFO, Wireless.describe(d), null);
+            tvMode.note(Log.INFO, describe(d), null);
             tvMode.connected(true);
             plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
-            // The first check decides then, so the phone doesn't change shape twice when a desktop opens.
-            if (Wireless.canHostTasks(d)) return;
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
@@ -200,43 +252,11 @@ public class HdmiAspect extends XposedModule {
             }
             tv = Display.INVALID_DISPLAY;
             plugged = false;
-            desktop = false;
-            main.removeCallbacks(desktopCheck);
             tvMode.unplugged();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
         update(context);
-    }
-
-    private void scheduleDesktopChecks() {
-        main.removeCallbacks(desktopCheck);
-        for (long delay : DESKTOP_CHECKS_MS) main.postDelayed(desktopCheck, delay);
-    }
-
-    private void checkDesktop(Context context) {
-        if (!plugged || displays.getDisplay(tv) == null) return;
-        boolean now = showsDesktop();
-        if (now != desktop) tvMode.note(Log.INFO, now ? "TV shows a desktop, 16:9 off" : "TV mirrors the phone", null);
-        desktop = now;
-        update(context);
-    }
-
-    // A TV that mirrors has no home screen of its own. Whether it could host one isn't enough:
-    // that can stay true while the phone is mirrored.
-    private boolean showsDesktop() {
-        try {
-            Object tasks = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
-            List<?> onTv = (List<?>) Class.forName("android.app.IActivityTaskManager")
-                    .getMethod("getAllRootTaskInfosOnDisplay", int.class).invoke(tasks, tv);
-            for (Object task : onTv) {
-                if (task.getClass().getField("topActivity").get(task) != null
-                        && task.getClass().getField("topActivityType").getInt(task) == ACTIVITY_TYPE_HOME) return true;
-            }
-        } catch (Throwable t) {
-            log(Log.WARN, TAG, "could not tell mirroring from a desktop; treated as mirroring", t);
-        }
-        return false;
     }
 
     private void update(Context context) {
@@ -253,16 +273,14 @@ public class HdmiAspect extends XposedModule {
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
-            boolean want = plugged && !desktop;
-            Object sem = samsungWindowManager();
             boolean wide = isSixteenByNine(base) && !isSixteenByNine(initial);
 
-            if (want) {
+            if (plugged) {
                 if (saved != null) return;
                 String before = base.equals(initial) || wide ? RESET : base.x + "x" + base.y;
                 Point target = sixteenByNine(wide ? initial : base, initial);
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + target.x + "x" + target.y);
-                if (sem == null || !samsungFit(context, sem, target)) setSize(wm, target);
+                setSize(wm, target);
                 Point applied = displaySize(wm, "getBaseDisplaySize");
                 Settings.Global.putString(settings, SETTING_RESTORE, before + "," + applied.x + "x" + applied.y);
                 log(Log.INFO, TAG, "screen set to " + applied.x + "x" + applied.y);
@@ -273,8 +291,7 @@ public class HdmiAspect extends XposedModule {
                     update(context);
                 }
             } else if (saved != null) {
-                if (sem != null) samsungUnfit();
-                if ((base.equals(parse(saved[1])) || wide) && (sem == null || !samsungRestore(sem, saved[0]))) {
+                if (base.equals(parse(saved[1])) || wide) {
                     if (RESET.equals(saved[0])) {
                         wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
                     } else {
@@ -283,86 +300,10 @@ public class HdmiAspect extends XposedModule {
                 }
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 log(Log.INFO, TAG, "screen restored");
-            } else if (sem != null && fitOn() && displays.getDisplays().length == 1) {
-                samsungUnfit();
-                if (!samsungRestore(sem, RESET)) {
-                    wm.getClass().getMethod("clearForcedDisplaySize", int.class).invoke(wm, Display.DEFAULT_DISPLAY);
-                }
-                log(Log.INFO, TAG, "leftover fit mode cleared");
             }
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not change the screen size", t);
         }
-    }
-
-    // Smart View's "Full screen on connected device": the size set in its cutout mode, so apps stop
-    // leaving a bar for a camera that is now outside the 16:9 picture. Plain wm size can't do that.
-    private static Object samsungWindowManager() {
-        try {
-            return Class.forName("com.samsung.android.view.SemWindowManager").getMethod("getInstance").invoke(null);
-        } catch (Throwable t) {
-            return null;
-        }
-    }
-
-    private boolean samsungFit(Context context, Object sem, Point size) {
-        try {
-            int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
-            if (hasCutout(context)) {
-                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class, boolean.class, boolean.class)
-                        .invoke(sem, size.x, size.y, density, false, true);
-            } else {
-                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
-                        .invoke(sem, size.x, size.y, density);
-            }
-            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, true);
-            return true;
-        } catch (Throwable t) {
-            log(Log.WARN, TAG, "Samsung fit mode failed; using wm size", t);
-            return false;
-        }
-    }
-
-    private boolean fitOn() {
-        try {
-            return (boolean) displays.getClass().getMethod("semIsFitToActiveDisplay").invoke(displays);
-        } catch (Throwable t) {
-            return false;
-        }
-    }
-
-    private void samsungUnfit() {
-        try {
-            displays.getClass().getMethod("semFitToActiveDisplay", boolean.class).invoke(displays, false);
-        } catch (Throwable t) {
-            log(Log.WARN, TAG, "Samsung fit mode not cleared", t);
-        }
-    }
-
-    private boolean samsungRestore(Object sem, String before) {
-        try {
-            if (RESET.equals(before)) {
-                sem.getClass().getMethod("clearForcedDisplaySizeDensity").invoke(sem);
-            } else {
-                Point size = parse(before);
-                int density = (int) sem.getClass().getMethod("getUserDensity").invoke(sem);
-                sem.getClass().getMethod("setForcedDisplaySizeDensity", int.class, int.class, int.class)
-                        .invoke(sem, size.x, size.y, density);
-            }
-            return true;
-        } catch (Throwable t) {
-            log(Log.WARN, TAG, "Samsung restore failed; using wm size", t);
-            return false;
-        }
-    }
-
-    private static boolean hasCutout(Context context) {
-        Resources res = context.getResources();
-        for (String name : new String[] {"config_mainBuiltInDisplayCutout", "config_mainBuiltInDisplayCutoutForUDC"}) {
-            int id = res.getIdentifier(name, "string", "android");
-            if (id != 0 && !TextUtils.isEmpty(res.getString(id))) return true;
-        }
-        return false;
     }
 
     private static Point displaySize(Object wm, String getter) throws Exception {
@@ -389,13 +330,27 @@ public class HdmiAspect extends XposedModule {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
             int type = (int) getType.invoke(d);
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (type == TYPE_EXTERNAL || type == Wireless.TYPE_WIFI)) {
+            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && isTv(type)) {
                 Display.Mode mode = d.getMode();
                 if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
                 return d;
             }
         }
         return null;
+    }
+
+    private static boolean isTv(int displayType) {
+        return displayType == TYPE_EXTERNAL || displayType == TYPE_WIFI;
+    }
+
+    private static String describe(Display d) throws Exception {
+        String desktop;
+        try {
+            desktop = String.valueOf(Display.class.getMethod("canHostTasks").invoke(d));
+        } catch (NoSuchMethodException e) {
+            desktop = "unknown";
+        }
+        return "display type " + Display.class.getMethod("getType").invoke(d) + ", can open a desktop: " + desktop;
     }
 
     private static boolean isSixteenByNine(Point p) {

@@ -22,29 +22,35 @@ import android.telephony.TelephonyManager;
 import android.util.Log;
 import android.view.GestureDetector;
 import android.view.MotionEvent;
+import android.view.SurfaceControl;
 import android.view.View;
 import android.view.WindowManager;
 
+import java.lang.ref.WeakReference;
+import java.lang.reflect.Field;
+import java.lang.reflect.Proxy;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
+import java.util.WeakHashMap;
 
 import io.github.libxposed.api.XposedModule;
 
 final class TvMode {
     private static final String TAG = "HdmiAspect";
-    private static final String SETTING_NOTIFY = "app_root_hdmi169_notify";
-    private static final String SHOW_NOTIFICATIONS = "smart_view_show_notification_on";
-    private static final String UNSET = "unset";
     private static final String SETTING_TIMEOUT = "app_root_hdmi169_timeout";
-    private static final int TYPE_INTERNAL_PRESENTATION = 2407;
-    private static final int TYPE_SECURE_SYSTEM_OVERLAY = 2015;
+    private static final int TYPE_STATUS_BAR = 2000;
+    private static final int TYPE_NAVIGATION_BAR_PANEL = 2024;
+    private static final int TYPE_NOTIFICATION_SHADE = 2040;
+    // Hidden PRIVATE_FLAG_IS_ROUNDED_CORNERS_OVERLAY: drawn on the phone's own screen, never on a mirrored one.
+    private static final int PHONE_SCREEN_ONLY = 1 << 20;
     private static final int PLAYER_STATE_STARTED = 2;
-    private static final int INTERNAL_PRESENTATION_ONLY = Integer.MIN_VALUE;
 
     private final XposedModule module;
     private final Context context;
     private final Handler main;
     private final ContentResolver settings;
-    private final boolean samsung;
+    private final Set<Object> watched = Collections.newSetFromMap(new WeakHashMap<>());
     private boolean connected;
     private Boolean armed;
     private View black;
@@ -54,13 +60,14 @@ final class TvMode {
         this.context = context;
         this.main = main;
         this.settings = context.getContentResolver();
-        this.samsung = hasInternalPresentation();
         restoreTimeout();
         try {
             listen();
         } catch (Throwable t) {
             note(Log.ERROR, "black screen not started", t);
         }
+        // System UI's own windows don't exist yet if it restarted with the TV connected.
+        main.postDelayed(this::recheck, 10_000);
     }
 
     private void listen() {
@@ -123,7 +130,7 @@ final class TvMode {
     void connected(boolean on) {
         if (on != connected) note(Log.INFO, on ? "System UI sees the TV" : "System UI sees no TV", null);
         connected = on;
-        notifications(on);
+        keepOffTv(on);
         if (!on) hide();
         calls();
     }
@@ -188,7 +195,7 @@ final class TvMode {
             if (busy && black != null) hide();
             if (black != null && locked()) hide();
             boolean locked = locked();
-            arm(connected && samsung && !busy && !locked, "connected=" + connected + " samsung=" + samsung
+            arm(connected && !busy && !locked, "connected=" + connected
                     + " busy=" + busy + " locked=" + locked);
         } catch (Throwable t) {
             note(Log.ERROR, "could not check calls and the lock screen", t);
@@ -200,6 +207,7 @@ final class TvMode {
     private void recheck() {
         calls();
         if (!connected) return;
+        keepOffTv(true);
         main.postDelayed(this::calls, 1_000);
         main.postDelayed(this::calls, 3_000);
     }
@@ -226,8 +234,8 @@ final class TvMode {
     private void show() {
         try {
             if (black != null) return;
-            if (!connected || !samsung || busy() || locked()) {
-                note(Log.INFO, "no black screen: connected=" + connected + " samsung=" + samsung
+            if (!connected || busy() || locked()) {
+                note(Log.INFO, "no black screen: connected=" + connected
                         + " busy=" + busy() + " locked=" + locked(), null);
                 return;
             }
@@ -248,7 +256,7 @@ final class TvMode {
             view.setBackgroundColor(Color.BLACK);
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
-                    TYPE_INTERNAL_PRESENTATION,
+                    TYPE_NAVIGATION_BAR_PANEL,
                     WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_FULLSCREEN
                             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
@@ -257,18 +265,11 @@ final class TvMode {
             lp.setFitInsetsTypes(0);
             lp.screenBrightness = 0f;
             lp.setTitle("HdmiBlackScreen");
-            // Samsung's tag that keeps a window off mirrored displays; without it the TV would go black too.
-            lp.getClass().getMethod("semAddExtensionFlags", int.class).invoke(lp, INTERNAL_PRESENTATION_ONLY);
-            WindowManager wm = context.getSystemService(WindowManager.class);
-            try {
-                wm.addView(view, lp);
-            } catch (RuntimeException e) {
-                note(Log.WARN, "window type " + lp.type + " refused, using a system overlay", e);
-                lp.type = TYPE_SECURE_SYSTEM_OVERLAY;
-                wm.addView(view, lp);
-            }
+            Field flags = WindowManager.LayoutParams.class.getField("privateFlags");
+            flags.setInt(lp, flags.getInt(lp) | PHONE_SCREEN_ONLY);
+            context.getSystemService(WindowManager.class).addView(view, lp);
             black = view;
-            note(Log.INFO, "black screen on (window type " + lp.type + ")", null);
+            note(Log.INFO, "black screen on", null);
         } catch (Throwable t) {
             note(Log.ERROR, "could not show the black screen", t);
         }
@@ -289,37 +290,67 @@ final class TvMode {
         }
     }
 
-    // Smart View's "show notifications on the connected device" off: System UI then keeps the
-    // status bar, shade, pop-ups and edge lighting off the TV. Your value comes back on unplugging.
-    private void notifications(boolean hide) {
+    private void keepOffTv(boolean on) {
         try {
-            String saved = Settings.Global.getString(settings, SETTING_NOTIFY);
-            if (hide) {
-                if (saved == null) {
-                    String current = Settings.Global.getString(settings, SHOW_NOTIFICATIONS);
-                    Settings.Global.putString(settings, SETTING_NOTIFY, current == null ? UNSET : current);
+            Class<?> global = Class.forName("android.view.WindowManagerGlobal");
+            Object windows = global.getMethod("getInstance").invoke(null);
+            for (Object v : (List<?>) global.getMethod("getWindowViews").invoke(windows)) {
+                View view = (View) v;
+                if (!(view.getLayoutParams() instanceof WindowManager.LayoutParams lp)
+                        || lp.type != TYPE_STATUS_BAR && lp.type != TYPE_NOTIFICATION_SHADE) continue;
+                Object root = View.class.getMethod("getViewRootImpl").invoke(view);
+                if (root == null) continue;
+                if (on && !watched.contains(root)) {
+                    watch(root);
+                    watched.add(root);
                 }
-                Settings.Global.putString(settings, SHOW_NOTIFICATIONS, "0");
-            } else if (saved != null) {
-                Settings.Global.putString(settings, SHOW_NOTIFICATIONS, UNSET.equals(saved) ? null : saved);
-                Settings.Global.putString(settings, SETTING_NOTIFY, null);
+                try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
+                    if (phoneOnly(t, root, on)) t.apply();
+                }
             }
         } catch (Throwable t) {
-            note(Log.ERROR, "could not change notifications on the TV", t);
+            note(Log.ERROR, "could not keep notifications off the TV", t);
         }
+    }
+
+    private static boolean phoneOnly(SurfaceControl.Transaction t, Object root, boolean on) throws Exception {
+        SurfaceControl surface = (SurfaceControl) root.getClass().getMethod("getSurfaceControl").invoke(root);
+        if (surface == null || !surface.isValid()) return false;
+        SurfaceControl.Transaction.class.getMethod("setSkipScreenshot", SurfaceControl.class, boolean.class)
+                .invoke(t, surface, on);
+        return true;
+    }
+
+    // The shade gets a new surface each time it opens, which starts without the mark.
+    private void watch(Object root) throws Exception {
+        Class<?> callback = Class.forName("android.view.ViewRootImpl$SurfaceChangedCallback");
+        WeakReference<Object> window = new WeakReference<>(root);
+        Object proxy = Proxy.newProxyInstance(callback.getClassLoader(), new Class<?>[] {callback}, (self, method, args) -> {
+            switch (method.getName()) {
+                case "surfaceCreated":
+                case "surfaceReplaced":
+                    try {
+                        Object r = window.get();
+                        if (connected && r != null) phoneOnly((SurfaceControl.Transaction) args[0], r, true);
+                    } catch (Throwable t) {
+                        module.log(Log.ERROR, TAG, "notification shade may show on the TV", t);
+                    }
+                    return null;
+                case "equals":
+                    return self == args[0];
+                case "hashCode":
+                    return System.identityHashCode(self);
+                case "toString":
+                    return TAG;
+                default:
+                    return null;
+            }
+        });
+        root.getClass().getMethod("addSurfaceChangedCallback", callback).invoke(root, proxy);
     }
 
     void note(int priority, String message, Throwable t) {
         module.log(priority, TAG, message, t);
         ServerSide.status(settings, message + (t == null ? "" : ": " + t));
-    }
-
-    private static boolean hasInternalPresentation() {
-        try {
-            WindowManager.LayoutParams.class.getMethod("semAddExtensionFlags", int.class);
-            return true;
-        } catch (Throwable t) {
-            return false;
-        }
     }
 }
