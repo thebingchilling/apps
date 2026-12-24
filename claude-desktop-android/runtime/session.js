@@ -54,19 +54,41 @@ class Session extends EventEmitter {
     if (p === 'file') { const f = url.fileURLToPath(r.url); try { return new Response(await fs.promises.readFile(f), { headers: { 'content-type': mime(f) } }); } catch { throw new Error('net::ERR_FILE_NOT_FOUND'); } }
     return this.__network(r, init.credentials ?? 'include', 'other', null);
   }
-  async __network(r, cred, resourceType, wc) {
+  // Follows redirects one by one, so Claude's filters see every address and cookies set along the way are kept.
+  // With `nav`, a redirect is handed back instead: the page has to go there itself.
+  async __network(r, cred, resourceType, wc, nav) {
+    for (let q = r, n = 0; ; n++) {
+      const x = await this.__hop(q, cred, resourceType, wc), at = [301, 302, 303, 307, 308].includes(x.status) && x.headers.get('location');
+      if (!at || r.redirect === 'manual') { if (n) { Object.defineProperty(x, 'url', { value: q.url }); Object.defineProperty(x, 'redirected', { value: true }); } return x; }
+      x.body?.cancel().catch(() => {}); const from = new URL(q.url), to = new URL(at, from); if (r.redirect === 'error' || n >= 20 || !/^https?:$/.test(to.protocol)) throw new TypeError('net::ERR_FAILED: redirect not followed');
+      if (!to.hash) to.hash = from.hash; if (nav) return { to: to.href };
+      const h = new Headers(q.headers), get = (x.status === 303 && q.method !== 'HEAD') || (x.status < 303 && q.method === 'POST'); if (!get && q.body) throw new TypeError('net::ERR_FAILED: cannot send the body again');
+      if (get) for (const k of ['content-type', 'content-length', 'content-encoding', 'content-language', 'content-location']) h.delete(k); h.delete('cookie'); if (to.origin !== from.origin) for (const k of ['authorization', 'proxy-authorization', 'host']) h.delete(k);
+      q = new Request(to, { method: get ? 'GET' : q.method, headers: h, signal: r.signal });
+    }
+  }
+  async __hop(r, cred, resourceType, wc) {
     const d = { id: ++Session.rid, url: r.url, method: r.method, resourceType, referrer: r.headers.get('referer') || '', timestamp: Date.now(), webContentsId: wc?.id, webContents: wc, frame: wc?.mainFrame, uploadData: [] };
     const a = await run(this.webRequest, 'onBeforeRequest', d, true); if (a.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT'); if (a.redirectURL) return this.fetch(new Request(a.redirectURL, { method: r.method, headers: r.headers }));
     let H = Object.fromEntries(r.headers); if (cred !== 'omit' && host.sock) { const c = await host.call({ t: 'cookies.header', partition: this.partition, url: r.url }).catch(() => ''); if (c) H.Cookie = c; }
     if (!H['user-agent'] && this.getUserAgent()) H['User-Agent'] = this.getUserAgent();
     const b = await run(this.webRequest, 'onBeforeSendHeaders', { ...d, requestHeaders: H }, true); if (b.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT'); H = b.requestHeaders || H; run(this.webRequest, 'onSendHeaders', { ...d, requestHeaders: H });
-    let x; try { x = await fetch(r.url, { method: r.method, headers: H, body: r.body, duplex: r.body ? 'half' : undefined, redirect: r.redirect, signal: r.signal }); } catch (e) { run(this.webRequest, 'onErrorOccurred', { ...d, error: 'net::ERR_FAILED', fromCache: false }); throw e; }
+    let x; try { x = await fetch(r.url, { method: r.method, headers: H, body: r.body, duplex: r.body ? 'half' : undefined, redirect: 'manual', signal: r.signal }); } catch (e) { run(this.webRequest, 'onErrorOccurred', { ...d, error: 'net::ERR_FAILED', fromCache: false }); throw e; }
     const sc = x.headers.getSetCookie(); if (sc.length && cred !== 'omit') host.send({ t: 'cookies.store', partition: this.partition, url: r.url, set: sc });
     const st = `HTTP/1.1 ${x.status} ${x.statusText}`, q = { ...d, statusCode: x.status, statusLine: st, responseHeaders: many(x.headers), fromCache: false };
     const g = await run(this.webRequest, 'onHeadersReceived', q, true); if (g.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT');
     run(this.webRequest, 'onResponseStarted', q); run(this.webRequest, 'onCompleted', { ...q, error: '' });
     if (!g.responseHeaders) return x; const o = new Headers(); for (const k in g.responseHeaders) for (const v of [].concat(g.responseHeaders[k])) o.append(k, v);
     const y = new Response([101, 204, 205, 304].includes(x.status) ? null : x.body, { status: x.status, statusText: x.statusText, headers: o }); Object.defineProperty(y, 'url', { value: x.url }); return y;
+  }
+  // Asks Claude's filters about a request the page will make itself. What comes back can no longer be changed
+  // then, as for claude.ai's own pages, so a filter that wants another request gets the relay instead.
+  async __may(m, wc) {
+    if (this.handlers.has(new URL(m.url).protocol.slice(0, -1))) return 'relay';
+    const headers = m.headers || {}, d = { id: ++Session.rid, url: m.url, method: m.method, resourceType: m.type || 'other', referrer: headers.Referer || '', timestamp: Date.now(), webContentsId: wc.id, webContents: wc, frame: wc.mainFrame, uploadData: [] };
+    const a = await run(this.webRequest, 'onBeforeRequest', d, true); if (a.cancel) return 'block'; if (a.redirectURL) return 'relay';
+    const b = await run(this.webRequest, 'onBeforeSendHeaders', { ...d, requestHeaders: { ...headers } }, true); if (b.cancel) return 'block';
+    const H = b.requestHeaders; return H && (Object.keys(H).length !== Object.keys(headers).length || Object.keys(H).some((k) => String(H[k]) !== String(headers[k]))) ? (/^(GET|HEAD)$/.test(m.method) ? 'relay' : 'block') : 'ok';
   }
   // A page request the host could not answer itself: custom schemes, file:, and anything webRequest wants to see.
   async __serve(m, wc, h) {
@@ -76,7 +98,8 @@ class Session extends EventEmitter {
       let r = new Request(m.url, init), x;
       const d = { id: ++Session.rid, url: m.url, method: m.method, resourceType: m.type || 'other', referrer: '', timestamp: Date.now(), webContentsId: wc?.id, webContents: wc, frame: wc?.mainFrame, uploadData: [] };
       if (f || p === 'file') { const a = await run(this.webRequest, 'onBeforeRequest', d, true); if (a.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT'); if (a.redirectURL) { const n = new URL(a.redirectURL).protocol.slice(0, -1); if (n !== p) throw new Error('net::ERR_UNSAFE_REDIRECT'); r = new Request(a.redirectURL, init); } }
-      x = f ? await f(r) : p === 'file' ? await this.fetch(r) : await this.__network(r, 'include', m.type || 'other', wc);
+      x = f ? await f(r) : p === 'file' ? await this.fetch(r) : await this.__network(r, 'include', m.type || 'other', wc, wc && m.type === 'mainFrame');
+      if (x.to) { if (!wc.__redirected(x.to)) throw new Error('net::ERR_ABORTED'); x = new Response(`<!doctype html><script>location.replace(${JSON.stringify(x.to).replace(/</g, '\\u003c')})</script>`, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } }); }
       if (x.type === 'error') throw new Error('net::ERR_FAILED');
       h.send({ t: 'fetch.head', rid: m.rid, status: x.status, statusText: x.statusText, headers: [...x.headers].filter(([k]) => !/^(content-encoding|content-length|transfer-encoding)$/.test(k) || f) });
       if (x.body) for await (const c of x.body) h.send({ t: 'fetch.data', rid: m.rid, d: Buffer.from(c).toString('base64') }); end({});

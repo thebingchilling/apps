@@ -1,0 +1,2 @@
+<!-- Websites being built with Claude Code run on this phone without https. Everything else needs it. -->
+<network-security-config><domain-config cleartextTrafficPermitted="true"><domain>localhost</domain><domain>127.0.0.1</domain></domain-config></network-security-config>

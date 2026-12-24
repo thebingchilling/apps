@@ -95,7 +95,10 @@ module.exports = ({ appPath, pkg, resources }) => {
       contents.set(this.id, this);
       const preload = [...this.session.getPreloads(), ...(prefs.preload ? [prefs.preload] : [])].map((f) => { try { return { file: f, code: fs.readFileSync(f, 'utf8') }; } catch (e) { console.error('[preload]', e.message); return null; } }).filter(Boolean);
       const secret = crypto.randomBytes(24).toString('base64url'); this.secret = secret;
-      host.send({ t: 'wc.create', wc: this.id, partition: this.session.partition, ua: this.session.getUserAgent(), secret, script: require('./wrap.js')(preload, { secret, syncInUrl: process.env.CDA_SYNC_URL === '1', args: prefs.additionalArguments || [], frameToken: this.mainFrame.frameToken, env: { platform: 'linux', arch: process.arch, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, resourcesPath: resources } }), transparent: !!prefs.transparent });
+      // Claude's approval and sign-in windows load like in a browser: nothing added to the page, and its requests go out
+      // unchanged. Relaying them would lose what the page sends, which is how a captcha hands in its answer.
+      const direct = this.session.partition.startsWith('silent-authorize:') && !preload.length;
+      host.send({ t: 'wc.create', wc: this.id, partition: this.session.partition, direct, ua: this.session.getUserAgent(), secret, script: direct ? '' : require('./wrap.js')(preload, { secret, syncInUrl: process.env.CDA_SYNC_URL === '1', args: prefs.additionalArguments || [], frameToken: this.mainFrame.frameToken, env: { platform: 'linux', arch: process.arch, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, resourcesPath: resources } }), transparent: !!prefs.transparent });
       this.navigationHistory = { canGoBack: () => this.index > 0, canGoForward: () => this.index < this.history.length - 1, canGoToOffset: (o) => !!this.history[this.index + o],
         goBack: () => this.navigationHistory.goToOffset(-1), goForward: () => this.navigationHistory.goToOffset(1), goToIndex: (i) => this.navigationHistory.goToOffset(i - this.index),
         goToOffset: (o) => { if (this.history[this.index + o]) host.send({ t: 'wc.go', wc: this.id, offset: o }); },
@@ -127,7 +130,14 @@ module.exports = ({ appPath, pkg, resources }) => {
       }
     }
     // Asked before the main frame leaves for a new URL; false cancels it.
-    __willNavigate(url) { const e = ev({ url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, initiator: this.mainFrame }); this.emit('will-frame-navigate', e); this.emit('will-navigate', e, url); return !e.defaultPrevented; }
+    #hop = null; /** The relay met a redirect: ask once here, then let the page's own move there pass. */
+    __redirected(url) { if (!this.__willRedirect(url)) return false; this.#hop = url; return true; }
+    __willNavigate(url) { if (this.#hop === url) { this.#hop = null; return true; } this.#hop = null; const e = ev({ url, isMainFrame: true, isSameDocument: false, frame: this.mainFrame, initiator: this.mainFrame }); this.emit('will-frame-navigate', e); this.emit('will-navigate', e, url); return !e.defaultPrevented; }
+    __willRedirect(url) { const e = ev({ url, isMainFrame: true, isSameDocument: false, isInPlace: false, frame: this.mainFrame }); this.emit('will-redirect', e, url, false, true, this.mainFrame.processId, this.mainFrame.routingId); return !e.defaultPrevented; }
+    /** A request the page is about to make by itself: 'ok', 'block', or 'relay' when only the main process can answer it. */
+    async __mayRequest(m) {
+      if (m.type === 'subFrame') { const e = ev({ url: m.url, isMainFrame: false, isSameDocument: false }); this.emit('will-frame-navigate', e); if (e.defaultPrevented) return 'block'; }
+      return this.session.__may(m, this); }
     __windowOpen(url, frameName, features) {
       const d = this.#open ? this.#open({ url, frameName, features, disposition: 'foreground-tab', referrer: { url: this.#url, policy: 'default' } }) : { action: 'allow' };
       if (d?.action !== 'allow') return;
@@ -326,7 +336,8 @@ module.exports = ({ appPath, pkg, resources }) => {
   const wc = (m) => contents.get(m.wc);
   host.on('wc.event', (m) => wc(m)?.__event(m)); host.on('ipc', (m) => wc(m)?.__ipc(m)); host.on('port', (m) => wc(m)?.__portMessage(m)); host.on('eval', (m) => wc(m)?.__evalDone(m)); host.on('quit', () => { setTimeout(() => process.exit(0), 4000); app.quit(); }); // the app's own restart; never wait forever
  
-  host.on('ask.navigate', (m) => host.send({ t: 'answer', rid: m.rid, ok: wc(m)?.__willNavigate(m.url) ?? false })); host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || ''));
+  host.on('ask.navigate', (m) => host.send({ t: 'answer', rid: m.rid, ok: (m.redirect ? wc(m)?.__willRedirect(m.url) : wc(m)?.__willNavigate(m.url)) ?? false }));
+  host.on('ask.request', async (m) => { let r = 'block'; try { r = await wc(m)?.__mayRequest(m) ?? 'block'; } catch {} host.send({ t: 'request.answer', rid: m.rid, r }); }); host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || ''));
   host.on('fetch', (m) => (wc(m)?.session ?? Session.defaultSession()).__serve(m, wc(m), host));
   host.on('win.resized', (m) => windows.get(m.win)?.__resize(m.bounds)); host.on('win.focused', (m) => windows.get(m.win)?.__focus(m.on)); host.on('win.close', (m) => windows.get(m.win)?.close());
   host.on('state', (m) => { const dark = nativeTheme.shouldUseDarkColors, bat = state.battery; Object.assign(state, m.state); if (dark !== nativeTheme.shouldUseDarkColors) nativeTheme.emit('updated'); if (bat !== state.battery) powerMonitor.emit(state.battery ? 'on-battery' : 'on-ac'); if (m.state.width) screen.emit('display-metrics-changed', ev(), display(), ['bounds', 'workArea']); });
