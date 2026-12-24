@@ -1,0 +1,30 @@
+# Claude Desktop on Android (unofficial)
+
+Runs the real, unmodified Claude Desktop package on an Android phone. Not made or supported by Anthropic.
+None of Anthropic's code is in this repository or the APK: the phone downloads it from Anthropic.
+
+## How it works
+| Folder | What it is |
+|---|---|
+| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page |
+| `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `RuntimeService.kt` keeps it running, `Linux.kt` enters the Ubuntu environment through proot |
+| `device/` | Scripts that run on the phone: `setup.sh` installs and updates, `start.sh` starts and rolls back |
+| `test/` | Tests that run on a computer, with Chromium drawing the windows |
+
+## Updates
+Once a day the app asks Anthropic's signed apt repository for a newer version. `apt` checks the signature and
+checksum. The new version is used at the next start. If it fails to start, the last working one comes back.
+If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
+
+## Limits
+- Sideload only. It targets Android API 28, because later targets may not run downloaded programs.
+- Cowork, computer use, tray, global shortcuts and Chrome extensions are not supported.
+- Claude's page scripts share a JavaScript world with the page. Electron isolates them, WebView cannot.
+- Request filters Claude sets for its main session are not applied to claude.ai's own page loads.
+- `blob:` downloads and code that awaits a promise through `executeJavaScript` do not work yet.
+
+## Build
+```bash
+tools/fetch-proot.sh && gradle :app:assembleDebug
+```
+proot is GPL-2.0 and comes from Termux: https://github.com/termux/proot

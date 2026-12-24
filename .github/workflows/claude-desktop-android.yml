@@ -1,0 +1,30 @@
+name: claude-desktop-android
+on:
+  push:
+    paths: ['claude-desktop-android/**', '.github/workflows/claude-desktop-android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: claude-desktop-android
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v6
+        with: { gradle-version: 8.14.3 }
+      - run: sudo apt-get update -q && sudo apt-get install -y -q patchelf
+      - run: tools/fetch-proot.sh
+      - run: node test/unit.js
+      # Without this secret each build gets a new key, and Android then needs an uninstall between builds.
+      - name: Use the saved signing key, if there is one
+        env: { KEY: '${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}' }
+        run: if [ -n "$KEY" ]; then mkdir -p ~/.android && echo "$KEY" | base64 -d > ~/.android/debug.keystore; fi
+      - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug
+      - uses: actions/upload-artifact@v7
+        with: { name: desktop-compat-apk, path: claude-desktop-android/app/build/outputs/apk/debug/app-debug.apk, if-no-files-found: error }
