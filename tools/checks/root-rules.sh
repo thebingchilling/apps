@@ -53,7 +53,9 @@ if [ -d "$dir/app" ] || [ -d "$dir/src/main/res" ] || [ -d "$xposed" ]; then
   done
   manifest="$dir/src/main/AndroidManifest.xml"
   if [ -f "$manifest" ]; then
-    grep -q 'android:icon' "$manifest" && lsposed_rule "$manifest" "no android:icon"
+    # A Quick Settings tile has to name an icon; one of Android's own adds no file.
+    grep 'android:icon' "$manifest" | grep -qv 'android:icon="@android:drawable/' \
+      && lsposed_rule "$manifest" "no android:icon, except Android's own on a Quick Settings tile"
     grep -q 'android:description="@android:string/unknownName"' "$manifest" \
       || lsposed_rule "$manifest" 'android:description must be @android:string/unknownName (no summary)'
     grep -qE 'android:label="[^@"][^"]*"' "$manifest" || lsposed_rule "$manifest" "android:label must be written inline"

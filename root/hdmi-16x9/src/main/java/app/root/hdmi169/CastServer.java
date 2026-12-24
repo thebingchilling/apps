@@ -1,0 +1,367 @@
+package app.root.hdmi169;
+
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.hardware.display.DisplayManager;
+import android.hardware.display.VirtualDisplay;
+import android.net.NetworkInfo;
+import android.net.wifi.WifiManager;
+import android.net.wifi.WpsInfo;
+import android.net.wifi.p2p.WifiP2pConfig;
+import android.net.wifi.p2p.WifiP2pDevice;
+import android.net.wifi.p2p.WifiP2pGroup;
+import android.net.wifi.p2p.WifiP2pManager;
+import android.net.wifi.p2p.WifiP2pWfdInfo;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Message;
+import android.os.Messenger;
+import android.os.RemoteException;
+import android.util.Log;
+import android.view.Surface;
+
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+import io.github.libxposed.api.XposedModule;
+
+// What only system_server may do: find and join a display over Wi-Fi Direct, and copy the screen.
+final class CastServer {
+    static final int HELLO = 1;
+    static final int SCAN = 2;
+    static final int CONNECT = 3;
+    static final int DROP = 4;
+    static final int SHOW = 5;
+    static final int HIDE = 6;
+    static final int NEARBY = 7;
+    static final int LINKED = 8;
+    static final int FAILED = 9;
+    private static final String TAG = "HdmiAspect";
+    private static final int DENSITY = 240;
+    private static final int THROUGHPUT_MBPS = 50;
+    private static final int MIRACAST_OFF = 0;
+    private static final int MIRACAST_SOURCE = 1;
+    private static final long SCAN_EVERY_MS = 10_000;
+    private static final long JOIN_MS = 30_000;
+
+    private final XposedModule module;
+    private final Context context;
+    private final Handler handler;
+    private final Messenger inbox;
+    private final IBinder.DeathRecipient gone;
+    private final Runnable scan = this::scan;
+    private final Runnable timeout = () -> failed("The display didn't answer");
+    private Messenger client;
+    private WifiP2pManager wifi;
+    private WifiP2pManager.Channel channel;
+    private BroadcastReceiver changes;
+    private VirtualDisplay display;
+    private String target;
+    private boolean linked;
+
+    CastServer(XposedModule module, Context context, Handler handler) {
+        this.module = module;
+        this.context = context;
+        this.handler = handler;
+        inbox = new Messenger(new Handler(handler.getLooper(), this::received));
+        gone = () -> handler.post(this::reset);
+        try {
+            register(new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    try {
+                        greet(intent.getParcelableExtra("client"));
+                    } catch (Throwable t) {
+                        module.log(Log.ERROR, TAG, "casting not available", t);
+                    }
+                }
+            }, new IntentFilter(Cast.ACTION_SERVER), "android.permission.STATUS_BAR_SERVICE");
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "casting not available", t);
+        }
+    }
+
+    private void register(BroadcastReceiver receiver, IntentFilter filter, String permission) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            context.registerReceiver(receiver, filter, permission, handler, Context.RECEIVER_EXPORTED);
+        } else {
+            context.registerReceiver(receiver, filter, permission, handler);
+        }
+    }
+
+    private void greet(Messenger from) throws RemoteException {
+        if (from == null) return;
+        if (client == null || !client.getBinder().equals(from.getBinder())) {
+            reset();
+            from.getBinder().linkToDeath(gone, 0);
+            client = from;
+        }
+        Message hello = Message.obtain(null, HELLO);
+        hello.replyTo = inbox;
+        client.send(hello);
+    }
+
+    // System UI restarted or crashed: nothing of the cast may stay behind.
+    private void reset() {
+        client = null;
+        hide();
+        stopScan();
+        drop();
+    }
+
+    private boolean received(Message m) {
+        try {
+            Bundle data = m.getData();
+            switch (m.what) {
+                case SCAN:
+                    if (m.arg1 == 1) scan();
+                    else stopScan();
+                    break;
+                case CONNECT:
+                    connect(data.getString("address"));
+                    break;
+                case DROP:
+                    drop();
+                    break;
+                case SHOW:
+                    data.setClassLoader(Surface.class.getClassLoader());
+                    show(data.getParcelable("surface"), m.arg1, m.arg2);
+                    break;
+                case HIDE:
+                    hide();
+                    break;
+                default:
+                    break;
+            }
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "cast request " + m.what + " failed", t);
+            failed("Something went wrong: " + t.getClass().getSimpleName());
+        }
+        return true;
+    }
+
+    private void tell(int what, Bundle data) {
+        if (client == null) return;
+        Message m = Message.obtain(null, what);
+        m.setData(data);
+        try {
+            client.send(m);
+        } catch (RemoteException e) {
+            reset();
+        }
+    }
+
+    private void failed(String why) {
+        drop();
+        Bundle data = new Bundle();
+        data.putString("why", why);
+        tell(FAILED, data);
+    }
+
+    private void show(Surface surface, int width, int height) {
+        hide();
+        if (surface == null) return;
+        display = context.getSystemService(DisplayManager.class).createVirtualDisplay(Cast.DISPLAY, width, height,
+                DENSITY, surface, DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR);
+        if (display == null) failed("Android didn't allow copying the screen");
+    }
+
+    private void hide() {
+        if (display != null) display.release();
+        display = null;
+    }
+
+    private boolean ready() {
+        WifiManager w = context.getSystemService(WifiManager.class);
+        if (w == null || !w.isWifiEnabled()) return false;
+        if (channel != null) return true;
+        wifi = context.getSystemService(WifiP2pManager.class);
+        if (wifi == null) return false;
+        channel = wifi.initialize(context, handler.getLooper(), () -> channel = null);
+        if (channel == null) return false;
+        WifiP2pWfdInfo us = new WifiP2pWfdInfo();
+        us.setEnabled(true);
+        us.setDeviceType(WifiP2pWfdInfo.DEVICE_TYPE_WFD_SOURCE);
+        us.setSessionAvailable(true);
+        us.setControlPort(CastSession.PORT);
+        us.setMaxThroughput(THROUGHPUT_MBPS);
+        wifi.setWfdInfo(channel, us, result("announce"));
+        if (changes == null) {
+            changes = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context c, Intent intent) {
+                    try {
+                        changed(intent);
+                    } catch (Throwable t) {
+                        module.log(Log.ERROR, TAG, "Wi-Fi Direct change missed", t);
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
+            filter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
+            register(changes, filter, null);
+        }
+        return true;
+    }
+
+    private WifiP2pManager.ActionListener result(String what) {
+        return new WifiP2pManager.ActionListener() {
+            @Override
+            public void onSuccess() {
+            }
+
+            @Override
+            public void onFailure(int reason) {
+                module.log(Log.WARN, TAG, "Wi-Fi Direct " + what + " failed, reason " + reason);
+                if (what.equals("join") && target != null) failed("Wi-Fi couldn't reach the display (" + reason + ")");
+            }
+        };
+    }
+
+    private void scan() {
+        handler.removeCallbacks(scan);
+        handler.postDelayed(scan, SCAN_EVERY_MS);
+        if (!ready()) {
+            nearby(false, Collections.emptyList());
+            return;
+        }
+        if (target != null) return;
+        wifi.discoverPeers(channel, result("search"));
+        peers();
+    }
+
+    private void stopScan() {
+        handler.removeCallbacks(scan);
+        if (channel != null && target == null) {
+            wifi.stopPeerDiscovery(channel, null);
+            forget();
+        }
+    }
+
+    private void forget() {
+        if (changes != null) context.unregisterReceiver(changes);
+        changes = null;
+        if (channel != null) channel.close();
+        channel = null;
+    }
+
+    private void peers() {
+        wifi.requestPeers(channel, list -> {
+            List<WifiP2pDevice> found = new ArrayList<>();
+            for (WifiP2pDevice d : list.getDeviceList()) {
+                WifiP2pWfdInfo info = d.getWfdInfo();
+                if (info != null && info.isEnabled() && (info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_PRIMARY_SINK
+                        || info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_SOURCE_OR_PRIMARY_SINK)) found.add(d);
+            }
+            nearby(true, found);
+        });
+    }
+
+    private void nearby(boolean on, List<WifiP2pDevice> found) {
+        Bundle data = new Bundle();
+        ArrayList<String> names = new ArrayList<>();
+        ArrayList<String> addresses = new ArrayList<>();
+        for (WifiP2pDevice d : found) {
+            names.add(d.deviceName == null || d.deviceName.isEmpty() ? "Unnamed display" : d.deviceName);
+            addresses.add(d.deviceAddress);
+        }
+        data.putBoolean("wifi", on);
+        data.putStringArrayList("names", names);
+        data.putStringArrayList("addresses", addresses);
+        tell(NEARBY, data);
+    }
+
+    private void connect(String address) {
+        if (!ready() || address == null) {
+            failed("Wi-Fi is off");
+            return;
+        }
+        drop();
+        if (!ready()) return;
+        target = address;
+        WifiP2pConfig config = new WifiP2pConfig();
+        config.deviceAddress = address;
+        config.wps.setup = WpsInfo.PBC;
+        // Lets the phone stay on its own Wi-Fi network as well.
+        config.groupOwnerIntent = WifiP2pConfig.GROUP_OWNER_INTENT_MIN;
+        handler.postDelayed(timeout, JOIN_MS);
+        wifi.connect(channel, config, result("join"));
+    }
+
+    private void changed(Intent intent) {
+        if (channel == null) return;
+        if (WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION.equals(intent.getAction())) {
+            if (target == null) peers();
+            return;
+        }
+        NetworkInfo network = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
+        if (target == null || network == null) return;
+        if (network.isConnected()) {
+            wifi.requestGroupInfo(channel, this::joined);
+        } else if (linked && !network.isConnectedOrConnecting()) {
+            failed("The connection was lost");
+        }
+    }
+
+    private void joined(WifiP2pGroup group) {
+        if (group == null || target == null || linked || !contains(group)) return;
+        try {
+            InetAddress ours = null;
+            for (InetAddress a : Collections.list(NetworkInterface.getByName(group.getInterface()).getInetAddresses())) {
+                if (a instanceof Inet4Address) ours = a;
+            }
+            if (ours == null) {
+                failed("The display gave no network address");
+                return;
+            }
+            handler.removeCallbacks(timeout);
+            linked = true;
+            miracast(MIRACAST_SOURCE);
+            Bundle data = new Bundle();
+            data.putByteArray("address", ours.getAddress());
+            tell(LINKED, data);
+        } catch (Exception e) {
+            failed("The display gave no network address");
+        }
+    }
+
+    private boolean contains(WifiP2pGroup group) {
+        if (group.getOwner() != null && target.equalsIgnoreCase(group.getOwner().deviceAddress)) return true;
+        for (WifiP2pDevice d : group.getClientList()) {
+            if (target.equalsIgnoreCase(d.deviceAddress)) return true;
+        }
+        return false;
+    }
+
+    // Tells the Wi-Fi chip to favour the picture over scans for other networks.
+    private void miracast(int mode) {
+        try {
+            WifiP2pManager.class.getMethod("setMiracastMode", int.class).invoke(wifi, mode);
+        } catch (Throwable t) {
+            module.log(Log.WARN, TAG, "no Miracast mode for Wi-Fi", t);
+        }
+    }
+
+    private void drop() {
+        handler.removeCallbacks(timeout);
+        if (target == null) return;
+        target = null;
+        if (channel != null) {
+            if (linked) {
+                miracast(MIRACAST_OFF);
+                wifi.removeGroup(channel, result("leave"));
+            } else {
+                wifi.cancelConnect(channel, result("cancel"));
+            }
+        }
+        linked = false;
+    }
+}

@@ -180,6 +180,7 @@ public class HdmiAspect extends XposedModule {
             main = new Handler(Looper.getMainLooper());
             tvMode = new TvMode(this, context, main);
             tvMode.connected(already != null);
+            if ("com.android.systemui".equals(Application.getProcessName())) new Cast(this, context, main);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
@@ -330,7 +331,7 @@ public class HdmiAspect extends XposedModule {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
             int type = (int) getType.invoke(d);
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && isTv(type)) {
+            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (isTv(type) || isOwnCast(d))) {
                 Display.Mode mode = d.getMode();
                 if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
                 return d;
@@ -341,6 +342,12 @@ public class HdmiAspect extends XposedModule {
 
     private static boolean isTv(int displayType) {
         return displayType == TYPE_EXTERNAL || displayType == TYPE_WIFI;
+    }
+
+    // Any app can give a display this name; only system_server's own one counts.
+    private static boolean isOwnCast(Display d) throws Exception {
+        return Cast.DISPLAY.equals(d.getName())
+                && "android".equals(Display.class.getMethod("getOwnerPackageName").invoke(d));
     }
 
     private static String describe(Display d) throws Exception {

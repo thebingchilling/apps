@@ -5,6 +5,20 @@
     <application
         android:description="@android:string/unknownName"
         android:label="HDMI 16:9"
-        tools:ignore="MissingApplicationIcon" />
+        tools:ignore="MissingApplicationIcon">
+
+        <!-- Quick Settings doesn't offer a tile without an icon; the tile draws its own over this one. -->
+        <service
+            android:name=".CastTile"
+            android:exported="true"
+            android:icon="@android:drawable/ic_menu_slideshow"
+            android:label="Cast to TV"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+    </application>
 
 </manifest>
