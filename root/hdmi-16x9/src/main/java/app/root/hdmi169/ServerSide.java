@@ -18,6 +18,7 @@ import android.provider.Settings;
 import android.util.Log;
 import android.view.Display;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 
 import io.github.libxposed.api.XposedInterface.ExceptionMode;
@@ -27,6 +28,7 @@ final class ServerSide {
     static final String ACTION = "app.root.hdmi169.BLACK_SCREEN";
     static final String SETTING_ARMED = "app_root_hdmi169_armed";
     private static final String TAG = "HdmiAspect";
+    private static final int DEFAULT_GROUP = 0;
     private static final int REASON_DEVICE_ADMIN = 1;
     private static final int REASON_LID_SWITCH = 3;
     private static final int REASON_POWER_BUTTON = 4;
@@ -39,15 +41,17 @@ final class ServerSide {
     // PowerManager.GO_TO_SLEEP_FLAG_NO_DOZE: skips dozePowerGroupLocked, so a fallback is never held back.
     static final int FLAG_NO_DOZE = 1;
     private static final int WAKEFULNESS_AWAKE = 1;
+    private static final int SHORT_TIMEOUT_MS = 10_000;
 
     private static final String SETTING_STATUS = "app_root_hdmi169_status";
     private final XposedModule module;
     private volatile int tv = Display.INVALID_DISPLAY;
     private volatile boolean armed;
     private Context context;
-    private Handler handler;
+    private volatile Handler handler;
     private DisplayManager displays;
     private long lastHeld;
+    private boolean shortensTimeout;
 
     ServerSide(XposedModule module) {
         this.module = module;
@@ -75,7 +79,7 @@ final class ServerSide {
         HandlerThread thread = new HandlerThread("hdmi169");
         thread.start();
         handler = new Handler(thread.getLooper());
-        note(Log.INFO, "system_server side started");
+        note(Log.INFO, "system_server side started, short timeout=" + shortensTimeout);
         handler.post(() -> {
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -103,6 +107,12 @@ final class ServerSide {
             readArmed();
             rescan();
         });
+    }
+
+    // A screen-off or notification needs the answer now, not once the module's thread gets to it.
+    private void startNow(Object service) throws Exception {
+        if (handler != null) return;
+        start(service);
         readArmed();
         rescan();
     }
@@ -163,17 +173,20 @@ final class ServerSide {
     private void hookDoze(ClassLoader loader) throws Exception {
         Class<?> pms = loader.loadClass("com.android.server.power.PowerManagerService");
         Class<?> group = loader.loadClass("com.android.server.power.PowerGroup");
+        Field groupId = groupIdField(group);
         for (Method m : pms.getDeclaredMethods()) {
             Class<?>[] p = m.getParameterTypes();
             if (!m.getName().equals("dozePowerGroupLocked") || m.getReturnType() != boolean.class
                     || p.length < 3 || p[0] != group || p[2] != int.class) continue;
             module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                start(chain.getThisObject());
+                startNow(chain.getThisObject());
                 int reason = (int) chain.getArg(2);
                 if (tv == Display.INVALID_DISPLAY) return chain.proceed();
                 Object powerGroup = chain.getArg(0);
                 boolean awake = HdmiAspect.findField(powerGroup.getClass(), "mWakefulness").getInt(powerGroup) == WAKEFULNESS_AWAKE;
                 if (armed && awake && holdsBack(reason)) {
+                    // A TV showing a desktop has a group of its own; it stays on and isn't the phone's screen.
+                    if (groupId != null && groupId.getInt(powerGroup) != DEFAULT_GROUP) return false;
                     tell(reason == REASON_POWER_BUTTON ? "power" : "reason " + reason);
                     note(Log.INFO, "screen off held back, reason " + reason);
                     return false;
@@ -181,9 +194,38 @@ final class ServerSide {
                 if (awake) note(Log.INFO, "TV connected, screen off let through, reason " + reason + " armed=" + armed);
                 return chain.proceed();
             });
+            try {
+                hookTimeout(pms);
+            } catch (Throwable t) {
+                module.log(Log.WARN, TAG, "no timeout hook; the black screen waits for your own timeout", t);
+            }
             return;
         }
         module.log(Log.WARN, TAG, "no doze hook; power button and timeout lock as usual");
+    }
+
+    private Field groupIdField(Class<?> group) {
+        try {
+            return HdmiAspect.findField(group, "mGroupId");
+        } catch (NoSuchFieldException e) {
+            module.log(Log.WARN, TAG, "no power group id; a TV desktop is treated as the phone's screen");
+            return null;
+        }
+    }
+
+    // Only with the doze hook in place: without it a short timeout would lock the phone for real.
+    private void hookTimeout(Class<?> pms) throws Exception {
+        Field booted = HdmiAspect.findField(pms, "mBootCompleted");
+        for (Method m : pms.getDeclaredMethods()) {
+            if (!m.getName().equals("getScreenOffTimeoutLocked") || m.getReturnType() != long.class) continue;
+            module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
+                long timeout = (long) chain.proceed();
+                if (handler == null && booted.getBoolean(chain.getThisObject())) start(chain.getThisObject());
+                return armed && tv != Display.INVALID_DISPLAY ? Math.min(timeout, SHORT_TIMEOUT_MS) : timeout;
+            });
+            shortensTimeout = true;
+        }
+        if (!shortensTimeout) throw new NoSuchMethodException("getScreenOffTimeoutLocked");
     }
 
     private void tell(String why) {
@@ -255,7 +297,7 @@ final class ServerSide {
                 if (!m.getName().equals("disableNotificationEffects") || m.getReturnType() != String.class
                         || p.length == 0 || p[0] != record) continue;
                 module.hook(m).setExceptionMode(ExceptionMode.PROTECTIVE).intercept(chain -> {
-                    start(chain.getThisObject());
+                    startNow(chain.getThisObject());
                     Object r = chain.getArg(0);
                     if (tv != Display.INVALID_DISPLAY && r != null && !mayRing(r)) return "TV connected (hdmi-16x9)";
                     return chain.proceed();

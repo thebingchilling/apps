@@ -21,6 +21,7 @@ import android.view.Display;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -28,15 +29,19 @@ public class HdmiAspect extends XposedModule {
     private static final String TAG = "HdmiAspect";
     private static final String SETTING_RESTORE = "app_root_hdmi169_restore";
     private static final int TYPE_EXTERNAL = 2;
+    private static final int ACTIVITY_TYPE_HOME = 2;
     private static final String RESET = "reset";
     private static final long BOOT_GRACE_MS = 60_000;
     private static final long UNPLUG_MS = 1_500;
+    private static final long[] DESKTOP_CHECKS_MS = {1_500, 4_000, 8_000};
 
     private HookHandle startHook;
     private DisplayManager displays;
     private Handler main;
     private int tv = Display.INVALID_DISPLAY;
     private boolean plugged;
+    private boolean desktop;
+    private Runnable desktopCheck;
     private long startedAt;
     private TvMode tvMode;
 
@@ -115,6 +120,7 @@ public class HdmiAspect extends XposedModule {
             if (already != null) tv = already.getDisplayId();
             main = new Handler(Looper.getMainLooper());
             tvMode = new TvMode(this, context, main);
+            desktopCheck = () -> checkDesktop(context);
             tvMode.connected(already != null);
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
@@ -160,7 +166,10 @@ public class HdmiAspect extends XposedModule {
     // Only removing the TV's display counts as unplugging: popup view briefly changes what it reports.
     private void found(Context context) {
         try {
-            if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) return;
+            if (tv != Display.INVALID_DISPLAY && displays.getDisplay(tv) != null) {
+                scheduleDesktopChecks();
+                return;
+            }
             Display d = externalDisplay(displays);
             if (d == null) {
                 if (tv != Display.INVALID_DISPLAY) main.postDelayed(() -> lost(context), UNPLUG_MS);
@@ -168,10 +177,13 @@ public class HdmiAspect extends XposedModule {
             }
             boolean fresh = tv == Display.INVALID_DISPLAY;
             tv = d.getDisplayId();
+            scheduleDesktopChecks();
             if (!fresh) return;
             tvMode.note(Log.INFO, Wireless.describe(d), null);
             tvMode.connected(true);
             plugged = SystemClock.uptimeMillis() - startedAt > BOOT_GRACE_MS;
+            // The first check decides then, so the phone doesn't change shape twice when a desktop opens.
+            if (Wireless.canHostTasks(d)) return;
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
@@ -188,11 +200,43 @@ public class HdmiAspect extends XposedModule {
             }
             tv = Display.INVALID_DISPLAY;
             plugged = false;
+            desktop = false;
+            main.removeCallbacks(desktopCheck);
             tvMode.unplugged();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not read displays", t);
         }
         update(context);
+    }
+
+    private void scheduleDesktopChecks() {
+        main.removeCallbacks(desktopCheck);
+        for (long delay : DESKTOP_CHECKS_MS) main.postDelayed(desktopCheck, delay);
+    }
+
+    private void checkDesktop(Context context) {
+        if (!plugged || displays.getDisplay(tv) == null) return;
+        boolean now = showsDesktop();
+        if (now != desktop) tvMode.note(Log.INFO, now ? "TV shows a desktop, 16:9 off" : "TV mirrors the phone", null);
+        desktop = now;
+        update(context);
+    }
+
+    // A TV that mirrors has no home screen of its own. Whether it could host one isn't enough:
+    // that can stay true while the phone is mirrored.
+    private boolean showsDesktop() {
+        try {
+            Object tasks = Class.forName("android.app.ActivityTaskManager").getMethod("getService").invoke(null);
+            List<?> onTv = (List<?>) Class.forName("android.app.IActivityTaskManager")
+                    .getMethod("getAllRootTaskInfosOnDisplay", int.class).invoke(tasks, tv);
+            for (Object task : onTv) {
+                if (task.getClass().getField("topActivity").get(task) != null
+                        && task.getClass().getField("topActivityType").getInt(task) == ACTIVITY_TYPE_HOME) return true;
+            }
+        } catch (Throwable t) {
+            log(Log.WARN, TAG, "could not tell mirroring from a desktop; treated as mirroring", t);
+        }
+        return false;
     }
 
     private void update(Context context) {
@@ -209,7 +253,7 @@ public class HdmiAspect extends XposedModule {
                 Settings.Global.putString(settings, SETTING_RESTORE, null);
                 return;
             }
-            boolean want = plugged;
+            boolean want = plugged && !desktop;
             Object sem = samsungWindowManager();
             boolean wide = isSixteenByNine(base) && !isSixteenByNine(initial);
 

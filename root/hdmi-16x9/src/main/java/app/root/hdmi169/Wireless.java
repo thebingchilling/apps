@@ -120,17 +120,19 @@ final class Wireless {
         if (hooked != 2) throw new NoSuchMethodException("display settings methods found: " + hooked);
     }
 
+    static boolean canHostTasks(Display d) {
+        try {
+            return (boolean) Display.class.getMethod("canHostTasks").invoke(d);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     static String describe(Display d) {
         try {
             String id = (String) Display.class.getMethod("getUniqueId").invoke(d);
-            String desktop;
-            try {
-                desktop = String.valueOf(Display.class.getMethod("canHostTasks").invoke(d));
-            } catch (NoSuchMethodException e) {
-                desktop = "unknown";
-            }
             return "display type " + Display.class.getMethod("getType").invoke(d) + " wireless="
-                    + (id != null && id.startsWith(ID_PREFIX)) + " desktop=" + desktop
+                    + (id != null && id.startsWith(ID_PREFIX)) + " desktop=" + canHostTasks(d)
                     + " flags=0x" + Integer.toHexString(d.getFlags());
         } catch (Throwable t) {
             return "display details unavailable: " + t;

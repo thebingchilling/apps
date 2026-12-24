@@ -35,7 +35,6 @@ final class TvMode {
     private static final String SHOW_NOTIFICATIONS = "smart_view_show_notification_on";
     private static final String UNSET = "unset";
     private static final String SETTING_TIMEOUT = "app_root_hdmi169_timeout";
-    private static final int SHORT_TIMEOUT_MS = 10_000;
     private static final int TYPE_INTERNAL_PRESENTATION = 2407;
     private static final int TYPE_SECURE_SYSTEM_OVERLAY = 2015;
     private static final int PLAYER_STATE_STARTED = 2;
@@ -56,6 +55,7 @@ final class TvMode {
         this.main = main;
         this.settings = context.getContentResolver();
         this.samsung = hasInternalPresentation();
+        restoreTimeout();
         try {
             listen();
         } catch (Throwable t) {
@@ -179,6 +179,10 @@ final class TvMode {
     }
 
     private void calls() {
+        if (!connected) {
+            arm(false, "not connected");
+            return;
+        }
         try {
             boolean busy = busy();
             if (busy && black != null) hide();
@@ -195,6 +199,7 @@ final class TvMode {
     // Right after unlocking the lock screen can still count as showing, and nothing else fires later.
     private void recheck() {
         calls();
+        if (!connected) return;
         main.postDelayed(this::calls, 1_000);
         main.postDelayed(this::calls, 3_000);
     }
@@ -204,25 +209,17 @@ final class TvMode {
         armed = on;
         note(Log.INFO, (on ? "armed" : "disarmed") + " (" + why + ")", null);
         Settings.Global.putString(settings, ServerSide.SETTING_ARMED, on ? ServerSide.armedStamp(context) : null);
-        shortTimeout(on);
     }
 
-    // Only while armed: on the lock screen or in a call a short timeout would lock the phone for real.
-    private void shortTimeout(boolean on) {
+    // Versions up to 3.9 changed the user's own timeout setting and could leave it changed.
+    private void restoreTimeout() {
         try {
             String saved = Settings.Global.getString(settings, SETTING_TIMEOUT);
-            if (on) {
-                if (saved == null) {
-                    int current = Settings.System.getInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, 30_000);
-                    Settings.Global.putString(settings, SETTING_TIMEOUT, String.valueOf(current));
-                }
-                Settings.System.putInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, SHORT_TIMEOUT_MS);
-            } else if (saved != null) {
-                Settings.System.putInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, Integer.parseInt(saved));
-                Settings.Global.putString(settings, SETTING_TIMEOUT, null);
-            }
+            if (saved == null) return;
+            Settings.System.putInt(settings, Settings.System.SCREEN_OFF_TIMEOUT, Integer.parseInt(saved));
+            Settings.Global.putString(settings, SETTING_TIMEOUT, null);
         } catch (Throwable t) {
-            note(Log.ERROR, "could not change the screen timeout", t);
+            note(Log.ERROR, "could not restore the screen timeout", t);
         }
     }
 

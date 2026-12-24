@@ -57,11 +57,10 @@ copied.
   elsewhere everything locks as usual. The accessibility "Lock screen" action
   still locks.
 - **Short screen timeout.** While the black screen can stand in for locking
-  (connected, unlocked, no call), the screen timeout is 10 seconds, so the
-  phone goes black soon after you stop touching it. Your own timeout is saved
-  first and put back as soon as that ends (unplugging, a call, locking), at
-  shutdown, and at the next start. A timeout you change yourself in that time
-  is replaced by your earlier one.
+  (connected, unlocked, no call), the screen timeout is at most 10 seconds, so
+  the phone goes black soon after you stop touching it. Your own timeout
+  setting is never changed (up to 3.9 it was; a value left over is put back
+  once).
 - **Never locks while connected.** The screen-off that would lock the phone is
   held back and the black screen shows instead. Locks that are about security
   or hardware still work, and the black screen then goes away: lockdown mode,
@@ -107,11 +106,21 @@ copied.
 - **Losing the connection counts as unplugging**, once the display hasn't come
   back within 1.5 seconds: the size is restored, and the phone locks if the
   black screen was up.
-- **Nothing is remembered.** Android saves mirror or desktop for each display;
-  for wireless ones the module keeps that from being saved, so disabling it
-  leaves nothing behind.
+- **Desktop doesn't stick.** Android saves mirror or desktop for each display;
+  for wireless ones the module keeps that from being saved. Android may still
+  remember window layouts and how screens are arranged, as it does for HDMI.
 - If Android's code for any of this isn't found, wireless displays stay
   wireless: 16:9 and the black screen still work, desktop doesn't.
+
+## Desktop (DeX)
+
+- 16:9 is only for mirroring. While the TV shows a desktop of its own, the
+  phone keeps its normal shape; switching between mirroring and desktop while
+  connected switches 16:9 with it, within a few seconds.
+- The power button and the timeout only turn the phone's own screen black. The
+  desktop stays on, and an idle desktop doesn't black out a phone in use.
+- Where Android says the TV could show a desktop, 16:9 waits 1.5 seconds after
+  connecting to see whether one opens.
 
 ## What it changes
 
@@ -122,7 +131,6 @@ copied.
 | On Samsung, instead: the same size through `SemWindowManager.setForcedDisplaySizeDensity` (in its cutout mode when the phone has a cutout, at your own density), plus `DisplayManager.semFitToActiveDisplay(true)`; undone with `semFitToActiveDisplay(false)` and `clearForcedDisplaySizeDensity` (or your size from before) | Samsung window and display managers | This is what Smart View's "Full screen on connected device" does. With plain `wm size`, Android still reports the cutout inside the 16:9 picture, and apps that avoid it (Titanium, for example) leave a black bar on that side in landscape. If a Samsung call fails, it falls back to `wm size` |
 | A black window (Samsung type 2407, "internal presentation only", keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
 | Global setting `smart_view_show_notification_on` set to 0, your value kept in `app_root_hdmi169_notify` | Settings | Keeps notifications off the TV while connected |
-| Screen timeout (`screen_off_timeout`) set to 10 seconds, your value kept in `app_root_hdmi169_timeout` | Settings | Only while armed (below), so the black screen comes on quickly |
 | Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
@@ -132,13 +140,14 @@ Hooks:
 | --- | --- | --- |
 | `Instrumentation.callApplicationOnCreate` | SystemUI | Starts the module once SystemUI has a context; removed straight after |
 | `DisplayWindowSettings.setForcedSize`: while 16:9 is on, only the size from before is saved | system_server | So 16:9 is never saved and no restart can bring it back (see Never sticks) |
-| `PowerManagerService.dozePowerGroupLocked` | system_server | Where a power press, the screen timeout, and other screen-offs start turning the screen off. Every reason is held back except device admin, lid or cover, fold, HDMI-CEC standby and the system's own (force suspend, quiescent, display groups), so Samsung's own reasons count too. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Its own fallbacks skip the doze step so they're never held back. Android 12 doesn't have this method, so there everything locks as usual. The status setting notes every screen-off reason let through while connected. A phone set to skip the doze step goes another way and locks as usual |
+| `PowerManagerService.dozePowerGroupLocked` | system_server | Where a power press, the screen timeout, and other screen-offs start turning the screen off. Every reason is held back except device admin, lid or cover, fold, HDMI-CEC standby and the system's own (force suspend, quiescent, display groups), so Samsung's own reasons count too. While armed, that's held back and System UI is asked for the black screen; if that doesn't come up, or System UI doesn't answer at all (not listening, or restarting), the screen goes off after all. Its own fallbacks skip the doze step so they're never held back. Android 12 doesn't have this method, so there everything locks as usual. The status setting notes every screen-off reason let through while connected. A phone set to skip the doze step goes another way and locks as usual. A TV showing a desktop has a power group of its own; while armed it's just kept on |
+| `PowerManagerService.getScreenOffTimeoutLocked` | system_server | While armed, a timeout over 10 seconds counts as 10, so the black screen comes on quickly. Only hooked when the hook above is in place, so it can't lock the phone early |
 | `WifiDisplayAdapter.WifiDisplayDevice.getDisplayDeviceInfoLocked` | system_server | Reports a wireless display as a plugged-in one, with the flag that lets Android switch it between mirroring and desktop (Android 16 and later, when it does that for HDMI) |
 | `ExternalDisplayPolicy.handleExternalDisplayConnectedLocked` | system_server | Skipped for wireless displays only, so connecting gets no extra confirm step. Not there before Android 15 |
 | `DisplayWindowSettingsProvider.getOverrideSettings` and `updateOverrideSettings` | system_server | For wireless displays only: files their settings the way Android files a virtual display's, which it never saves. Only where the flag above exists |
 | `disableNotificationEffects` (`NotificationAttentionHelper`, or `NotificationManagerService` on Android 12 and 13) | system_server | Mutes notifications while connected, except calls and alarms |
 
-That's eight hooks, one of them removed straight after start. The
+That's nine hooks, one of them removed straight after start. The
 system_server side starts itself the first time one of its hooks runs (its own
 display listener and the armed setting), so it needs no start hook; calls and
 alarms are seen from System UI without one.
@@ -220,11 +229,14 @@ the phone.
   display in Android, so it isn't covered.
 - Android can switch plugged-in displays off when the phone is critically hot;
   that now goes for wireless ones too.
-- Samsung DeX, or a phone set to open its own desktop on HDMI, replaces
-  mirroring; the module only helps with mirroring.
+- The black screen needs a Samsung phone; on others the phone locks as usual.
+- A screensaver set to start while charging starts instead of the black screen.
+- If the module is switched off, or the phone dies, while connected, Smart
+  View's "show notifications" setting stays off until the module runs again or
+  you switch it back on in Smart View's settings.
 
 ## Tested on
 
 - Samsung, One UI 8.5 (Android 16), wired HDMI: 16:9 with Smart View's fit mode, and
   the power button showing the black screen instead of locking (3.5).
-- Wireless (3.9): not tested on a phone yet.
+- Wireless, and desktop on the TV (4.0): not tested on a phone yet.
