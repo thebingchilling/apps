@@ -39,19 +39,13 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     fun online() = wcs.values.filter { it.offline }.forEach { it.offline = false; it.failed = false; it.web.reload() }
     /** Android may end the process any time after this, so put sign-in cookies on disk now. */
     fun saveState() { wcs.values.map { it.partition }.toSet().plus("").forEach { jar(it).flush() } }
-    private fun remember(url: String) { val u = Uri.parse(url); if (u.host == "claude.ai" && Regex("^/(login|logout).*").matches(u.path.orEmpty())) shot.delete(); // never show a signed-out person's chats
-         if ("incognito" in url.lowercase()) return // leaves no trace, also not here
+    private fun remember(url: String) { val u = Uri.parse(url); if ("incognito" in url.lowercase()) return // leaves no trace, also not here
         if (u.host == "claude.ai" && u.path.orEmpty().length > 1 && !Regex("^/(login|logout|oauth|sso|magic|onboarding|verify|auth|api|new).*").matches(u.path!!)) prefs.edit().putString("page", url).putLong("pageAt", System.currentTimeMillis()).apply() else if (u.path == "/new" || u.path == "/" || u.path == "/logout") prefs.edit().remove("page").apply() }
     /** The slash matters: claude.ai.example.com is someone else. */
     private fun ours(u: String) = u == "https://claude.ai" || u.startsWith("https://claude.ai/")
     private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && ours(it.url) }
-    /** A picture of the last screen, shown while Claude starts. Kept in this app's private storage. */
-    val shot = java.io.File(app.filesDir, "shot.webp")
-    /** What a picture taken now would show, or null if this is no moment for one. Compare with next(). */
-    fun showing(): String? { val u = claude()?.url ?: return null; if ("incognito" in u.lowercase()) return null; val page = prefs.getString("page", null); return if (dialogs.any { it.isShowing } || keyboard() || wins.values.any { !it.main && it.shown }) null else if (u == page) page else if (page == null && Uri.parse(u).path.orEmpty() in setOf("", "/", "/new")) "home" else null }
     /** An open incognito chat exists nowhere else, so stopping would lose it. */
     fun fleeting() = wcs.values.any { it.partition.isEmpty() && "incognito" in it.url.lowercase() }
-    fun next() = page() ?: "home"
     /** Calls back once claude.ai has stopped filling in, so that nothing moves under the user's finger afterwards. */
     fun settled(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 8000; var before = ""; var since = 0L
         fun look() { val w = claude(); val now = android.os.SystemClock.uptimeMillis(); if (w == null || w.offline || now > end) return then(); w.web.evaluateJavascript(FILLED) { r -> val on = r != null && r.startsWith("\"1 "); if (!on) since = 0 else if (since == 0L) since = now
@@ -59,7 +53,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
             if (on && (r == before || now - since > 4000)) ui.postDelayed(then, 60) else { before = r.orEmpty(); ui.postDelayed(::look, 200) } } }
         look() }
     private fun page() = prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L }
-    /** On a full start, Claude opens a home page. Go to the page that was open last instead: it is the one in the picture. */
+    /** On a full start, Claude opens a home page. Go to the page that was open last instead. */
     private fun resume(url: String): String { if (restored || !Resume.isHome(url)) return url; restored = true; return Resume.at(url, page()) }
 
     private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; var named: Pair<String, String>? = null; var zoom = 1.0; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }

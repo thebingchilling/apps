@@ -19,8 +19,8 @@ If Claude starts using an Electron feature the stand-in lacks, its name is writt
 ## Closing and reopening
 Reopening within four hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background,
-because Android requires one for that. After setup there are no loading screens: a picture of the last screen, kept in the
-app's private storage, stands in until the live page can be used. It is deleted on sign-out and never taken of incognito chats.
+because Android requires one for that. Each full start shows a start screen
+with a Settings button until the page can be used.
 
 ## Storage and memory
 Setup leaves out what a phone does not use: the bundled pages only business setups open, V8 caches made for Electron, files
@@ -30,10 +30,11 @@ and frees its memory after 30 minutes unused if memory is getting short, and aft
 
 ## Phone options
 Updates of Claude (about 180 MB) are fetched on Wi-Fi only, at most daily, and used at the next start.
-Long-press the app icon for shared folders, restarting Claude, checking for updates and copying the log. New shared
+Settings on the start screen, or a long press on the app icon, has shared folders, restarting Claude, checking for updates and copying the log. New shared
 folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
 
 ## On a phone
+- The keyboard opens when the message box is tapped, not whenever a chat opens.
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
 - Claude keeps its own look and sizes; only scrollbars are hidden. The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.
 - Swiping scrolls the terminal. Phone keyboards have no Ctrl, Esc or Tab, so stopping a command there needs a keyboard app that does.

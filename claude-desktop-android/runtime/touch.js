@@ -21,6 +21,15 @@
   }, true);
   // Some keyboards send no key at all, only the edit.
   addEventListener('beforeinput', (e) => { if (!e.isTrusted || e.inputType !== 'insertParagraph' || last !== 'Unidentified') return; const t = box(e.target); if (t) line(e, t); }, true);
+  // Claude puts the cursor in the message box whenever a chat opens, which on a phone throws the keyboard up. So the box gets the
+  // cursor, but the keyboard waits for a tap on it. Search and name fields, opened on purpose, are left alone.
+  let tap = null; const quiet = new WeakSet();
+  const near = (e) => { const r = e.getBoundingClientRect(); return tap && !tap.button && tap.x > r.left - 12 && tap.x < r.right + 12 && tap.y > r.top - 12 && tap.y < r.bottom + 12; };
+  const typing = (t) => t instanceof HTMLElement && !t.closest('.xterm') && (t.isContentEditable || t.tagName === 'TEXTAREA');
+  addEventListener('pointerdown', (e) => { if (!e.isTrusted) return; tap = { x: e.clientX, y: e.clientY, button: !!e.target.closest?.('button,a,[role=button],[role=menuitem],[role=option]') };
+    const a = document.activeElement; if (quiet.has(a) && near(a)) { quiet.delete(a); a.removeAttribute('inputmode'); } }, true);
+  addEventListener('focusin', (e) => { const t = e.target; if (!typing(t)) return;
+    if (near(t)) { if (quiet.delete(t)) t.removeAttribute('inputmode'); } else if (!t.hasAttribute('inputmode')) { quiet.add(t); t.setAttribute('inputmode', 'none'); } tap = null; }, true);
   // Claude's terminal scrolls only by wheel, and a swipe there would drag the screen around it. So a swipe becomes wheel turns that
   // keep the text under the finger, and runs on a little after a flick. The terminal counts wheelDelta in steps of 120 for 50 pixels.
   let swipe = null, glide = 0;
