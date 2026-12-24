@@ -23,7 +23,7 @@ class MainActivity : Activity(), Engine.Ui {
     private var url: String? = null; private var files: ValueCallback<Array<Uri>>? = null; private var after: ((Boolean) -> Unit)? = null
     private val d get() = resources.displayMetrics.density
 
-    override fun onCreate(s: Bundle?) { super.onCreate(s); engine = Engine.get(this); url = link(intent)
+    override fun onCreate(s: Bundle?) { super.onCreate(s); engine = Engine.get(this); url = if (s == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) link(intent) else null // never replay an old link
         root = FrameLayout(this); val p = (28 * d).toInt()
         panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(p, p, p, p); setBackgroundColor(getColor(R.color.bg)); isClickable = true }
         fun text(size: Float, t: String) = TextView(this).apply { textSize = size; text = t; setTextColor(getColor(R.color.fg)); gravity = Gravity.CENTER; setPadding(0, p / 4, 0, p / 4) }
@@ -31,17 +31,20 @@ class MainActivity : Activity(), Engine.Ui {
         listOf(spin, status, detail, go).forEach { panel.addView(it, LinearLayout.LayoutParams(-2, -2)) }; root.addView(panel); setContentView(root)
         val old = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
         if (old) { status.text = "Update Android System WebView"; detail.text = "Version ${WebViewCompat.getCurrentWebViewPackage(this)?.versionName} is too old. Update it in the Play Store, then reopen this app."; go.visibility = View.GONE; return }
-        host.attach(this); branding(); if (linux.installed) begin() else { go.text = "Set up"; go.setOnClickListener { askFolders { begin() } } }
+        host.attach(this); branding(); if (linux.installed || engine.settingUp) begin() else { go.text = "Set up"; go.setOnClickListener { askFolders { begin() } } }
+        if (s == null) extras(intent)
+        runCatching { getSystemService(android.content.pm.ShortcutManager::class.java).dynamicShortcuts = listOf(android.content.pm.ShortcutInfo.Builder(this, "options").setShortLabel("Phone options").setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher)).setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN).putExtra("options", true)).build()) }
     }
     private fun link(i: Intent?) = i?.data?.takeIf { it.scheme == "claude" }?.toString()
-    override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { if (engine.link != null) engine.link!!.send(msg("openUrl", "url" to it)) else url = it }; i.getStringExtra("notify")?.let { engine.link?.send(msg("notify.click", "id" to it)) } }
-    private fun begin() { go.visibility = View.GONE; spin.visibility = View.VISIBLE; detail.text = ""; engine.launch(WebSettings.getDefaultUserAgent(this), url); url = null; engine.ui = this }
+    override fun onNewIntent(i: Intent) { super.onNewIntent(i); link(i)?.let { engine.openUrl(it) }; extras(i) }
+    private fun extras(i: Intent) { i.getStringExtra("notify")?.let { engine.link?.send(msg("notify.click", "id" to it)) }; if (i.getBooleanExtra("options", false)) more() }
+    private fun begin() { go.visibility = View.GONE; spin.visibility = View.VISIBLE; detail.text = ""; hint(); engine.launch(WebSettings.getDefaultUserAgent(this), url); url = null; engine.ui = this; if (engine.settingUp) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
     override fun step(s: String) { status.text = s }
-    override fun connected() { status.text = "Opening Claude" }
+    override fun connected() { status.text = "Opening Claude"; window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
     override fun ready() { if (panel.visibility == View.VISIBLE) panel.animate().alpha(0f).setDuration(150).withEndAction { panel.visibility = View.GONE; panel.alpha = 1f }; branding(); offerShortcut() }
     override fun stopped() { show("Claude is closed", ""); buttons("Open") }
-    override fun failed(s: String) { show("Something went wrong", s); buttons("Try again") }
+    override fun failed(s: String) { window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); show("Something went wrong", s); buttons("Try again") }
     private fun show(a: String, b: String) { panel.animate().cancel(); panel.alpha = 1f; panel.visibility = View.VISIBLE; spin.visibility = View.GONE; status.text = a; detail.text = b }
 
     // ---- Claude's own icon, read from the package this phone downloaded; this app does not ship a copy
@@ -51,8 +54,12 @@ class MainActivity : Activity(), Engine.Ui {
         // Launchers crop adaptive icons to the middle two thirds, so fill the edges with the icon's own colour.
         val full = android.graphics.Bitmap.createBitmap(432, 432, android.graphics.Bitmap.Config.ARGB_8888); android.graphics.Canvas(full).apply { drawColor(b.getPixel(b.width / 2, b.height / 25)); drawBitmap(b, null, android.graphics.Rect(66, 66, 366, 366), android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)) }
         sm.requestPinShortcut(android.content.pm.ShortcutInfo.Builder(this, "claude").setShortLabel("Claude").setIcon(android.graphics.drawable.Icon.createWithAdaptiveBitmap(full)).setIntent(Intent(this, MainActivity::class.java).setAction(Intent.ACTION_MAIN)).build(), null) }
-    private fun buttons(t: String) { go.visibility = View.VISIBLE; go.text = t; go.setOnClickListener { begin() }; go.setOnLongClickListener { more(); true }; detail.setOnClickListener { more() }; detail.append("\nTap here for shared folders, the log and the icon") }
-    private fun more() { AlertDialog.Builder(this).setItems(arrayOf("Shared phone folders", "Copy log", "Add Claude to the Home screen")) { _, i -> when (i) { 0 -> askFolders { }; 1 -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); else -> offerShortcut(true) } }.show() }
+    private fun buttons(t: String) { go.visibility = View.VISIBLE; go.text = t; go.setOnClickListener { begin() }; go.setOnLongClickListener { more(); true }; hint() }
+    private fun hint() { detail.setOnClickListener { more() }; detail.append((if (detail.text.isEmpty()) "" else "\n") + "Tap here for shared folders, the log and the icon") }
+    private fun more() { AlertDialog.Builder(this).setTitle("Phone options").setItems(arrayOf("Shared phone folders", "Restart Claude", "Copy log", "Add Claude to the Home screen")) { _, i -> when (i) {
+        0 -> { val was = linux.folders; askFolders { if (linux.folders != was && engine.link != null) AlertDialog.Builder(this).setMessage("Claude has to restart to use the new folders. Work in progress stops.").setPositiveButton("Restart now") { _, _ -> restart() }.setNegativeButton("Later", null).show() } }
+        1 -> restart(); 2 -> { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); Toast.makeText(this, "Log copied", Toast.LENGTH_SHORT).show() }; else -> offerShortcut(true) } }.show() }
+    private fun restart() { if (engine.link == null) return; show("Restarting Claude", ""); go.visibility = View.GONE; spin.visibility = View.VISIBLE; hint(); engine.restart() }
 
     private fun askFolders(then: () -> Unit) { ask(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE, Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (!ok) { linux.folders = emptySet(); then(); return@ask }
         val names = Environment.getExternalStorageDirectory().listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && it.name != "Android" }?.map { it.name }?.sorted().orEmpty().toTypedArray(); val on = linux.folders.toMutableSet()
@@ -63,9 +70,17 @@ class MainActivity : Activity(), Engine.Ui {
 
     fun chooseFiles(p: WebChromeClient.FileChooserParams, cb: ValueCallback<Array<Uri>>) { files?.onReceiveValue(null); files = cb; val i = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, p.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE); try { startActivityForResult(i, 8) } catch (e: ActivityNotFoundException) { files = null; cb.onReceiveValue(null) } }
     override fun onActivityResult(q: Int, r: Int, i: Intent?) { if (q != 8) return; val c = i?.clipData; files?.onReceiveValue(if (r != RESULT_OK) null else if (c != null) Array(c.itemCount) { c.getItemAt(it).uri } else i?.data?.let { arrayOf(it) }); files = null }
-    fun download(u: String, cd: String?, mime: String?) { val x = Uri.parse(u); if (x.scheme != "https") { Toast.makeText(this, "This kind of download is not supported yet", Toast.LENGTH_LONG).show(); return }
-        val n = URLUtil.guessFileName(u, cd, mime); val q = DownloadManager.Request(x).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, n); CookieManager.getInstance().getCookie(u)?.let { q.addRequestHeader("Cookie", it) }
+    fun download(u: String, cd: String?, mime: String?, ua: String?) { val x = Uri.parse(u); if (x.scheme != "https") { Toast.makeText(this, "This kind of download is not supported yet", Toast.LENGTH_LONG).show(); return }
+        val n = URLUtil.guessFileName(u, cd, mime); val q = DownloadManager.Request(x).setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED).setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, n); CookieManager.getInstance().getCookie(u)?.let { q.addRequestHeader("Cookie", it) }; if (ua != null) q.addRequestHeader("User-Agent", ua)
         ask(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (ok) { getSystemService(DownloadManager::class.java).enqueue(q); Toast.makeText(this, "Downloading $n", Toast.LENGTH_SHORT).show() } } }
+
+    // ---- files a page made itself (blob: links) arrive in pieces and end up in Downloads
+    private val parts = HashMap<String, File>()
+    fun saveBlob(m: JSONObject) { val u = m.getString("url"); if (m.has("err")) { parts.remove(u)?.delete(); Toast.makeText(this, "Download failed", Toast.LENGTH_LONG).show(); return }
+        try { if (m.getBoolean("first")) parts[u] = File.createTempFile("blob", null, cacheDir); val t = parts[u] ?: return; java.io.FileOutputStream(t, true).use { it.write(android.util.Base64.decode(m.getString("d"), android.util.Base64.DEFAULT)) }; if (!m.getBoolean("last")) return; parts.remove(u)
+            val mime = m.optString("mime").substringBefore(';'); val n = m.optString("name").replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "_").trim().trimStart('.').take(120).ifEmpty { "download" + (MimeTypeMap.getSingleton().getExtensionFromMimeType(mime)?.let { ".$it" } ?: "") }
+            ask(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)) { ok -> if (!ok) { t.delete(); return@ask }; kotlin.concurrent.thread { val r = runCatching { @Suppress("DEPRECATION") val d = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS).apply { mkdirs() }; var f = File(d, n); var k = 1; while (f.exists()) f = File(d, n.substringBeforeLast('.') + " (${k++})" + (if ('.' in n) "." + n.substringAfterLast('.') else "")); t.copyTo(f); android.media.MediaScannerConnection.scanFile(applicationContext, arrayOf(f.path), null, null); f.name }; t.delete(); runOnUiThread { Toast.makeText(applicationContext, r.fold({ "Saved to Downloads: $it" }, { "Could not save the file" }), Toast.LENGTH_LONG).show() } } }
+        } catch (e: java.io.IOException) { parts.remove(u)?.delete(); Toast.makeText(this, "Could not save the file", Toast.LENGTH_LONG).show() } }
 
     /** Browses the Linux environment, where projects and shared folders live. */
     fun pick(dir: Boolean, save: Boolean, start: String, name: String?, done: (String?) -> Unit) { var at = start.takeIf { it.startsWith("/root") && linux.real(it).isDirectory } ?: "/root"; var ended = false; val field = EditText(this).apply { setText(name); hint = "File name" }
@@ -78,7 +93,7 @@ class MainActivity : Activity(), Engine.Ui {
         show() }
 
     @Deprecated("Deprecated in Java") override fun onBackPressed() { if (panel.visibility == View.VISIBLE || !host.back()) moveTaskToBack(true) }
-    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); host.state() }
+    override fun onConfigurationChanged(c: android.content.res.Configuration) { super.onConfigurationChanged(c); host.configured() }
     override fun onStart() { super.onStart(); engine.shown(true) }
     override fun onStop() { super.onStop(); engine.shown(false) }
     override fun onDestroy() { if (engine.ui === this) engine.ui = null; host.detach(this); super.onDestroy() }

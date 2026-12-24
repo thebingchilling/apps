@@ -8,8 +8,17 @@ const glob = (p) => { if (p === '<all_urls>') return /^/; const m = /^(\*|[\w+.-
 class Cookies extends EventEmitter {
   constructor(s) { super(); this.s = s; }
   get(f = {}) { return host.call({ t: 'cookies.get', partition: this.s.partition, filter: f }).then((r) => r || []); }
-  set(c) { return host.call({ t: 'cookies.set', partition: this.s.partition, cookie: c }).then(() => { this.emit('changed', {}, c, 'explicit', false); }); }
-  remove(u, name) { return host.call({ t: 'cookies.remove', partition: this.s.partition, url: u, name }).then(() => {}); }
+  set(c) { return host.call({ t: 'cookies.set', partition: this.s.partition, cookie: c }).then(() => { if (this.known) return this.check(); this.emit('changed', {}, c, 'explicit', false); }); }
+  remove(u, name) { return host.call({ t: 'cookies.remove', partition: this.s.partition, url: u, name }).then(() => { if (this.known) return this.check(); }); }
+  // Android does not say when a page changes a cookie, and Claude relies on hearing it (sign-in, sign-out, switching
+  // organization). So compare after each page change. A cookie counts as gone only if two looks in a row miss it.
+  notice() { clearTimeout(this.t1); clearTimeout(this.t2); this.t1 = setTimeout(() => this.check(), 300); this.t2 = setTimeout(() => this.check(), 2500); this.t1.unref(); this.t2.unref(); }
+  async check() {
+    let l; try { l = await this.get({ url: 'https://claude.ai/' }); } catch { return; }
+    const now = new Map(l.map((c) => [`${c.name}|${c.domain}|${c.path}`, c])), old = this.known; if (!old) { this.known = now; this.gone = new Set(); return; }
+    for (const [k, c] of old) if (!now.has(k)) { if (this.gone.has(k)) { this.gone.delete(k); old.delete(k); this.emit('changed', {}, c, 'explicit', true); } else { this.gone.add(k); clearTimeout(this.t3); this.t3 = setTimeout(() => this.check(), 1500); this.t3.unref(); } }
+    for (const [k, c] of now) { this.gone.delete(k); const b = old.get(k); if (b?.value === c.value) continue; old.set(k, c); if (b) this.emit('changed', {}, b, 'overwrite', true); this.emit('changed', {}, c, 'explicit', false); }
+  }
   flushStore() { return Promise.resolve(); }
 }
 class WebRequest { h = {}; for(k) { return this.h[k]; } } for (const k of ['onBeforeRequest', 'onBeforeSendHeaders', 'onSendHeaders', 'onHeadersReceived', 'onResponseStarted', 'onBeforeRedirect', 'onCompleted', 'onErrorOccurred']) WebRequest.prototype[k] = function (f, l) { if (typeof f === 'function' || f === null) { l = f; f = { urls: ['<all_urls>'] }; } this.h[k] = l ? { l, re: (f.urls || ['<all_urls>']).map(glob), types: f.types } : undefined; };
@@ -31,7 +40,11 @@ class Session extends EventEmitter {
   getUserAgent() { return this.ua || Session.appUA?.() || ''; } setUserAgent(u) { this.ua = u; host.send({ t: 'ses.ua', partition: this.partition, ua: u }); }
   setPermissionRequestHandler(f) { this.pr = f; } setPermissionCheckHandler(f) { this.pc = f; } setDevicePermissionHandler() {} setDisplayMediaRequestHandler() {} setBluetoothPairingHandler() {} setUSBProtectedClassesHandler() {} setCertificateVerifyProc() {}
   isPersistent() { return this.partition === '' || this.partition.startsWith('persist:'); } getStoragePath() { return this.storagePath; }
-  clearCache() { host.send({ t: 'ses.clear', partition: this.partition, what: 'cache' }); return Promise.resolve(); } clearStorageData(o) { return host.call({ t: 'ses.clear', partition: this.partition, what: 'storage', options: o }).then(() => {}); } clearData(o) { return this.clearStorageData(o); } clearHostResolverCache() { return Promise.resolve(); } clearAuthCache() { return Promise.resolve(); } clearCodeCaches() { return Promise.resolve(); } getCacheSize() { return Promise.resolve(0); } flushStorageData() {} closeAllConnections() { return Promise.resolve(); } forceReloadProxyConfig() { return Promise.resolve(); } setProxy() { return Promise.resolve(); } resolveProxy() { return Promise.resolve('DIRECT'); } resolveHost(h) { return require('./net.js')(Session).resolveHost(h); } preconnect() {} enableNetworkEmulation() {} disableNetworkEmulation() {} setSSLConfig() {} setCodeCachePath() {} setDownloadPath(p) { this.dl = p; } allowNTLMCredentialsForDomains() {} createInterruptedDownload() {} getBlobData() { return Promise.resolve(Buffer.alloc(0)); } downloadURL(u) { host.send({ t: 'download', url: u }); } getSharedDictionaryInfo() { return Promise.resolve([]); } getSharedDictionaryUsageInfo() { return Promise.resolve([]); } clearSharedDictionaryCache() { return Promise.resolve(); }
+  clearCache() { host.send({ t: 'ses.clear', partition: this.partition, what: 'cache' }); return Promise.resolve(); } clearStorageData(o = {}) { return this.__clear(o.storages, o.origin ? [o.origin] : null); }
+  clearData(o = {}) { const n = { indexeddb: 'indexdb', filesystems: 'filesystem' }; return o.excludeOrigins?.length ? Promise.reject(new Error('excludeOrigins is not supported')) : this.__clear(o.dataTypes?.map((x) => n[x.toLowerCase()] || x.toLowerCase()), o.origins); }
+  // Only ever clear what was asked for: null means everything, a list means just that.
+  __clear(kinds, origins) { if ((kinds && !kinds.some((k) => ['cookies', 'localstorage', 'indexdb', 'filesystem', 'websql'].includes(k))) || (origins && !origins.length)) return Promise.resolve(); return host.call({ t: 'ses.clear', partition: this.partition, what: 'storage', kinds: kinds || null, origins: origins || null }).then(() => {}); }
+  clearHostResolverCache() { return Promise.resolve(); } clearAuthCache() { return Promise.resolve(); } clearCodeCaches() { return Promise.resolve(); } getCacheSize() { return Promise.resolve(0); } flushStorageData() {} closeAllConnections() { return Promise.resolve(); } forceReloadProxyConfig() { return Promise.resolve(); } setProxy() { return Promise.resolve(); } resolveProxy() { return Promise.resolve('DIRECT'); } resolveHost(h) { return require('./net.js')(Session).resolveHost(h); } preconnect() {} enableNetworkEmulation() {} disableNetworkEmulation() {} setSSLConfig() {} setCodeCachePath() {} setDownloadPath(p) { this.dl = p; } allowNTLMCredentialsForDomains() {} createInterruptedDownload() {} getBlobData() { return Promise.resolve(Buffer.alloc(0)); } downloadURL(u) { host.send({ t: 'download', url: u }); } getSharedDictionaryInfo() { return Promise.resolve([]); } getSharedDictionaryUsageInfo() { return Promise.resolve([]); } clearSharedDictionaryCache() { return Promise.resolve(); }
   isSpellCheckerEnabled() { return false; } setSpellCheckerEnabled() {} setSpellCheckerLanguages() {} getSpellCheckerLanguages() { return []; } listWordsInSpellCheckerDictionary() { return Promise.resolve([]); } addWordToSpellCheckerDictionary() { return true; } removeWordFromSpellCheckerDictionary() { return true; } setSpellCheckerDictionaryDownloadURL() {}
   getAllExtensions() { return []; } getExtension() { return null; } loadExtension() { return Promise.reject(new Error('extensions are not supported')); } removeExtension() {}
   async fetch(input, init = {}) {
@@ -60,9 +73,9 @@ class Session extends EventEmitter {
     const end = (x) => h.send({ t: 'fetch.end', rid: m.rid, ...x });
     try {
       const p = new URL(m.url).protocol.slice(0, -1), f = this.handlers.get(p), init = { method: m.method, headers: m.headers }; if (m.body && !/^(GET|HEAD)$/.test(m.method)) { init.body = Buffer.from(m.body, 'base64'); init.duplex = 'half'; }
-      const r = new Request(m.url, init); let x;
+      let r = new Request(m.url, init), x;
       const d = { id: ++Session.rid, url: m.url, method: m.method, resourceType: m.type || 'other', referrer: '', timestamp: Date.now(), webContentsId: wc?.id, webContents: wc, frame: wc?.mainFrame, uploadData: [] };
-      if (f || p === 'file') { const a = await run(this.webRequest, 'onBeforeRequest', d, true); if (a.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT'); if (a.redirectURL) return end({ redirect: a.redirectURL }); }
+      if (f || p === 'file') { const a = await run(this.webRequest, 'onBeforeRequest', d, true); if (a.cancel) throw new Error('net::ERR_BLOCKED_BY_CLIENT'); if (a.redirectURL) { const n = new URL(a.redirectURL).protocol.slice(0, -1); if (n !== p) throw new Error('net::ERR_UNSAFE_REDIRECT'); r = new Request(a.redirectURL, init); } }
       x = f ? await f(r) : p === 'file' ? await this.fetch(r) : await this.__network(r, 'include', m.type || 'other', wc);
       if (x.type === 'error') throw new Error('net::ERR_FAILED');
       h.send({ t: 'fetch.head', rid: m.rid, status: x.status, statusText: x.statusText, headers: [...x.headers].filter(([k]) => !/^(content-encoding|content-length|transfer-encoding)$/.test(k) || f) });

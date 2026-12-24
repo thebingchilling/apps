@@ -19,7 +19,10 @@ if [ -L next ]; then
   ln -sfn "$n" current; rm -f trying tries; mv next trying
 fi
 [ -L current ] || { echo "Claude Desktop is not installed"; exit 3; }
-cur=$(readlink current); rt="$cur/runtime"
+cur=$(readlink current)
+# Keep this version and the one before. Done here because Android usually ends us without a goodbye.
+for d in versions/*/; do d=${d%/}; [ -d "$d" ] && [ "$d" != "$cur" ] && [ "$d" != "$(readlink previous 2>/dev/null)" ] && rm -rf "$d"; done
+rt="$cur/runtime"
 CDA_ELECTRON=$(sed -n 's/^Electron\///p' "$rt" 2>/dev/null | head -1); CDA_CHROME=$(sed -n 's/^Chrome\///p' "$rt" 2>/dev/null | tail -1); export CDA_ELECTRON CDA_CHROME CDA_HEALTHY="$root/healthy" CDA_REPORT="$root/missing.txt"
 [ -n "$CDA_ELECTRON" ] || unset CDA_ELECTRON; [ -n "$CDA_CHROME" ] || unset CDA_CHROME
 /opt/node/bin/node /opt/cda/runtime/boot.js "$root/$cur/resources" "$@"; code=$?
@@ -27,5 +30,4 @@ if [ -L trying ]; then
   if [ -e healthy ]; then rm -f trying tries
   elif [ $code -ne 0 ] && [ -L previous ] && [ "$(readlink previous)" != "$cur" ]; then rm -f trying tries; touch "bad-${cur#versions/}"; ln -sfn "$(readlink previous)" current; echo "ROLLBACK ${cur#versions/}"; exit 75; fi
 fi
-if [ -e healthy ]; then for d in versions/*/; do d=${d%/}; [ "$d" = "$cur" ] || [ "$d" = "$(readlink previous 2>/dev/null)" ] || rm -rf "$d"; done; fi
 exit $code

@@ -10,6 +10,8 @@ android {
         targetSdk = 28
         ndk { abiFilters += listOf("arm64-v8a", "x86_64") }
     }
+    // A debuggable app runs slower and lets a computer with USB debugging read its data. This one needs neither.
+    buildTypes { getByName("debug") { isDebuggable = false } }
     packaging { jniLibs { useLegacyPackaging = true; keepDebugSymbols += "**/*.so" } }
     androidResources { noCompress += listOf("js", "sh") }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }

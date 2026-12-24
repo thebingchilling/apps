@@ -3,7 +3,7 @@
 const { EventEmitter } = require('node:events');
 const path = require('node:path'), fs = require('node:fs'), os = require('node:os'), cp = require('node:child_process');
 const { MessageChannel } = require('node:worker_threads');
-const crypto = require('node:crypto');
+const crypto = require('node:crypto'), vm = require('node:vm');
 const host = require('./host.js');
 const { Session, protocolSchemes } = require('./session.js');
 const { nativeImage } = require('./image.js');
@@ -107,13 +107,14 @@ module.exports = ({ appPath, pkg, resources }) => {
     }
     // host -> us
     __event(m) {
-      const f = this.mainFrame;
+      const f = this.mainFrame; if (m.hist) { this.history = m.hist; this.index = m.at; }
+      if (this.session.partition === '' && ['commit', 'inpage', 'finish', 'cookies'].includes(m.e)) this.session.cookies.notice();
       switch (m.e) {
         case 'start': this.#loading = true; this.emit('did-start-loading'); this.emit('did-start-navigation', ev({ url: m.url, isSameDocument: false, isMainFrame: true, frame: f }), m.url, false, true, f.processId, f.routingId); break;
-        case 'commit': { for (const p of this.#ports.values()) p.close(); this.#ports.clear(); this.#url = f.url = m.url; f.frames = [];
+        case 'commit': { for (const p of this.#ports.values()) p.close(); this.#ports.clear(); this.__dropEvals('the page went away'); this.#url = f.url = m.url; f.frames = [];
           if (m.go) this.index += m.go; else if (this.history[this.index]?.url !== m.url) { this.history.splice(++this.index); this.history.push({ url: m.url, title: '' }); }
           this.emit('did-navigate', ev(), m.url, m.status ?? 200, m.statusText ?? 'OK'); this.emit('did-frame-navigate', ev(), m.url, m.status ?? 200, '', true, f.processId, f.routingId); break; }
-        case 'inpage': this.#url = f.url = m.url; if (m.replace && this.index >= 0) this.history[this.index].url = m.url; else { this.history.splice(++this.index); this.history.push({ url: m.url, title: this.#title }); }
+        case 'inpage': this.#url = f.url = m.url; if (m.hist) { /* already exact */ } else if (m.replace && this.index >= 0) this.history[this.index].url = m.url; else { this.history.splice(++this.index); this.history.push({ url: m.url, title: this.#title }); }
           this.emit('did-start-navigation', ev({ url: m.url, isSameDocument: true, isMainFrame: true, frame: f }), m.url, true, true, f.processId, f.routingId); this.emit('did-navigate-in-page', ev(), m.url, true, f.processId, f.routingId); break;
         case 'dom': this.emit('dom-ready', ev()); break;
         case 'finish': this.#loading = false; this.emit('did-frame-finish-load', ev(), true, f.processId, f.routingId); this.emit('did-finish-load', ev()); this.emit('did-stop-loading', ev()); this.emit('ready'); break;
@@ -170,7 +171,17 @@ module.exports = ({ appPath, pkg, resources }) => {
     reload() { host.send({ t: 'wc.reload', wc: this.id }); } reloadIgnoringCache() { this.reload(); } stop() { host.send({ t: 'wc.stop', wc: this.id }); }
     canGoBack() { return this.navigationHistory.canGoBack(); } canGoForward() { return this.navigationHistory.canGoForward(); } goBack() { this.navigationHistory.goBack(); } goForward() { this.navigationHistory.goForward(); }
     send(c, ...a) { this.mainFrame.send(c, ...a); } postMessage(...a) { this.mainFrame.postMessage(...a); } sendToFrame(_f, c, ...a) { this.send(c, ...a); }
-    executeJavaScript(code) { return host.call({ t: 'wc.eval', wc: this.id, code: String(code) }).then((r) => codec.decode(r)); } executeJavaScriptInIsolatedWorld(_i, s) { return this.executeJavaScript(s.map((x) => x.code).join(';\n')); }
+    #evals = new Map(); #eval = 0;
+    // WebView returns only plain values. Expressions go through the page's helper, so promises are awaited and errors arrive.
+    executeJavaScript(code) {
+      if (this.#dead) return Promise.reject(new Error('Object has been destroyed')); const c = String(code).replace(/[;\s]+$/, ''); let expr = true; try { new vm.Script(`(()=>(\n${c}\n))`); } catch { expr = false; }
+      if (!expr) return host.call({ t: 'wc.eval', wc: this.id, code: String(code) }).then((r) => codec.decode(r));
+      const rid = ++this.#eval, done = new Promise((res, rej) => this.#evals.set(rid, { res, rej })); done.catch(noop);
+      return host.call({ t: 'wc.eval', wc: this.id, code: `(()=>{const f=()=>(\n${c}\n);return typeof __cdaEval==='function'?__cdaEval(${rid},f):f()})()` }).then((r) => { if (r === '$cda:wait') return done; this.#evals.delete(rid); return codec.decode(r); }, (e) => { this.#evals.delete(rid); throw e; });
+    }
+    __evalDone(m) { const p = this.#evals.get(m.rid); if (!p) return; this.#evals.delete(m.rid); m.err === undefined ? p.res(codec.decode(m.v)) : p.rej(new Error(m.err)); }
+    __dropEvals(why) { for (const p of this.#evals.values()) p.rej(new Error(`Script failed to execute: ${why}`)); this.#evals.clear(); }
+    executeJavaScriptInIsolatedWorld(_i, s) { return this.executeJavaScript(s.map((x) => x.code).join(';\n')); }
     insertCSS(css) { const key = crypto.randomUUID(); return host.call({ t: 'wc.css', wc: this.id, key, css }).then(() => key); } removeInsertedCSS(key) { return host.call({ t: 'wc.css', wc: this.id, key, css: null }).then(noop); }
     setWindowOpenHandler(f) { this.#open = f; }
     focus() { host.send({ t: 'wc.focus', wc: this.id }); } isFocused() { return focused?.webContents === this || focused?.__views().includes(this); }
@@ -187,7 +198,7 @@ module.exports = ({ appPath, pkg, resources }) => {
     #cmd(c) { host.send({ t: 'wc.edit', wc: this.id, cmd: c }); } sendInputEvent() {} setIgnoreMenuShortcuts() {} isCrashed() { return false; } forcefullyCrashRenderer() {} invalidate() {} setImageAnimationPolicy() {} setWebRTCIPHandlingPolicy() {} getWebRTCIPHandlingPolicy() { return 'default'; } setWebRTCUDPPortRange() {} setDevToolsWebContents() {} startDrag() {} beginFrameSubscription() {} endFrameSubscription() {} setFrameRate() {} getFrameRate() { return 60; } isOffscreen() { return false; } startPainting() {} stopPainting() {} isPainting() { return true; } isBeingCaptured() { return false; } takeHeapSnapshot() { return Promise.reject(new Error('unsupported')); } savePage() { return Promise.reject(new Error('unsupported')); } getLastWebPreferences() { return this.prefs; } addWorkSpace() {} removeWorkSpace() {} enableDeviceEmulation() {} disableDeviceEmulation() {}
     get opener() { return null; } get hostWebContents() { return null; } get devToolsWebContents() { return null; } get focusedFrame() { return this.isFocused() ? this.mainFrame : null; }
     close() { this.destroy(); }
-    destroy() { if (this.#dead) return; this.#dead = true; contents.delete(this.id); for (const p of this.#ports.values()) p.close(); host.send({ t: 'wc.destroy', wc: this.id }); this.emit('destroyed'); }
+    destroy() { if (this.#dead) return; this.#dead = true; contents.delete(this.id); this.__dropEvals('the page was closed'); for (const p of this.#ports.values()) p.close(); host.send({ t: 'wc.destroy', wc: this.id }); this.emit('destroyed'); }
   }
   WebContents.prototype.__methods = true;
   const webContents = { getAllWebContents: () => [...contents.values()], getFocusedWebContents: () => focused?.webContents ?? null, fromId: (i) => contents.get(i), fromFrame: (f) => f?.wc, fromDevToolsTargetId: () => undefined };
@@ -299,7 +310,7 @@ module.exports = ({ appPath, pkg, resources }) => {
   const clipboard = { readText: () => state.clip, writeText: (t) => { state.clip = String(t); host.send({ t: 'clip', text: state.clip }); }, write: (d) => clipboard.writeText(d.text ?? d.html ?? ''), read: () => '', readHTML: () => '', writeHTML: (t) => clipboard.writeText(t), readRTF: () => '', writeRTF: noop, readImage: () => nativeImage.createEmpty(), writeImage: noop, readBuffer: () => Buffer.alloc(0), writeBuffer: noop, readBookmark: () => ({ title: '', url: '' }), writeBookmark: noop, availableFormats: () => (state.clip ? ['text/plain'] : []), has: () => false, clear: () => clipboard.writeText(''), readFindText: () => '', writeFindText: noop };
   class Notification extends EventEmitter { constructor(o = {}) { super(); Object.assign(this, o); this.nid = crypto.randomUUID(); } static live = new Map(); static isSupported() { return true; } static handleActivation() {} static getHistory() { return Promise.resolve([]); } show() { Notification.live.set(this.nid, this); host.send({ t: 'notify', id: this.nid, title: this.title, body: this.body, silent: !!this.silent }); this.emit('show', ev()); } close() { Notification.live.delete(this.nid); host.send({ t: 'notify.close', id: this.nid }); this.emit('close', ev()); } }
   const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active', getSystemIdleTime: () => 0, isOnBatteryPower: () => state.battery, getCurrentThermalState: () => 'nominal' }); Object.defineProperty(powerMonitor, 'onBatteryPower', { get: () => state.battery });
-  let psb = 0; const blockers = new Set(); const powerSaveBlocker = { start: (type) => { blockers.add(++psb); host.send({ t: 'wake', on: true, type }); return psb; }, stop: (i) => { blockers.delete(i); if (!blockers.size) host.send({ t: 'wake', on: false }); return true; }, isStarted: (i) => blockers.has(i) };
+  let psb = 0; const blockers = new Map(); const powerSaveBlocker = { start: (type) => { blockers.set(++psb, type); host.send({ t: 'wake', on: true, type }); return psb; }, stop: (i) => { const type = blockers.get(i); if (!blockers.delete(i)) return false; if (![...blockers.values()].includes(type)) host.send({ t: 'wake', on: false, type }); return true; }, isStarted: (i) => blockers.has(i) };
   // The key comes from the host (Android Keystore); without one, encryption is reported unavailable.
   const key = process.env.CDA_KEY ? crypto.createHash('sha256').update(process.env.CDA_KEY).digest() : null; delete process.env.CDA_KEY;
   const safeStorage = { isEncryptionAvailable: () => !!key, getSelectedStorageBackend: () => (key ? 'gnome_libsecret' : 'basic_text'), setUsePlainTextEncryption: noop,
@@ -313,12 +324,13 @@ module.exports = ({ appPath, pkg, resources }) => {
 
   // ---- events from the host
   const wc = (m) => contents.get(m.wc);
-  host.on('wc.event', (m) => wc(m)?.__event(m)); host.on('ipc', (m) => wc(m)?.__ipc(m)); host.on('port', (m) => wc(m)?.__portMessage(m));
+  host.on('wc.event', (m) => wc(m)?.__event(m)); host.on('ipc', (m) => wc(m)?.__ipc(m)); host.on('port', (m) => wc(m)?.__portMessage(m)); host.on('eval', (m) => wc(m)?.__evalDone(m)); host.on('quit', () => { setTimeout(() => process.exit(0), 4000); app.quit(); }); // the app's own restart; never wait forever
+ 
   host.on('ask.navigate', (m) => host.send({ t: 'answer', rid: m.rid, ok: wc(m)?.__willNavigate(m.url) ?? false })); host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || ''));
   host.on('fetch', (m) => (wc(m)?.session ?? Session.defaultSession()).__serve(m, wc(m), host));
   host.on('win.resized', (m) => windows.get(m.win)?.__resize(m.bounds)); host.on('win.focused', (m) => windows.get(m.win)?.__focus(m.on)); host.on('win.close', (m) => windows.get(m.win)?.close());
   host.on('state', (m) => { const dark = nativeTheme.shouldUseDarkColors, bat = state.battery; Object.assign(state, m.state); if (dark !== nativeTheme.shouldUseDarkColors) nativeTheme.emit('updated'); if (bat !== state.battery) powerMonitor.emit(state.battery ? 'on-battery' : 'on-ac'); if (m.state.width) screen.emit('display-metrics-changed', ev(), display(), ['bounds', 'workArea']); });
-  host.on('openUrl', (m) => app.emit('second-instance', ev(), [process.argv[0], m.url], home, {})); host.on('lifecycle', (m) => { powerMonitor.emit(m.foreground ? 'resume' : 'suspend'); }); host.on('notify.click', (m) => Notification.live.get(m.id)?.emit('click', ev()));
+  host.on('openUrl', (m) => readyP.then(() => app.emit('second-instance', ev(), [process.argv[0], m.url], home, {}))); host.on('lifecycle', (m) => { powerMonitor.emit(m.foreground ? 'resume' : 'suspend'); }); host.on('notify.click', (m) => Notification.live.get(m.id)?.emit('click', ev()));
 
   const e = { app: strict('app', app), ipcMain, BrowserWindow, BaseWindow, View, WebContentsView, ImageView, BrowserView: WebContentsView, webContents, webFrameMain, session: Session.module, protocol: null, net: require('./net.js')(Session), Menu, MenuItem, Tray, dialog, shell, screen, nativeTheme, nativeImage, clipboard, Notification, powerMonitor, powerSaveBlocker, safeStorage, autoUpdater, crashReporter, systemPreferences, utilityProcess, MessageChannelMain, MessagePortMain,
     globalShortcut: { register: () => false, registerAll: noop, isRegistered: () => false, unregister: noop, unregisterAll: noop, setSuspended: noop, isSuspended: () => false },

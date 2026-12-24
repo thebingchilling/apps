@@ -21,6 +21,7 @@ os.networkInterfaces = () => { try { return nets(); } catch { return {}; } };
 Module.syncBuiltinESMExports();
 process.on('uncaughtException', (e) => console.error('[uncaught]', e)); process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 process.argv = [path.join(path.dirname(resources), 'claude-desktop'), ...process.argv.slice(3)];
+if (process.env.CDA_KEY_STDIN) { delete process.env.CDA_KEY_STDIN; process.env.CDA_KEY = fs.readFileSync(0, 'utf8').trim(); } // electron.js takes it out of the environment again
 const electron = require('./electron.js')({ appPath, pkg, resources });
 const load = Module._load;
 Module._load = function (id, parent, main) {

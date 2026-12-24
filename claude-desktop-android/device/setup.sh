@@ -9,7 +9,8 @@ apt_() { apt-get -q -o Dpkg::Use-Pty=0 -o Acquire::Retries=3 -o APT::Sandbox::Us
 base() {
   echo "STEP Installing git and system libraries"
   rm -f /usr/sbin/policy-rc.d; printf '#!/bin/sh\nexit 101\n' > /usr/sbin/policy-rc.d; chmod +x /usr/sbin/policy-rc.d
-  apt_ update; apt_ install -y --no-install-recommends ca-certificates curl git gnupg less openssh-client ripgrep xz-utils procps libpipewire-0.3-0t64 libstdc++6
+  dpkg --configure -a || true; apt_ update; apt_ install -y -f || true   # finish anything an interrupted setup left half done
+  apt_ install -y --no-install-recommends ca-certificates curl git gnupg less openssh-client ripgrep xz-utils procps libpipewire-0.3-0t64 libstdc++6; apt_ clean
   echo "STEP Installing Node $node_v"
   case $arch in arm64) n=arm64 sum=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31;; amd64) n=x64 sum=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17;; *) echo "unsupported: $arch"; exit 1;; esac
   curl -fsSL --retry 3 -o /tmp/node.tar.xz "https://nodejs.org/dist/v$node_v/node-v$node_v-linux-$n.tar.xz"

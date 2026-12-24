@@ -21,6 +21,7 @@ jobs:
       - run: sudo apt-get update -q && sudo apt-get install -y -q patchelf
       - run: tools/fetch-proot.sh
       - run: node test/unit.js
+      - run: bash test/start.sh
       - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug
       - uses: actions/upload-artifact@v7
         with: { name: desktop-compat-apk, path: claude-desktop-android/app/build/outputs/apk/debug/app-debug.apk, if-no-files-found: error }
