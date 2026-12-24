@@ -45,7 +45,7 @@ class Engine private constructor(private val app: Context) {
     fun logText() = synchronized(log) { log.joinToString("\n") }
 
     fun launch(ua: String, url: String?) {
-        if (running) { if (url != null) openUrl(url); return }; running = true; quitting = false; error = null; began = SystemClock.elapsedRealtime(); visible = true; settingUp = !linux.installed; keepAlive()
+        if (running) { if (url != null) openUrl(url); return }; running = true; resting = false; quitting = false; error = null; began = SystemClock.elapsedRealtime(); visible = true; settingUp = !linux.installed; keepAlive()
         thread(name = "runtime") {
             try {
                 linux.killAll() // leftovers of an earlier run would hold on to memory and files
@@ -71,7 +71,7 @@ class Engine private constructor(private val app: Context) {
             val code = p.waitFor(); l.close(); link = null; proc = null; main.post { isReady = false; working(false); host.clear() }
             if (rolled) again = true else if (!again && !quitting && code != 0) throw IllegalStateException("Claude Desktop stopped (code $code)")
         }
-        main.post { last = null; ui?.stopped() }
+        running = false; main.post { if (!running) { last = null; ui?.stopped() } }
     }
     private fun onHost(m: JSONObject) { when (m.optString("t")) {
         // Claude asks to keep the computer awake exactly while a Claude Code session is working.
@@ -85,7 +85,7 @@ class Engine private constructor(private val app: Context) {
     fun shown(on: Boolean) { visible = on; if (!on) host.saveState(); keepAlive(); host.visible(on); if (on && isReady) main.postDelayed({ checkForUpdate() }, 90_000) }
     private fun working(on: Boolean) { busy = on; keepAlive() }
     private fun hold(on: Boolean) { if (on) { if (wake == null) wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cda:task").apply { acquire(6 * 3600_000L) } } else { wake?.takeIf { it.isHeld }?.release(); wake = null } }
-    private fun keepAlive() { hold(busy || settingUp)
+    private fun keepAlive() { hold(busy || settingUp); planRest()
         // Claude treats "suspend" as the computer going to sleep, so never say it while work goes on.
         val on = visible || busy; if (on != awake && link != null) { awake = on; link?.send(msg("lifecycle", "foreground" to on)) }
         WorkService.title = if (settingUp) "Setting up Claude" else "Claude Code is working"; val want = (busy || settingUp) && !visible; if (want == WorkService.wanted) return; WorkService.wanted = want; if (want) runCatching { app.startForegroundService(Intent(app, WorkService::class.java)) }.onFailure { WorkService.wanted = false; line("could not stay in the background: $it") } else WorkService.live?.stopSelf() }
@@ -93,11 +93,16 @@ class Engine private constructor(private val app: Context) {
     /** Fetches a newer release for the next start. By itself at most daily, on Wi-Fi only (about 180 MB), and six hours after a failure. */
     fun checkForUpdate(asked: ((String) -> Unit)? = null) { val now = System.currentTimeMillis(); if (updating || link == null) { asked?.invoke("Already checking, or Claude is not running yet"); return }
         if (asked == null && (now - prefs.getLong("checked", 0) < 86_400_000L || now - prefs.getLong("tried", 0) < 6 * 3600_000L || app.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered)) return
-        if (app.filesDir.usableSpace < 1_500_000_000L) { line("update: skipped, less than 1.5 GB free"); asked?.invoke("An update needs 1.5 GB of free space"); return }
+        if (app.filesDir.usableSpace < 1_000_000_000L) { line("update: skipped, less than 1 GB free"); asked?.invoke("An update needs 1 GB of free space for a moment"); return }
         updating = true; prefs.edit().putLong("tried", now).apply(); var last = ""
         thread(name = "update") { val r = runCatching { linux.setup("update") { s -> if (s.startsWith("STEP ")) last = s.drop(5); line("update: ${s.removePrefix("STEP ")}") } }.getOrDefault(-1); if (r == 0) prefs.edit().putLong("checked", now).apply() else line("update: failed (code $r)"); main.post { updating = false; asked?.invoke(if (r != 0) "The update did not work. See Copy log." else if (last.endsWith("is ready")) "$last. It starts with the next restart." else last) } } }
+    /** Half an hour unused and nothing running: stop completely, so Claude takes no memory. Opening the app starts it again on the same page. */
+    var resting = false; val stopped get() = !running; private var restAt = 0L
+    private val rest = Runnable { if (!visible && !busy && !settingUp && !updating && link != null && SystemClock.elapsedRealtime() < restAt + 60_000) { line("resting: unused for a while"); resting = true; stop(false) } } // much later than planned means Android had us frozen; then the user may be coming back right now
+    private fun planRest() { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + REST; main.postDelayed(rest, REST) } }
+    private fun stop(startAgain: Boolean) { val p = proc ?: return; again = startAgain; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
     /** Starts Claude afresh, for example to use newly shared folders. */
-    fun restart() { val p = proc ?: return; again = true; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
+    fun restart() = stop(true)
 
     /** Random secret for Claude's saved sign-in, itself encrypted by a key that never leaves the Keystore. */
     private fun secret(): String {
@@ -109,7 +114,7 @@ class Engine private constructor(private val app: Context) {
         p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).apply(); return v
     }
 
-    companion object { private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
+    companion object { const val REST = 30 * 60_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
 }
 
 /** Exists only while Claude Code is working and the app is off screen. Android requires its notification. */

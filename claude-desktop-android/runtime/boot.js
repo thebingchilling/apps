@@ -35,3 +35,6 @@ require('./host.js').listen(process.env.CDA_SOCKET || path.join(electron.app.get
 const entry = path.join(appPath, pkg.main);
 process.nextTick(() => electron.app.__start());
 Module._load(entry, null, true);
+// Give back what starting up left behind, once things are quiet, and again whenever the app goes to the background.
+let gc; const settle = () => { try { if (!gc) { require('node:v8').setFlagsFromString('--expose-gc'); gc = require('node:vm').runInNewContext('gc'); } gc({ type: 'major', flavor: 'last-resort' }); } catch {} };
+setTimeout(settle, 12000).unref(); require('./host.js').on('lifecycle', (m) => { if (!m.foreground) setTimeout(settle, 1000).unref(); });

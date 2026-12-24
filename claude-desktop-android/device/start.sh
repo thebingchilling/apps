@@ -20,8 +20,9 @@ if [ -L next ]; then
 fi
 [ -L current ] || { echo "Claude Desktop is not installed"; exit 3; }
 cur=$(readlink current)
-# Keep this version and the one before. Done here because Android usually ends us without a goodbye.
-( prev=$(readlink previous 2>/dev/null); for d in versions/*/; do d=${d%/}; [ -d "$d" ] && [ "$d" != "$cur" ] && [ "$d" != "$prev" ] && nice -n 19 rm -rf "$d"; done ) & # does not hold up the start
+# Once a version has proven itself, the one before it goes. Done here because Android usually ends us without a goodbye.
+( [ -L trying ] && prev=$(readlink previous 2>/dev/null) || { prev=; rm -f previous; }; for d in versions/*/; do d=${d%/}; [ -d "$d" ] && [ "$d" != "$cur" ] && [ "$d" != "$prev" ] && nice -n 19 rm -rf "$d"; done ) & # does not hold up the start
+[ -e /opt/cda-slim-1 ] || /bin/bash /opt/cda/setup.sh slim < /dev/null   # once, for setups made before this existed
 rt="$cur/runtime"
 CDA_ELECTRON=$(sed -n 's/^Electron\///p' "$rt" 2>/dev/null | head -1); CDA_CHROME=$(sed -n 's/^Chrome\///p' "$rt" 2>/dev/null | tail -1); export CDA_ELECTRON CDA_CHROME CDA_HEALTHY="$root/healthy" CDA_REPORT="$root/missing.txt"
 [ -n "$CDA_ELECTRON" ] || unset CDA_ELECTRON; [ -n "$CDA_CHROME" ] || unset CDA_CHROME

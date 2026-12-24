@@ -40,7 +40,7 @@ class Linux(private val c: Context) {
 
     fun installBase(step: (String) -> Unit) {
         if (File(root, "etc/.base-ok").exists()) return
-        wipe(root); if (c.filesDir.usableSpace < 2_500_000_000L) throw java.io.IOException("Not enough free space. Setting up needs about 2.5 GB free."); val tmp = File(c.cacheDir, "base.tar.gz"); step("Downloading Ubuntu")
+        wipe(root); if (c.filesDir.usableSpace < 1_500_000_000L) throw java.io.IOException("Not enough free space. Setting up needs 1.5 GB free for a moment, and keeps far less."); val tmp = File(c.cacheDir, "base.tar.gz"); step("Downloading Ubuntu")
         val md = MessageDigest.getInstance("SHA-256"); val con = URL(url).openConnection().apply { connectTimeout = 20000; readTimeout = 30000 }; val total = con.contentLengthLong; var got = 0L; var shown = -1L
         con.getInputStream().use { i -> tmp.outputStream().use { o -> val b = ByteArray(1 shl 16); while (true) { val n = i.read(b); if (n < 0) break; md.update(b, 0, n); o.write(b, 0, n); got += n; if (total > 0 && got * 20 / total != shown) { shown = got * 20 / total; step("Downloading Ubuntu ${shown * 5}%") } } } }
         val sum = md.digest().joinToString("") { "%02x".format(it) }; if (sum != sha) { tmp.delete(); throw SecurityException("Ubuntu download did not match its checksum") }
@@ -52,7 +52,7 @@ class Linux(private val c: Context) {
         val a = mutableListOf("$lib/libproot.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.path, "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/proc/self/fd:/dev/fd", "-b", "${root.path}/tmp:/dev/shm", "-w", "/root/projects")
         for (f in listOf("stat", "loadavg", "uptime", "version", "vmstat")) if (runCatching { File("/proc/$f").readText() }.isFailure) a += listOf("-b", "${c.filesDir}/proc/$f:/proc/$f")
         val sd = Environment.getExternalStorageDirectory(); for (f in folders) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += listOf("-b", "${it.path}:/root/Phone/$f") }
-        a += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash", "TMPDIR=/tmp", "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ=${java.util.TimeZone.getDefault().id}") + env.map { "${it.key}=${it.value}" } + cmd
+        a += listOf("/usr/bin/env", "-i", "HOME=/root", "USER=root", "LANG=C.UTF-8", "TERM=xterm-256color", "SHELL=/bin/bash", "TMPDIR=/tmp", "MALLOC_ARENA_MAX=2", "MALLOC_TRIM_THRESHOLD_=131072", "PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ=${java.util.TimeZone.getDefault().id}") + env.map { "${it.key}=${it.value}" } + cmd
         return ProcessBuilder(a).redirectErrorStream(true).apply { environment().apply { clear(); put("LD_LIBRARY_PATH", lib); put("PROOT_LOADER", "$lib/libproot-loader.so"); put("PROOT_TMP_DIR", c.cacheDir.path); put("HOME", c.filesDir.path) } }.start()
     }
 
