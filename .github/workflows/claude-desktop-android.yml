@@ -35,6 +35,16 @@ jobs:
       - run: node test/unit.js
       - run: bash test/start.sh
       - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug
+      - name: Sign with the private key
+        env:
+          KEY: ${{ secrets.CLAUDE_DESKTOP_ANDROID_KEY }}
+        run: |
+          if [ -z "$KEY" ]; then echo "No private signing key yet: this build has the public one." >> "$GITHUB_STEP_SUMMARY"; exit 0; fi
+          base64 -d <<< "$KEY" > "$RUNNER_TEMP/release.p12"
+          tool=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1); apk=app/build/outputs/apk/debug/app-debug.apk
+          "$tool" sign --ks app/debug.keystore --ks-pass pass:android --ks-key-alias androiddebugkey --next-signer --ks "$RUNNER_TEMP/release.p12" --ks-pass pass:android --ks-key-alias release \
+            --lineage app/signing-lineage.bin --rotation-min-sdk-version 28 "$apk"
+          rm "$RUNNER_TEMP/release.p12"; "$tool" verify --min-sdk-version 28 "$apk"
       - name: Publish a release
         if: github.ref == 'refs/heads/main'
         env:

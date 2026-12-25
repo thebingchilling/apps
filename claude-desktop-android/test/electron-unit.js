@@ -44,4 +44,12 @@ module.exports = async () => {
   const [small, smallSent] = window1({ width: 480, height: 640 }); assert.equal(smallSent.main, false, 'only one window is the main one'); assert.deepEqual(small.getSize(), [412, 870], 'too wide for the screen: it gets all of it');
   screen(870, 412); assert.deepEqual(small.getSize(), [480, 412], 'turning the phone fits it again'); screen(1280, 800); assert.deepEqual(small.getSize(), [480, 640]); small.destroy();
   screen(412, 870); const [about, aboutSent] = window1({ width: 300, height: 200, resizable: false }); assert.equal(aboutSent.main, false); assert.deepEqual(about.getSize(), [300, 200]); about.destroy(); big.destroy(); screen(1200, 800);
+  // The clipboard is the phone's own, and answers with promises.
+  reply['clip.read'] = () => 'from another app'; assert.equal(await e.clipboard.readText().catch(() => ''), 'from another app'); assert.equal(await (await (await e.clipboard.read())[0].getType('text/plain')).text(), 'from another app');
+  out.length = 0; await e.clipboard.write([new e.ClipboardItem({ 'text/plain': 'a', 'text/html': '<b>a</b>' })]); assert.equal(out.at(-1).text, 'a');
+  // A question closed without an answer is a no. Without a button for that, it cannot be closed.
+  const no = async (o) => { out.length = 0; await e.dialog.showMessageBox(o); return out.at(-1).cancelId; }; assert.equal(await no({ message: 'x', buttons: ['&Cancel', 'Allow'] }), 0); assert.equal(await no({ message: 'x', buttons: ['Later', 'Allow'] }), undefined); assert.equal(await no({ message: 'x', buttons: ['A', 'B'], cancelId: 1 }), 1); assert.equal(await no({ message: 'x' }), 0);
+  // Claude's own rules decide who may use the microphone and camera; without rules, nobody.
+  const w = e.webContents.getAllWebContents()[0] ?? new e.BrowserWindow({ show: false }).webContents, asks = () => { out.length = 0; host.emit('ask.permission', { wc: w.id, rid: 'p', kinds: ['video'], origin: 'https://claude.ai', main: true }); return out.at(-1).r; };
+  assert.equal(asks(), 'block'); w.session.setPermissionRequestHandler((_w, p, cb, d) => cb(p === 'media' && d.mediaTypes[0] === 'video')); assert.equal(asks(), 'ok'); w.session.setPermissionRequestHandler(null);
 };

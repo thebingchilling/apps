@@ -1,2 +1,2 @@
 <!-- Android 12+ puts the icon on screen at every start. Keep that screen empty. -->
-<resources><style name="App" parent="Base"><item name="android:windowSplashScreenBackground">@color/bg</item><item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item></style></resources>
+<resources><style name="App" parent="Base"><item name="android:windowSplashScreenBackground">@color/surface</item><item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item></style></resources>
