@@ -237,9 +237,22 @@ final class AppCast {
             shownScale = 1;
             return;
         }
-        shrink();
-        leaves(top, false);
-        if (forced) info(top).flags &= ~FLAG_SUPPORTS_PICTURE_IN_PICTURE;
+        undo("size", this::shrink);
+        undo("floating when left", () -> leaves(top, false));
+        if (forced) undo("floating window", () -> info(top).flags &= ~FLAG_SUPPORTS_PICTURE_IN_PICTURE);
+    }
+
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    // One step going wrong must not leave the app with the rest.
+    private void undo(String what, Step step) {
+        try {
+            step.run();
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "one app: " + what + " not given back", t);
+        }
     }
 
     private void leaves(Object top, boolean floating) throws Exception {
@@ -331,11 +344,14 @@ final class AppCast {
         enlarged = null;
         kept = false;
         if (top == null) return;
-        SurfaceControl surface = (SurfaceControl) call(top, "getSurfaceControl");
-        if (shownScale != 1 && surface != null && surface.isValid()) scale(surface, 1);
-        shownScale = 1;
-        method(top.getClass(), "onRequestedOverrideConfigurationChanged", 1).invoke(top, new Configuration());
-        settle(top);
+        try {
+            SurfaceControl surface = (SurfaceControl) call(top, "getSurfaceControl");
+            if (shownScale != 1 && surface != null && surface.isValid()) scale(surface, 1);
+        } finally {
+            shownScale = 1;
+            method(top.getClass(), "onRequestedOverrideConfigurationChanged", 1).invoke(top, new Configuration());
+            settle(top);
+        }
     }
 
     private static void scale(SurfaceControl surface, float by) throws Exception {

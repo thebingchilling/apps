@@ -18,6 +18,7 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.SystemClock;
+import android.os.UserHandle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.Surface;
@@ -32,6 +33,8 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import java.lang.reflect.InvocationTargetException;
 
 // A Material 3 bottom sheet in the phone's own colours, built by hand: modules carry no libraries or resources.
 final class CastMenu extends Dialog {
@@ -185,15 +188,31 @@ final class CastMenu extends Dialog {
         for (ActivityManager.RunningTaskInfo task : getContext().getSystemService(ActivityManager.class).getRunningTasks(MAX_TASKS)) {
             if (added == MAX_APPS || task.topActivity == null || !isApp(task)) continue;
             try {
-                ApplicationInfo app = packages.getApplicationInfo(task.topActivity.getPackageName(), 0);
+                ApplicationInfo app = app(packages, task);
                 String name = packages.getApplicationLabel(app).toString();
                 int id = task.taskId;
-                row(name, null, packages.getApplicationIcon(app), () -> cast.castApp(id, app.uid, name));
+                row(name, null, packages.getUserBadgedIcon(packages.getApplicationIcon(app),
+                        UserHandle.getUserHandleForUid(app.uid)), () -> cast.castApp(id, app.uid, name));
                 added++;
             } catch (PackageManager.NameNotFoundException ignored) {
             }
         }
         button("Back", () -> choose(false));
+    }
+
+    // A work profile's or second copy of an app has the same name but its own uid, which its sound is found by.
+    private static ApplicationInfo app(PackageManager packages, ActivityManager.RunningTaskInfo task)
+            throws PackageManager.NameNotFoundException {
+        String name = task.topActivity.getPackageName();
+        try {
+            int user = task.getClass().getField("userId").getInt(task);
+            return (ApplicationInfo) PackageManager.class.getMethod("getApplicationInfoAsUser", String.class, int.class, int.class)
+                    .invoke(packages, name, 0, user);
+        } catch (InvocationTargetException e) {
+            throw new PackageManager.NameNotFoundException(name);
+        } catch (ReflectiveOperationException e) {
+            return packages.getApplicationInfo(name, 0);
+        }
     }
 
     // Not the home screen or the list of recent apps.

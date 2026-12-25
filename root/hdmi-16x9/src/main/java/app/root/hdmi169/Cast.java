@@ -14,7 +14,6 @@ import android.os.RemoteException;
 import android.util.Log;
 import android.view.Surface;
 
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -247,15 +246,24 @@ final class Cast {
             this.test = test;
         }
 
-        void begin(Bundle links) throws IOException {
-            if (test) display = new TestDisplay(new SharedLink(links.getBundle("test")));
-            session = new CastSession(new SharedLink(links.getBundle("display")), new ScreenVideo(this::screen), sound, this);
-            if (test) {
-                sound.aloud();
-                display.listen(sound::play);
-                display.start();
+        void begin(Bundle links) {
+            try {
+                if (test) display = new TestDisplay(new SharedLink(links.getBundle("test")));
+                CastSession opened = new CastSession(new SharedLink(links.getBundle("display")),
+                        new ScreenVideo(this::screen), sound, this);
+                if (test) {
+                    sound.aloud();
+                    display.listen(sound::play);
+                    display.start();
+                }
+                opened.start();
+                session = opened;
+            } catch (Throwable t) {
+                module.log(Log.ERROR, TAG, "cast not started", t);
+                SharedLink.discard(links);
+                sound.stop();
+                ended("Couldn't connect: " + t.getMessage());
             }
-            session.start();
         }
 
         private void screen(Surface surface, VideoMode size) {

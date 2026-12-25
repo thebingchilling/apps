@@ -7,7 +7,6 @@ import android.system.Os;
 import android.system.OsConstants;
 import android.system.StructPollfd;
 
-import java.io.FileDescriptor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.DatagramSocket;
@@ -25,6 +24,7 @@ final class SharedLink implements Link {
     private final int packetPort;
     private final String address;
     private volatile int readTimeout;
+    private final Object closing = new Object();
     private volatile boolean closed;
 
     SharedLink(Bundle from) throws IOException {
@@ -147,16 +147,19 @@ final class SharedLink implements Link {
 
     @Override
     public void close() throws IOException {
-        // Wakes a read that is waiting; closing alone doesn't.
-        try {
-            FileDescriptor fd = conversation.getFileDescriptor();
-            if (!closed) Os.shutdown(fd, OsConstants.SHUT_RDWR);
-        } catch (ErrnoException ignored) {
-        }
-        synchronized (this) {
-            closed = true;
-            conversation.close();
-            packets.close();
+        // One at a time, or the second could shut down whatever got the first one's number next.
+        synchronized (closing) {
+            if (closed) return;
+            // Wakes a read or write that is waiting; closing alone doesn't.
+            try {
+                Os.shutdown(conversation.getFileDescriptor(), OsConstants.SHUT_RDWR);
+            } catch (ErrnoException ignored) {
+            }
+            synchronized (this) {
+                closed = true;
+                conversation.close();
+                packets.close();
+            }
         }
     }
 }

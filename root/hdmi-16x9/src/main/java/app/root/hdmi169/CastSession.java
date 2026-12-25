@@ -18,6 +18,7 @@ final class CastSession implements Runnable {
     private static final int REPLY_MS = 15_000;
     private static final int SILENCE_MS = 60_000;
     private static final int KEEP_ALIVE_MS = 20_000;
+    private static final int GOODBYE_MS = 1_000;
     private static final int PCM_48K = 2;
     private static final Pattern PCM = Pattern.compile("LPCM\\s+([0-9A-Fa-f]{8})");
     private static final Pattern CLIENT_PORT = Pattern.compile("client_port=(\\d+)(-(\\d+))?");
@@ -289,7 +290,7 @@ final class CastSession implements Runnable {
 
     // Asks the display to hang up first; one that is cut off keeps showing the last picture for a while.
     void stop() {
-        Thread t = new Thread(() -> {
+        Thread goodbye = new Thread(() -> {
             boolean running;
             synchronized (this) {
                 running = started && !closed;
@@ -305,18 +306,29 @@ final class CastSession implements Runnable {
                 }
             } catch (Exception ignored) {
             }
+        }, "hdmi169-goodbye");
+        goodbye.setDaemon(true);
+        goodbye.start();
+        Thread t = new Thread(() -> {
+            try {
+                goodbye.join(GOODBYE_MS);
+            } catch (InterruptedException ignored) {
+            }
             close();
         }, "hdmi169-stop");
         t.setDaemon(true);
         t.start();
     }
 
-    private synchronized void close() {
+    // The link goes first: a message stuck on its way to the display holds this object's lock until then.
+    private void close() {
         closed = true;
-        notifyAll();
         try {
             link.close();
         } catch (IOException ignored) {
+        }
+        synchronized (this) {
+            notifyAll();
         }
     }
 }

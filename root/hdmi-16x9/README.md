@@ -110,8 +110,8 @@ cast. No root request: it runs inside Android's own processes.
   to accept, and the phone's own speaker is silent for it. That's what apps play:
   media and games. Ringtones, alarms and calls stay on the phone. When casting one app, only that
   app's sound goes to the TV, and everything else plays on the phone. After 10
-  seconds of silence nothing is sent until something plays. If Android refuses, the
-  sound stays on the phone and the picture carries on.
+  seconds of silence nothing is sent until something plays. If Android refuses, or
+  copying the sound stops partway, the sound is back on the phone and the picture carries on.
 - **One app.** While casting, **One app** lists the apps that are open. Pick one and
   it goes into Android's own floating window (picture-in-picture), the TV shows
   only that app, and the phone goes back to its normal shape and works as usual:

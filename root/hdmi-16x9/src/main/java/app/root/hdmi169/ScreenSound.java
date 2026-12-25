@@ -37,7 +37,8 @@ final class ScreenSound implements CastSession.Sound {
     private Object policy;
     private AudioRecord record;
     private volatile AudioTrack speaker;
-    private int only;
+    private volatile int only;
+    private int taken;
 
     ScreenSound(XposedModule module, Context context) {
         this.module = module;
@@ -51,16 +52,21 @@ final class ScreenSound implements CastSession.Sound {
         take();
     }
 
-    // Only this app's sound; 0 for everything.
-    synchronized void only(int uid) {
-        if (uid == only) return;
+    // Only this app's sound; 0 for everything. Android's audio service can be slow, and this is System UI's main thread.
+    void only(int uid) {
         only = uid;
-        if (samples == null) return;
+        new Thread(this::retake, "hdmi169-retake").start();
+    }
+
+    private synchronized void retake() {
+        if (samples == null || taken == only) return;
         give();
         take();
     }
 
     private void take() {
+        int uid = only;
+        taken = uid;
         try {
             Class<?> rules = Class.forName(POLICY + "AudioMixingRule$Builder");
             Object rule = rules.getConstructor().newInstance();
@@ -68,7 +74,7 @@ final class ScreenSound implements CastSession.Sound {
             for (int usage : new int[] {AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN}) {
                 add.invoke(rule, MATCH_USAGE, new AudioAttributes.Builder().setUsage(usage).build());
             }
-            if (only != 0) add.invoke(rule, MATCH_UID, only);
+            if (uid != 0) add.invoke(rule, MATCH_UID, uid);
             else rules.getMethod("excludeMixRule", int.class, Object.class).invoke(rule, MATCH_UID, Process.myUid());
             Class<?> mixes = Class.forName(POLICY + "AudioMix$Builder");
             Object builder = mixes.getConstructor(Class.forName(POLICY + "AudioMixingRule")).newInstance(rules.getMethod("build").invoke(rule));
@@ -96,12 +102,12 @@ final class ScreenSound implements CastSession.Sound {
     }
 
     private void read(AudioRecord from, CastSession.Samples to) {
-        Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
         short[] piece = new short[PIECE / 2];
         short[] silence = new short[PIECE / 2];
         long next = 0;
         int quiet = 0;
         try {
+            Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
             while (from.read(piece, 0, piece.length) == piece.length) {
                 long began = (System.nanoTime() - PIECE / 4 * 1_000_000_000L / RATE) / 1000;
                 // A steady clock: reads come in bursts, the sound didn't.
@@ -118,6 +124,13 @@ final class ScreenSound implements CastSession.Sound {
         } catch (Throwable t) {
             module.log(Log.WARN, TAG, "sound stopped", t);
         }
+        stopped(from);
+    }
+
+    private synchronized void stopped(AudioRecord from) {
+        if (record != from) return;
+        module.log(Log.WARN, TAG, "sound went back to the phone");
+        give();
     }
 
     private void give() {
@@ -127,13 +140,13 @@ final class ScreenSound implements CastSession.Sound {
         policy = null;
         try {
             if (old != null) old.stop();
-        } catch (IllegalStateException ignored) {
+        } catch (RuntimeException ignored) {
         }
         try {
             if (registered != null) {
                 AudioManager.class.getMethod("unregisterAudioPolicy", registered.getClass()).invoke(audio, registered);
             }
-        } catch (ReflectiveOperationException e) {
+        } catch (ReflectiveOperationException | RuntimeException e) {
             module.log(Log.ERROR, TAG, "sound not given back to the phone", e);
         }
         if (old != null) old.release();
