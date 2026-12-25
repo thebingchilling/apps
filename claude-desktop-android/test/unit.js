@@ -16,7 +16,8 @@ process.exitCode = 1; setInterval(() => {}, 1000); // running out of work early 
     const go = async (file, pad, crash) => { const code = `/*${pad.repeat(9000)}*/ 41 + 1`, keep = require('../runtime/cache.js')(app, kept), s = new vm.Script(code, { filename: file }); assert.equal(s.runInThisContext(), 42); assert(s instanceof Real); vm.Script = Real; if (crash) return; await new Promise((r) => keep(r)); keep.started(); await new Promise((r) => setTimeout(r, 30)); return s.cachedDataRejected; };
     const a = path.join(app, 'a.js'); await go(path.join(dir, 'other.js'), 'x'); assert(!fs.existsSync(kept)); assert.equal(await go(a, 'x'), undefined); const [f] = fs.readdirSync(kept), file = path.join(kept, f); assert.equal(await go(a, 'x'), false);
     const good = fs.readFileSync(file); for (const bad of [Buffer.from('junk'), good.subarray(0, 60), Buffer.concat([good.subarray(0, 40), Buffer.alloc(good.length - 40)])]) { fs.writeFileSync(file, bad); assert.equal(await go(a, 'y'), undefined, 'a damaged copy is never handed over'); assert.equal(await go(a, 'y'), false); }
-    await go(a, 'z', true); assert(fs.existsSync(path.join(kept, 'starting'))); assert.equal(await go(a, 'z'), undefined, 'a start that died while loading begins without kept code'); assert.equal(await go(a, 'z'), false); fs.rmSync(dir, { recursive: true }); }
+    await go(a, 'z'); await go(a, 'z', true); assert(fs.existsSync(path.join(kept, 'starting'))); assert.equal(await go(a, 'z'), false, 'one start that was cut off costs nothing');
+    await go(a, 'z', true); await go(a, 'z', true); assert.equal(await go(a, 'z'), undefined, 'after two in a row, begin without kept code'); assert.equal(await go(a, 'z'), false); fs.rmSync(dir, { recursive: true }); }
   await require('./electron-unit.js')();
   console.log('unit ok:', values.length, 'value kinds'); process.exit(0);
 })().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

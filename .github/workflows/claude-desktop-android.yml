@@ -33,7 +33,6 @@ jobs:
       - run: tools/fetch-proot.sh
       - run: tools/fetch-icon.sh
       - run: node test/unit.js
-      - run: bash test/start.sh
       - run: gradle --console=plain :app:testDebugUnitTest :app:assembleDebug
       - name: Sign with the private key
         env:

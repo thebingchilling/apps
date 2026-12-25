@@ -45,8 +45,21 @@ module.exports = async () => {
   screen(870, 412); assert.deepEqual(small.getSize(), [480, 412], 'turning the phone fits it again'); screen(1280, 800); assert.deepEqual(small.getSize(), [480, 640]); small.destroy();
   screen(412, 870); const [about, aboutSent] = window1({ width: 300, height: 200, resizable: false }); assert.equal(aboutSent.main, false); assert.deepEqual(about.getSize(), [300, 200]); about.destroy(); big.destroy(); screen(1200, 800);
   // The clipboard is the phone's own, and answers with promises.
-  reply['clip.read'] = () => 'from another app'; assert.equal(await e.clipboard.readText().catch(() => ''), 'from another app'); assert.equal(await (await (await e.clipboard.read())[0].getType('text/plain')).text(), 'from another app');
-  out.length = 0; await e.clipboard.write([new e.ClipboardItem({ 'text/plain': 'a', 'text/html': '<b>a</b>' })]); assert.equal(out.at(-1).text, 'a');
+  reply['clip.read'] = () => ({ text: 'from another app' }); assert.equal(await e.clipboard.readText().catch(() => ''), 'from another app'); assert.equal(await (await (await e.clipboard.read())[0].getType('text/plain')).text(), 'from another app');
+  out.length = 0; await e.clipboard.write([new e.ClipboardItem({ 'text/plain': 'a', 'text/html': '<b>a</b>' })]); assert.equal(out.at(-1).text, 'a'); assert.equal(out.at(-1).html, '<b>a</b>');
+  { const pic = e.nativeImage.createFromBitmap(Buffer.from([1, 2, 3, 255, 4, 5, 6, 255]), { width: 2, height: 1 }).toPNG(); assert.equal(pic.readUInt32BE(0), 0x89504e47); assert.deepEqual(e.nativeImage.createFromBuffer(pic).getSize(), { width: 2, height: 1 });
+    await e.clipboard.write([new e.ClipboardItem({ 'image/png': new Blob([pic], { type: 'image/png' }) })]); assert.equal(out.at(-1).image, pic.toString('base64'));
+    reply['clip.read'] = () => ({ image: pic.toString('base64') }); assert.deepEqual((await e.clipboard.read())[0].types, ['image/png']); assert.equal((await e.clipboard.readImage()).getSize().width, 2); }
+  // What the phone reports as touched or typed reaches Claude; its shortcuts run, and editing keys stay with the page.
+  { const w = new e.BrowserWindow({ width: 900 }), c = w.webContents, saw = []; let made = 0; c.on('input-event', (_e, i) => saw.push(i.type)); c.on('before-mouse-event', (_e, i) => saw.push(`mouse ${i.button}`));
+    host.emit('wc.event', { wc: c.id, e: 'input', type: 'gestureTap', x: 1, y: 2 }); host.emit('wc.event', { wc: c.id, e: 'input', type: 'mouseDown', button: 'left', x: 1, y: 2 }); assert.deepEqual(saw, ['gestureTap', 'mouse left', 'mouseDown']);
+    e.Menu.setApplicationMenu(e.Menu.buildFromTemplate([{ label: 'File', submenu: [{ label: 'New', accelerator: 'CmdOrCtrl+N', click: () => made++ }, { role: 'copy', accelerator: 'CmdOrCtrl+C' }, { label: 'Bigger', accelerator: 'CmdOrCtrl+Plus', click: () => made++ }] }]));
+    const press = (key, ...modifiers) => { host.emit('key', { wc: c.id, rid: 'k', type: 'keyDown', key, modifiers }); return out.at(-1).took; };
+    assert.equal(press('n', 'control'), true); assert.equal(press('+', 'control'), true); assert.equal(press('n', 'control', 'shift'), false); assert.equal(press('c', 'control'), false); assert.equal(press('n'), false); assert.equal(made, 2);
+    c.once('before-input-event', (x) => x.preventDefault()); assert.equal(press('Escape'), true);
+    // A new window is shown to Claude, undrawn, with who asked for it: the page itself, or unknown.
+    out.length = 0; const asked = []; c.setWindowOpenHandler(({ url }) => ({ action: 'allow', createWindow: (o) => { o.webContents.on('will-frame-navigate', (x) => { asked.push([url, x.url, x.initiator === c.mainFrame]); o.webContents.close(); }); return o.webContents; } }));
+    host.emit('wc.open', { wc: c.id, url: 'https://a.example/', top: true }); host.emit('wc.open', { wc: c.id, url: 'https://b.example/' }); assert.deepEqual(asked, [['https://a.example/', 'https://a.example/', true], ['https://b.example/', 'https://b.example/', false]]); assert.ok(!out.some((m) => m.t === 'wc.create')); w.destroy(); }
   // A question closed without an answer is a no. Without a button for that, it cannot be closed.
   const no = async (o) => { out.length = 0; await e.dialog.showMessageBox(o); return out.at(-1).cancelId; }; assert.equal(await no({ message: 'x', buttons: ['&Cancel', 'Allow'] }), 0); assert.equal(await no({ message: 'x', buttons: ['Later', 'Allow'] }), undefined); assert.equal(await no({ message: 'x', buttons: ['A', 'B'], cancelId: 1 }), 1); assert.equal(await no({ message: 'x' }), 0);
   // Claude's own rules decide who may use the microphone and camera; without rules, nobody.

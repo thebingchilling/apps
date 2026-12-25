@@ -26,4 +26,4 @@ val cdaAssets by tasks.registering(Sync::class) {
     into(layout.buildDirectory.dir("cda-assets/cda")); from(rootProject.file("device")); from(rootProject.file("runtime")) { into("runtime") }
 }
 tasks.named("preBuild") { dependsOn(cdaAssets) }
-dependencies { implementation("androidx.webkit:webkit:1.14.0"); testImplementation("junit:junit:4.13.2"); testImplementation("org.json:json:20250517") }
+dependencies { implementation("androidx.webkit:webkit:1.14.0"); implementation("androidx.core:core:1.13.1"); testImplementation("junit:junit:4.13.2"); testImplementation("org.json:json:20250517") }

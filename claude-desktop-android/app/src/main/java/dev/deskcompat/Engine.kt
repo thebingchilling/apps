@@ -28,14 +28,14 @@ class Engine private constructor(private val app: Context) {
     @Volatile var link: HostLink? = null; private set
     @Volatile private var proc: java.lang.Process? = null; @Volatile private var running = false; @Volatile private var quitting = false
     private var last: String? = null; private var error: String? = null; var isReady = false; private set
-    private var busy = false; private var visible = false; private var awake = true; var settingUp = false; private set
-    @Volatile private var again = false; @Volatile private var pendingUrl: String? = null; private val updating get() = Updates.busy; private var wake: PowerManager.WakeLock? = null; private val log = ArrayDeque<String>(); private var began = SystemClock.elapsedRealtime()
+    var busy = false; private set; private var visible = false; private var awake = true; var settingUp = false; private set
+    @Volatile private var again = false; @Volatile private var pendingUrl: String? = null; private var wake: PowerManager.WakeLock? = null; private val log = ArrayDeque<String>(); private var began = SystemClock.elapsedRealtime()
     var ui: Ui? = null; set(v) { field = v; if (v != null) { last?.let(v::step); if (isReady) v.ready() else if (link != null) v.connected(); error?.let(v::failed) } }
 
     private fun at(what: String) = line("$what after ${(SystemClock.elapsedRealtime() - began) / 1000.0}s"); fun usable() = at("start screen gone"); private var asked = false
-    init { Updates.schedule(app); val nm = app.getSystemService(NotificationManager::class.java)
+    init { app.getSystemService(android.app.job.JobScheduler::class.java).cancel(1) /* earlier versions left a job there that updated by itself */; val nm = app.getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel("run"); nm.createNotificationChannel(NotificationChannel("work", "Claude running in the background", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }); nm.createNotificationChannel(NotificationChannel("app", "Messages from Claude", NotificationManager.IMPORTANCE_DEFAULT))
-        host.onShown = { at("page shown"); isReady = true; ui?.ready(); main.postDelayed({ checkForUpdate() }, 90_000) }
+        host.onShown = { at("page shown"); isReady = true; ui?.ready() }
         // The app now lives for days, across Wi-Fi and mobile data, so name servers must follow the network.
         runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(n: Network, l: LinkProperties) { runCatching { linux.dns(l) } }
@@ -63,13 +63,14 @@ class Engine private constructor(private val app: Context) {
         again = true; var open = url
         while (again) {
             again = false; quitting = false; say("Starting Claude"); linux.socket.delete(); val dm = app.resources.displayMetrics; val night = app.resources.configuration.uiMode and 48 == 32
-            val p = linux.process("/bin/bash", "/opt/cda/start.sh", *listOfNotNull(open).toTypedArray(), env = mapOf("CDA_SOCKET" to "/run/cda.sock", "CDA_KEY_STDIN" to "1", "CDA_UA" to ua, "CDA_SYNC_URL" to "1", "CDA_DARK" to if (night) "1" else "0", "CDA_LOCALE" to java.util.Locale.getDefault().toLanguageTag(), "CDA_SCALE" to "${dm.density}", "CDA_WIDTH" to "${(dm.widthPixels / dm.density).toInt()}", "CDA_HEIGHT" to "${(dm.heightPixels / dm.density).toInt()}"))
-            proc = p; open = null; var rolled = false; val at = SystemClock.elapsedRealtime()
+            linux.versions.choose()?.let { line("STEP Version $it did not start; going back") }; linux.tidy(::line)
+            val p = linux.claude(mapOf("CDA_SOCKET" to "/run/cda.sock", "CDA_KEY_STDIN" to "1", "CDA_UA" to ua, "CDA_SYNC_URL" to "1", "CDA_DARK" to if (night) "1" else "0", "CDA_LOCALE" to java.util.Locale.getDefault().toLanguageTag(), "CDA_SCALE" to "${dm.density}", "CDA_WIDTH" to "${(dm.widthPixels / dm.density).toInt()}", "CDA_HEIGHT" to "${(dm.heightPixels / dm.density).toInt()}"), open)
+            proc = p; open = null; val at = SystemClock.elapsedRealtime()
             val l = HostLink(linux.socket, { m -> if (m.optString("t") == "relaunch") again = true; onHost(m) }, { })
             thread(name = "connect") { if (l.connect { p.isAlive }) { link = l; awake = true; pendingUrl?.let { u -> pendingUrl = null; openUrl(u) }; line("backend answered after ${(SystemClock.elapsedRealtime() - at) / 1000.0}s"); main.post { host.state(); ui?.connected(); keepAlive() } } else if (p.isAlive) { line("ERROR Claude Desktop did not answer"); linux.killAll() } }
             p.outputStream.use { it.write(key.get().toByteArray()) } // not an argument: those show up in process lists
-            p.inputStream.bufferedReader().forEachLine { if (it.startsWith("ROLLBACK ")) { rolled = true; line("STEP Version ${it.drop(9)} did not start; going back") } else line(it) }
-            val code = p.waitFor(); l.close(); link = null; proc = null; if (rolled || !again && !quitting && code != 0 && reach && mayRetry()) again = true; val over = !again; main.post { isReady = false; if (over) serving = false; working(false); host.clear() }
+            p.inputStream.bufferedReader().forEachLine(::line)
+            val code = p.waitFor(); l.close(); link = null; proc = null; val bad = linux.versions.ended(code); if (bad != null) line("STEP Version $bad did not start; going back"); if (bad != null || !again && !quitting && code != 0 && reach && mayRetry()) again = true; val over = !again; main.post { isReady = false; if (over) serving = false; working(false); host.clear() }
             if (!again && !quitting && code != 0) throw IllegalStateException("Claude Desktop stopped (code $code)")
         }
         running = false; main.post { if (!running) { keepAlive(); last = null; ui?.stopped() } }
@@ -86,7 +87,7 @@ class Engine private constructor(private val app: Context) {
     private lateinit var key: java.util.concurrent.FutureTask<String>
 
     // ---- staying alive: a notification appears only while Claude Code works and the app is off screen
-    fun shown(on: Boolean) { visible = on; idle = SystemClock.elapsedRealtime(); if (!on) host.saveState(); keepAlive(); host.visible(on); if (on && isReady) main.postDelayed({ checkForUpdate() }, 90_000) }
+    fun shown(on: Boolean) { visible = on; idle = SystemClock.elapsedRealtime(); if (!on) host.saveState(); keepAlive(); host.visible(on) }
     private fun working(on: Boolean) { busy = on; idle = SystemClock.elapsedRealtime(); keepAlive() }
     private fun hold(on: Boolean) { if (on) { if (wake == null) wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cda:task").apply { acquire(6 * 3600_000L) } } else { wake?.takeIf { it.isHeld }?.release(); wake = null } }
     private fun keepAlive() { hold(busy || settingUp); planRest()
@@ -94,8 +95,6 @@ class Engine private constructor(private val app: Context) {
         val on = visible || busy || reach; if (on != awake && link != null) { awake = on; link?.send(msg("lifecycle", "foreground" to on)) }
         val t = if (settingUp) "Setting up Claude" else if (busy) "Claude Code is working" else "Claude can be reached from your other devices"; val new = t != WorkService.title; WorkService.title = t; val want = (busy || settingUp || (reach && running)) && !visible; if (want == WorkService.wanted) { if (want && new) WorkService.live?.show(); return }; WorkService.wanted = want; if (want) runCatching { app.startForegroundService(Intent(app, WorkService::class.java)) }.onFailure { WorkService.wanted = false; line("could not stay in the background: $it") } else WorkService.live?.stopSelf() }
 
-    fun checkForUpdate(asked: ((String) -> Unit)? = null) { if (settingUp || !linux.installed) { asked?.invoke("Claude is not set up yet"); return }; Updates.check(app, linux, asked != null, ::line) { r -> main.post { asked?.invoke(r); updated() } } }
-    fun updated() { main.post { if (visible || busy || settingUp || host.fleeting()) return@post; if (linux.waiting && link != null && restAt > SystemClock.elapsedRealtime() + SOON) planRest(); val quiet = !reach; thread(name = "install") { Updates.install(app, quiet, ::line) } } }
     /** A crash is met with a quiet restart, but not over and over. */
     fun mayRetry(): Boolean { val now = SystemClock.elapsedRealtime(); fails.removeAll { now - it > 10 * 60_000 }; fails += now; return fails.size < 3 }
     private val fails = ArrayList<Long>()
@@ -103,8 +102,8 @@ class Engine private constructor(private val app: Context) {
      *  Opening the app starts it again on the same page. While there is room, it stays, because coming back is then instant. */
     private fun roomy() = ActivityManager.MemoryInfo().let { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it); !it.lowMemory && it.availMem > it.totalMem / 4 }
     var resting = false; val stopped get() = !running; private var restAt = 0L; private var idle = 0L
-    private val rest = Runnable { if (!visible && !busy && !settingUp && link != null) { updated(); if (updating || host.fleeting() || SystemClock.elapsedRealtime() > restAt + 60_000) planRest(2 * 60_000L) else if (linux.waiting && reach) { line("moving to the new version"); stop(true) } else if (!linux.waiting && (reach || roomy() && SystemClock.elapsedRealtime() - idle < LONG)) planRest() else { line("resting: unused for a while"); resting = true; stop(false) } } } // late means the phone slept or had us frozen: the user may be coming back right now, so look again shortly
-    private fun planRest(ms: Long = if (linux.waiting) SOON else REST) { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + ms; main.postDelayed(rest, ms) } }
+    private val rest = Runnable { if (!visible && !busy && !settingUp && link != null) { val now = SystemClock.elapsedRealtime(); if (Updates.busy || host.fleeting() || now > restAt + 60_000) planRest(2 * 60_000L) else if (reach || roomy() && now - idle < LONG) planRest() else { line("resting: unused for a while"); resting = true; stop(false) } } } // late means the phone slept or had us frozen: the user may be coming back right now, so look again shortly
+    private fun planRest(ms: Long = REST) { main.removeCallbacks(rest); if (!visible && !busy) { restAt = SystemClock.elapsedRealtime() + ms; main.postDelayed(rest, ms) } }
     private fun stop(startAgain: Boolean) { val p = proc ?: return; again = startAgain; host.saveState(); link?.send(msg("quit")); main.postDelayed({ if (p.isAlive) linux.killAll() }, 7000) }
     /** Starts Claude afresh, for example to use newly shared folders. */
     fun restart() = stop(true)
@@ -120,7 +119,7 @@ class Engine private constructor(private val app: Context) {
         p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).commit(); return v
     }
 
-    companion object { const val REST = 30 * 60_000L; const val SOON = 5 * 60_000L; const val LONG = 4 * 3600_000L; private var one: Engine? = null; val running get() = one; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
+    companion object { const val REST = 30 * 60_000L; const val LONG = 4 * 3600_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
 }
 
 /** Exists only while Claude Code is working or Claude can be reached, and the app is off screen. Android requires its notification. */

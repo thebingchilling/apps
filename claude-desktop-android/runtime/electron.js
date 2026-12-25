@@ -6,7 +6,7 @@ const { MessageChannel } = require('node:worker_threads');
 const crypto = require('node:crypto'), vm = require('node:vm');
 const host = require('./host.js');
 const { Session, protocolSchemes } = require('./session.js');
-const { nativeImage } = require('./image.js');
+const { nativeImage, NativeImage } = require('./image.js');
 
 module.exports = ({ appPath, pkg, resources }) => {
   // Anything not implemented is reported once, by name, instead of crashing silently.
@@ -98,7 +98,7 @@ module.exports = ({ appPath, pkg, resources }) => {
       // Claude's approval and sign-in windows load like in a browser: nothing added to the page, and its requests go out
       // unchanged. Relaying them would lose what the page sends, which is how a captcha hands in its answer.
       const direct = this.session.partition.startsWith('silent-authorize:') && !preload.length;
-      host.send({ t: 'wc.create', wc: this.id, partition: this.session.partition, direct, ua: this.session.getUserAgent(), secret, script: direct ? '' : require('./wrap.js')(preload, { secret, syncInUrl: process.env.CDA_SYNC_URL === '1', args: prefs.additionalArguments || [], frameToken: this.mainFrame.frameToken, env: { platform: 'linux', arch: process.arch, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, resourcesPath: resources } }), transparent: !!prefs.transparent });
+      if (!prefs.ghost) host.send({ t: 'wc.create', wc: this.id, partition: this.session.partition, direct, ua: this.session.getUserAgent(), secret, script: direct ? '' : require('./wrap.js')(preload, { secret, syncInUrl: process.env.CDA_SYNC_URL === '1', args: prefs.additionalArguments || [], frameToken: this.mainFrame.frameToken, env: { platform: 'linux', arch: process.arch, versions: { electron: process.versions.electron, chrome: process.versions.chrome, node: process.versions.node }, resourcesPath: resources } }), transparent: !!prefs.transparent });
       this.navigationHistory = { canGoBack: () => this.index > 0, canGoForward: () => this.index < this.history.length - 1, canGoToOffset: (o) => !!this.history[this.index + o],
         goBack: () => this.navigationHistory.goToOffset(-1), goForward: () => this.navigationHistory.goToOffset(1), goToIndex: (i) => this.navigationHistory.goToOffset(i - this.index),
         goToOffset: (o) => { if (this.history[this.index + o]) host.send({ t: 'wc.go', wc: this.id, offset: o }); },
@@ -123,11 +123,26 @@ module.exports = ({ appPath, pkg, resources }) => {
         case 'finish': this.#loading = false; this.emit('did-frame-finish-load', ev(), true, f.processId, f.routingId); this.emit('did-finish-load', ev()); this.emit('did-stop-loading', ev()); this.emit('ready'); break;
         case 'fail': this.#loading = false; this.emit('did-fail-load', ev(), m.code, m.desc, m.url, true, f.processId, f.routingId); this.emit('did-stop-loading', ev()); break;
         case 'title': this.#title = m.title; { const e = ev(); this.emit('page-title-updated', e, m.title, true); if (!e.defaultPrevented) this.owner?.emit('page-title-updated', ev(), m.title, true); } break;
+        case 'input': this.__input(m); break;
         case 'focus': this.emit('focus', ev()); break; case 'blur': this.emit('blur', ev()); break;
         case 'paint': this.owner?.__ready(); break;
         case 'console': this.emit('console-message', { level: m.level, message: m.message, lineNumber: m.line || 0, sourceId: m.source || '', frame: f, preventDefault() {}, defaultPrevented: false }); if (process.env.CDA_TRACE) console.error(`[page ${this.id} ${m.level}]`, String(m.message).slice(0, 600)); break;
         case 'gone': { this.#loading = false; this.__dropEvals('the page crashed'); const d = { reason: m.reason || 'crashed', exitCode: m.code || 1 }; this.emit('render-process-gone', ev(), d); app.emit('render-process-gone', ev(), this, d); break; }
       }
+    }
+    // Claude opens a link only after a touch, click or key it has seen itself, and counts none that a page made up.
+    __input(m) {
+      const i = { type: m.type, modifiers: m.modifiers || [] };
+      if (m.key !== undefined) return this.__key(m);
+      Object.assign(i, { x: m.x, y: m.y, globalX: m.x, globalY: m.y }); if (m.button) Object.assign(i, { button: m.button, clickCount: 1 });
+      if (m.button) this.emit('before-mouse-event', ev(), i); this.emit('input-event', ev(), i);
+    }
+    /** True if Claude took the key for itself, so the page must not get it. */
+    __key(m) {
+      const has = (k) => (m.modifiers || []).includes(k), k = { type: m.type, key: m.key, code: m.code || '', isAutoRepeat: !!m.repeat, isComposing: false, shift: has('shift'), control: has('control'), alt: has('alt'), meta: has('meta'), location: 0, modifiers: m.modifiers || [] };
+      const e = ev(); this.emit('before-input-event', e, k); if (e.defaultPrevented) return true;
+      this.emit('input-event', ev(), { type: m.type === 'keyDown' ? 'rawKeyDown' : 'keyUp', modifiers: [...k.modifiers, ...(k.isAutoRepeat ? ['isAutoRepeat'] : [])] });
+      return m.type === 'keyDown' && Menu.__press(k, this);
     }
     // Asked before the main frame leaves for a new URL; false cancels it.
     #hop = null; /** The relay met a redirect: ask once here, then let the page's own move there pass. */
@@ -138,10 +153,17 @@ module.exports = ({ appPath, pkg, resources }) => {
     async __mayRequest(m) {
       if (m.type === 'subFrame') { const e = ev({ url: m.url, isMainFrame: false, isSameDocument: false }); this.emit('will-frame-navigate', e); if (e.defaultPrevented) return 'block'; }
       return this.session.__may(m, this); }
-    __windowOpen(url, frameName, features) {
+    __windowOpen(url, frameName, features, top) {
       const d = this.#open ? this.#open({ url, frameName, features, disposition: 'foreground-tab', referrer: { url: this.#url, policy: 'default' } }) : { action: 'allow' };
       if (d?.action !== 'allow') return;
-      const w = d.createWindow ? null : new BrowserWindow({ ...d.overrideBrowserWindowOptions }); if (!w) return;
+      if (d.createWindow) {
+        // Claude looks at where the new window is headed and who asked for it, then closes it and decides. So it gets one that is never drawn.
+        const o = d.overrideBrowserWindowOptions || {}, g = new WebContents({ ...o.webPreferences, session: this.session, ghost: true }); g.opener = top ? this.mainFrame : null;
+        try { d.createWindow({ ...o, webContents: g }); } catch (e) { console.error('[window]', e.message); }
+        if (!g.isDestroyed()) g.emit('will-frame-navigate', ev({ url, isMainFrame: true, isSameDocument: false, frame: g.mainFrame, initiator: g.opener }));
+        setTimeout(() => g.destroy(), 3000).unref(); return;
+      }
+      const w = new BrowserWindow({ ...d.overrideBrowserWindowOptions });
       this.emit('did-create-window', w, { url, frameName, options: {} }); w.loadURL(url).catch(noop);
     }
     async __ipc(m) {
@@ -201,12 +223,12 @@ module.exports = ({ appPath, pkg, resources }) => {
     openDevTools() {} closeDevTools() {} isDevToolsOpened() { return false; } isDevToolsFocused() { return false; } toggleDevTools() {} inspectElement() {}
     setBackgroundThrottling(b) { this.backgroundThrottling = b; } getBackgroundThrottling() { return this.backgroundThrottling; } setAudioMuted(b) { this.audioMuted = b; } isAudioMuted() { return this.audioMuted; } isCurrentlyAudible() { return false; }
     findInPage(text, o = {}) { const r = ++this.findId || (this.findId = 1); host.send({ t: 'wc.find', wc: this.id, text, forward: o.forward !== false, rid: r }); return r; } stopFindInPage() { host.send({ t: 'wc.find', wc: this.id, text: null }); }
-    capturePage() { return host.call({ t: 'wc.capture', wc: this.id }).then((r) => nativeImage.createFromBuffer(Buffer.from(r || '', 'base64'))); }
-    print(_o, cb) { cb?.(false, 'not supported'); } printToPDF() { return Promise.reject(new Error('printing is not supported')); }
+    capturePage(rect) { return host.call({ t: 'wc.capture', wc: this.id, rect: rect && typeof rect === 'object' ? rect : null }).then((r) => nativeImage.createFromBuffer(Buffer.from(r || '', 'base64'))); }
+    print(o, cb) { host.call({ t: 'wc.print', wc: this.id, title: this.getTitle() }).then((ok) => (cb || (typeof o === 'function' ? o : null))?.(!!ok, ok ? '' : 'cancelled'), (e) => cb?.(false, e.message)); } printToPDF() { return Promise.reject(new Error('printing is not supported')); }
     getOSProcessId() { return process.pid; } getProcessId() { return this.id; } getType() { return this.type; } getPrintersAsync() { return Promise.resolve([]); } getMediaSourceId() { return `web:${this.id}`; }
     undo() { this.#cmd('undo'); } redo() { this.#cmd('redo'); } cut() { this.#cmd('cut'); } copy() { this.#cmd('copy'); } paste() { this.#cmd('paste'); } selectAll() { this.#cmd('selectAll'); } delete() { this.#cmd('delete'); } pasteAndMatchStyle() { this.#cmd('paste'); } replaceMisspelling() {}
     #cmd(c) { host.send({ t: 'wc.edit', wc: this.id, cmd: c }); } sendInputEvent() {} setIgnoreMenuShortcuts() {} isCrashed() { return false; } forcefullyCrashRenderer() {} invalidate() {} setImageAnimationPolicy() {} setWebRTCIPHandlingPolicy() {} getWebRTCIPHandlingPolicy() { return 'default'; } setWebRTCUDPPortRange() {} setDevToolsWebContents() {} startDrag() {} beginFrameSubscription() {} endFrameSubscription() {} setFrameRate() {} getFrameRate() { return 60; } isOffscreen() { return false; } startPainting() {} stopPainting() {} isPainting() { return true; } isBeingCaptured() { return false; } takeHeapSnapshot() { return Promise.reject(new Error('unsupported')); } savePage() { return Promise.reject(new Error('unsupported')); } getLastWebPreferences() { return this.prefs; } addWorkSpace() {} removeWorkSpace() {} enableDeviceEmulation() {} disableDeviceEmulation() {}
-    get opener() { return null; } get hostWebContents() { return null; } get devToolsWebContents() { return null; } get focusedFrame() { return this.isFocused() ? this.mainFrame : null; }
+    opener = null; get hostWebContents() { return null; } get devToolsWebContents() { return null; } get focusedFrame() { return this.isFocused() ? this.mainFrame : null; }
     close() { this.destroy(); }
     destroy() { if (this.#dead) return; this.#dead = true; contents.delete(this.id); this.__dropEvals('the page was closed'); for (const p of this.#ports.values()) p.close(); host.send({ t: 'wc.destroy', wc: this.id }); this.emit('destroyed'); }
   }
@@ -273,7 +295,7 @@ module.exports = ({ appPath, pkg, resources }) => {
   }
   class BrowserWindow extends BaseWindow {
     constructor(o = {}) { const v = new WebContentsView({ webPreferences: o.webPreferences, webContents: o.webContents }); super({ ...o, __view: v }); this.webContents = v.webContents; this.webContents.owner = this; this.__layout(); app.emit('browser-window-created', ev(), this); }
-    loadURL(u, o) { return this.webContents.loadURL(u, o); } loadFile(f, o) { return this.webContents.loadFile(f, o); } reload() { this.webContents.reload(); } capturePage() { return this.webContents.capturePage(); }
+    loadURL(u, o) { return this.webContents.loadURL(u, o); } loadFile(f, o) { return this.webContents.loadFile(f, o); } reload() { this.webContents.reload(); } capturePage(r) { return this.webContents.capturePage(r); }
     getBrowserViews() { return []; } getBrowserView() { return null; } setBrowserView() {} addBrowserView(v) { this.contentView.addChildView(v); } removeBrowserView(v) { this.contentView.removeChildView(v); } focusOnWebView() { this.webContents.focus(); } blurWebView() {} showDefinitionForSelection() {} previewFile() {}
     get id() { return this._id; } set id(v) { this._id = v; }
     static getAllWindows() { return [...windows.values()].filter((w) => w instanceof BrowserWindow); } static getFocusedWindow() { return focused instanceof BrowserWindow ? focused : null; } static fromId(i) { return windows.get(i) ?? null; } static fromWebContents(w) { return w?.owner ?? null; } static fromBrowserView(v) { return v?.webContents?.owner ?? null; }
@@ -301,6 +323,16 @@ module.exports = ({ appPath, pkg, resources }) => {
   class Menu extends EventEmitter {
     items = []; static app = null; append(i) { this.items.push(i); } insert(p, i) { this.items.splice(p, 0, i); } getMenuItemById(id) { for (const i of this.items) { if (i.id === id) return i; const s = i.submenu?.getMenuItemById(id); if (s) return s; } return null; }
     static buildFromTemplate(t) { const m = new Menu(); t.forEach((i) => m.append(i instanceof MenuItem ? i : new MenuItem(i))); return m; } static setApplicationMenu(m) { Menu.app = m; } static getApplicationMenu() { return Menu.app; } static sendActionToFirstResponder() {}
+    /** Runs the menu entry a keyboard shortcut belongs to. Editing keys stay with the page, which knows them already. */
+    static __press(k, c) {
+      if (!Menu.app || !(k.control || k.meta || k.alt || /^F\d+$/.test(k.key))) return false;
+      const names = { plus: '+', space: ' ', esc: 'escape', return: 'enter', left: 'arrowleft', right: 'arrowright', up: 'arrowup', down: 'arrowdown' }, edit = /^(undo|redo|cut|copy|paste|pasteandmatchstyle|selectall|delete)$/i;
+      const hit = (a) => { const l = String(a).toLowerCase().split(/\+(?!$)/), key = l.pop(), on = (...n) => l.some((x) => n.includes(x));
+        return (names[key] ?? key) === k.key.toLowerCase() && on('ctrl', 'control', 'cmdorctrl', 'commandorcontrol') === k.control && on('shift') === k.shift && on('alt', 'option', 'altgr') === k.alt && on('cmd', 'command', 'super', 'meta') === k.meta; };
+      const find = (m) => { for (const i of m.items) { if (i.enabled === false) continue; if (i.submenu) { const x = find(i.submenu); if (x) return x; } else if (i.accelerator && hit(i.accelerator)) return i; } return null; };
+      const i = find(Menu.app); if (!i || edit.test(i.role || '')) return false;
+      if (i.click) i.click(i, focused || c.owner, ev()); else if (typeof c[i.role] === 'function') c[i.role](); else return false; return true;
+    }
     popup(o = {}) { this.emit('menu-will-show'); const flat = new Map(); const ser = (m) => m.items.filter((i) => i.visible).map((i) => { flat.set(i.commandId, i); return { id: i.commandId, type: i.type, label: (i.label || i.role || '').replace(/&(?!&)/g, ''), enabled: i.enabled, checked: i.checked, sub: i.submenu ? ser(i.submenu) : undefined }; });
       host.call({ t: 'menu', items: ser(this), x: o.x, y: o.y }).catch(() => null).then((id) => { const i = flat.get(id); this.emit('menu-will-close'); if (i) { const w = o.window || focused, c = w?.webContents; if (i.click) i.click(i, w, ev()); else if (typeof c?.[i.role] === 'function') c[i.role](); } o.callback?.(); }); }
     closePopup() {}
@@ -312,9 +344,9 @@ module.exports = ({ appPath, pkg, resources }) => {
   const dialog = {
     showMessageBox: (...a) => { const o = opt(a); return host.call({ t: 'dialog', title: o.title, message: o.message, detail: o.detail, buttons: o.buttons?.length ? o.buttons : ['OK'], cancelId: refusal(o), checkbox: o.checkboxLabel, checked: o.checkboxChecked }).then((r) => ({ response: r?.response ?? o.cancelId ?? 0, checkboxChecked: !!r?.checked })); },
     showMessageBoxSync: (...a) => { const o = opt(a); host.send({ t: 'toast', text: o.message }); return refusal(o) ?? o.buttons.length - 1; }, showErrorBox: (title, text) => { console.error('[errorBox]', title, text); host.send({ t: 'error', title, text }); },
-    showOpenDialog: (...a) => { const o = opt(a); return host.call({ t: 'open', title: o.title, properties: o.properties || ['openFile'], filters: o.filters, defaultPath: o.defaultPath }).then((r) => ({ canceled: !r?.length, filePaths: r || [] })); }, showOpenDialogSync: () => undefined,
+    showOpenDialog: (...a) => { const o = opt(a); return host.call({ t: 'open', title: o.title, properties: o.properties || ['openFile'], filters: o.filters, defaultPath: o.defaultPath, into: path.join(home, '.cache/from-phone') }).then((r) => ({ canceled: !r?.length, filePaths: r || [] })); }, showOpenDialogSync: () => undefined,
     showSaveDialog: (...a) => { const o = opt(a); return host.call({ t: 'save', title: o.title, defaultPath: o.defaultPath, filters: o.filters }).then((r) => ({ canceled: !r, filePath: r || '' })); }, showSaveDialogSync: () => undefined, showCertificateTrustDialog: () => Promise.resolve() };
-  const shell = { openExternal: (u) => host.call({ t: 'openExternal', url: String(u) }).then(noop), openPath: (p) => host.call({ t: 'openPath', path: p }).then(() => '', (e) => e.message), showItemInFolder: (p) => host.send({ t: 'openPath', path: path.dirname(p) }), beep: noop,
+  const shell = { openExternal: (u) => host.call({ t: 'openExternal', url: String(u) }).then(noop), openPath: (p) => host.call({ t: 'openPath', path: p }).then(() => '', (e) => e.message), showItemInFolder: (p) => host.send({ t: 'openPath', path: p, show: true }), beep: noop,
     trashItem: async (p) => { const d = path.join(home, '.local/share/Trash/files'); await fs.promises.mkdir(d, { recursive: true }); await fs.promises.cp(p, path.join(d, `${path.basename(p)}.${Date.now()}`), { recursive: true }); await fs.promises.rm(p, { recursive: true }); }, readShortcutLink() { throw new Error('Windows only'); }, writeShortcutLink: () => false };
   const state = { width: +process.env.CDA_WIDTH || 1200, height: +process.env.CDA_HEIGHT || 800, scale: +process.env.CDA_SCALE || 1, dark: process.env.CDA_DARK === '1', battery: false, clip: '' };
   const display = () => { const r = { x: 0, y: 0, width: state.width, height: state.height }; return { id: 1, label: 'Phone', bounds: r, workArea: { ...r }, size: { width: r.width, height: r.height }, workAreaSize: { width: r.width, height: r.height }, scaleFactor: state.scale, rotation: 0, internal: true, touchSupport: 'available', monochrome: false, accelerometerSupport: 'available', colorSpace: '', colorDepth: 24, depthPerComponent: 8, displayFrequency: 60, nativeOrigin: { x: 0, y: 0 }, detected: true, maximumCursorSize: { width: 0, height: 0 } }; };
@@ -324,10 +356,20 @@ module.exports = ({ appPath, pkg, resources }) => {
   const nativeTheme = new NativeTheme();
   // Electron's clipboard answers with promises since version 45. The phone's own is asked each time: other apps change it.
   class ClipboardItem { constructor(o) { this.o = o; } get types() { return Object.keys(this.o); } async getType(t) { if (!(t in this.o)) throw new Error(`no ${t}`); const v = await this.o[t]; return v instanceof Blob ? v : new Blob([v], { type: t }); } }
-  const readText = async () => { const r = await host.call({ t: 'clip.read' }).catch(() => null); if (typeof r === 'string') state.clip = r; return state.clip; };
+  const onPhone = async () => (await host.call({ t: 'clip.read', full: true }).catch(() => null)) || {};
+  const readText = async () => { const r = await onPhone(); if (typeof r.text === 'string') state.clip = r.text; return state.clip; };
+  const png = async (v) => (v instanceof NativeImage ? v.toPNG() : Buffer.from(await v.arrayBuffer()));
   const clipboard = { readText, writeText: async (t) => { state.clip = String(t); host.send({ t: 'clip', text: state.clip }); },
-    write: async (d) => { if (!Array.isArray(d)) return clipboard.writeText(d.text ?? d.html ?? ''); const i = d.find((x) => x.types.includes('text/plain')); if (!i) throw new Error('only text can be copied'); return clipboard.writeText(await (await i.getType('text/plain')).text()); },
-    read: async () => { const t = await readText(); return t ? [new ClipboardItem({ 'text/plain': t })] : []; }, readHTML: async () => '', writeHTML: (t) => clipboard.writeText(t), readRTF: async () => '', writeRTF: async () => {}, readImage: () => nativeImage.createEmpty(), writeImage: async () => {}, readBuffer: () => Buffer.alloc(0), writeBuffer: async () => {}, readBookmark: () => ({ title: '', url: '' }), writeBookmark: async () => {}, availableFormats: () => (state.clip ? ['text/plain'] : []), has: () => false, clear: () => clipboard.writeText(''), readFindText: () => '', writeFindText: noop };
+    write: async (d) => {
+      if (!Array.isArray(d)) { if (d.image && !d.image.isEmpty()) return clipboard.writeImage(d.image); state.clip = d.text ?? ''; host.send({ t: 'clip', text: state.clip, html: d.html }); return; }
+      const get = async (t) => { const i = d.find((x) => x.types.includes(t)); return i && i.getType(t); }, image = await get('image/png'), text = await get('text/plain'), html = await get('text/html');
+      if (!image && !text && !html) throw new Error('this kind of content cannot be copied');
+      if (image && !text) { host.send({ t: 'clip', image: (await png(image)).toString('base64') }); return; }
+      state.clip = text ? await text.text() : ''; host.send({ t: 'clip', text: state.clip, html: html ? await html.text() : undefined }); },
+    read: async () => { const r = await onPhone(), o = {}; if (r.text) o['text/plain'] = r.text; if (r.html) o['text/html'] = r.html; if (r.image) o['image/png'] = new Blob([Buffer.from(r.image, 'base64')], { type: 'image/png' }); return Object.keys(o).length ? [new ClipboardItem(o)] : []; },
+    readHTML: async () => (await onPhone()).html || '', writeHTML: async (t) => { host.send({ t: 'clip', text: String(t).replace(/<[^>]*>/g, ''), html: String(t) }); }, readRTF: async () => '', writeRTF: async () => {},
+    readImage: async () => nativeImage.createFromBuffer(Buffer.from((await onPhone()).image || '', 'base64')), writeImage: async (i) => { host.send({ t: 'clip', image: (await png(i)).toString('base64') }); },
+    readBuffer: () => Buffer.alloc(0), writeBuffer: async () => {}, readBookmark: () => ({ title: '', url: '' }), writeBookmark: async () => {}, availableFormats: () => (state.clip ? ['text/plain'] : []), has: () => false, clear: () => clipboard.writeText(''), readFindText: () => '', writeFindText: noop };
   class Notification extends EventEmitter { constructor(o = {}) { super(); Object.assign(this, o); this.nid = crypto.randomUUID(); } static live = new Map(); static isSupported() { return true; } static handleActivation() {} static getHistory() { return Promise.resolve([]); } show() { Notification.live.set(this.nid, this); host.send({ t: 'notify', id: this.nid, title: this.title, body: this.body, silent: !!this.silent }); this.emit('show', ev()); } close() { Notification.live.delete(this.nid); host.send({ t: 'notify.close', id: this.nid }); this.emit('close', ev()); } }
   const powerMonitor = Object.assign(new EventEmitter(), { getSystemIdleState: () => 'active', getSystemIdleTime: () => 0, isOnBatteryPower: () => state.battery, getCurrentThermalState: () => 'nominal' }); Object.defineProperty(powerMonitor, 'onBatteryPower', { get: () => state.battery });
   let psb = 0; const blockers = new Map(); const powerSaveBlocker = { start: (type) => { blockers.set(++psb, type); host.send({ t: 'wake', on: true, type }); return psb; }, stop: (i) => { const type = blockers.get(i); if (!blockers.delete(i)) return false; if (![...blockers.values()].includes(type)) host.send({ t: 'wake', on: false, type }); return true; }, isStarted: (i) => blockers.has(i) };
@@ -350,7 +392,8 @@ module.exports = ({ appPath, pkg, resources }) => {
   host.on('ask.request', async (m) => { let r = 'block'; try { r = await wc(m)?.__mayRequest(m) ?? 'block'; } catch {} host.send({ t: 'request.answer', rid: m.rid, r }); }); 
   host.on('ask.permission', (m) => { const w = wc(m), f = w?.session.pr, r = (ok) => host.send({ t: 'request.answer', rid: m.rid, r: ok ? 'ok' : 'block' }); if (!f) return r(false);
     try { f(w, 'media', r, { mediaTypes: m.kinds, securityOrigin: m.origin, requestingUrl: m.origin, isMainFrame: m.main }); } catch { r(false); } });
-  host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || ''));
+  host.on('wc.open', (m) => wc(m)?.__windowOpen(m.url, m.name || '', m.features || '', !!m.top));
+  host.on('key', (m) => { let took = false; try { took = !!wc(m)?.__key(m); } finally { host.send({ t: 'key.done', rid: m.rid, took }); } });
   host.on('fetch', (m) => (wc(m)?.session ?? Session.defaultSession()).__serve(m, wc(m), host));
   host.on('win.resized', (m) => windows.get(m.win)?.__resize(m.bounds)); host.on('win.focused', (m) => windows.get(m.win)?.__focus(m.on)); host.on('win.close', (m) => windows.get(m.win)?.close());
   host.on('state', (m) => { const dark = nativeTheme.shouldUseDarkColors, bat = state.battery; Object.assign(state, m.state); if (dark !== nativeTheme.shouldUseDarkColors) nativeTheme.emit('updated'); if (bat !== state.battery) powerMonitor.emit(state.battery ? 'on-battery' : 'on-ac'); if (m.state.width) for (const w of windows.values()) w.__fit(); if (m.state.width) screen.emit('display-metrics-changed', ev(), display(), ['bounds', 'workArea']); });

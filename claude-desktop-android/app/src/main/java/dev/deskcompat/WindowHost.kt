@@ -25,9 +25,9 @@ import java.util.concurrent.*
 class WindowHost(private val app: Context, private val link: () -> HostLink?, private val linux: Linux) {
     // Views must outlive any one activity, so they get a context whose base can be swapped.
     private val a = MutableContextWrapper(android.view.ContextThemeWrapper(app, R.style.App)); val stage = FrameLayout(a); private val ui = android.os.Handler(android.os.Looper.getMainLooper())
-    private var act: MainActivity? = null; private val waiting = ArrayList<JSONObject>(); private val prefs = app.getSharedPreferences("app", 0); private var restored = false
-    fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
-    fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.forEach { (d, m) -> if (m != null) { d.setOnDismissListener(null); waiting += m }; d.dismiss() }; dialogs.clear(); (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
+    private var act: MainActivity? = null; private val hand = Handover(app); private val waiting = ArrayList<JSONObject>(); private val prefs = app.getSharedPreferences("app", 0); private var restored = false
+    fun attach(x: MainActivity) { act = x; a.baseContext = x; (stage.parent as? android.view.ViewGroup)?.removeView(stage); x.root.addView(stage, 0, FrameLayout.LayoutParams(-1, -1)); val l = waiting.toList(); waiting.clear(); l.forEach(::handle); state() }
+    fun detach(x: MainActivity) { if (act !== x) return; act = null; dialogs.forEach { (d, m) -> if (m != null) { d.setOnDismissListener(null); waiting += m }; d.dismiss() }; dialogs.clear(); unfill(); keys(null); (stage.parent as? android.view.ViewGroup)?.removeView(stage); a.baseContext = android.view.ContextThemeWrapper(app, R.style.App) }
     /** Off screen, a page Android removed stays removed: loading it again would only get it removed again. */
     private var visible = true
     fun visible(on: Boolean) { visible = on; if (on) { noticeCookies(); wcs.values.filter { it.gone != null }.forEach(::tellGone) } }
@@ -53,7 +53,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     /** On a full start, Claude opens a home page. Go to the page that was open last instead. */
     private fun resume(url: String): String { if (restored || !Resume.isHome(url)) return url; restored = true; return Resume.at(url, page()) }
 
-    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; var named: Pair<String, String>? = null; var zoom = 1.0; val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
+    private inner class Wc(val id: Int, val cfg: JSONObject) { lateinit var web: WebView; var proxy: JavaScriptReplyProxy? = null; val queue = ArrayList<String>(); var url = ""; var ua = cfg.optString("ua"); var place: JSONObject? = null; var loadId = 0; var failed = false; var broken = false; var offline = false; var why = "ERR_FAILED"; var gone: String? = null; var named: Pair<String, String>? = null; var zoom = 1.0; val input = Input(id, ::send); val frames = ArrayList<JavaScriptReplyProxy>(); val saving = HashSet<String>(); val secret = cfg.getString("secret"); val partition = cfg.optString("partition"); val direct = cfg.optBoolean("direct") }
     private class Win(val box: FrameLayout, val main: Boolean, var b: JSONObject, var shown: Boolean = false, var sent: String = "")
     private class Fetch { val head = CompletableFuture<JSONObject>(); val body = LinkedBlockingQueue<Any>() }
     private val wcs = ConcurrentHashMap<Int, Wc>(); private val wins = LinkedHashMap<Int, Win>(); private val fetches = ConcurrentHashMap<String, Fetch>(); private val syncs = ConcurrentHashMap<String, CompletableFuture<JSONObject>>(); private val navs = HashMap<String, Pair<Wc, String>>(); private val asks = ConcurrentHashMap<String, CompletableFuture<String>>()
@@ -77,7 +77,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     /** How much the keyboard takes. It shrinks the page directly. Claude's window code, written for computers, never hears about it. */
     @Suppress("DEPRECATION") private fun covered() = stage.rootWindowInsets?.let { (it.systemWindowInsetBottom - it.stableInsetBottom).coerceAtLeast(0) } ?: 0
     private fun keyboard() = covered() > 0
-    private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", ((stage.height + covered()) / d).toInt())
+    private fun size() = JSONObject().put("x", 0).put("y", 0).put("width", (stage.width / d).toInt()).put("height", ((stage.height + covered() + (bar?.height ?: 0)) / d).toInt())
     private fun resized(id: Int, w: Win) { if (stage.width == 0) return; val n = size(); if (n.toString() == w.sent) return; w.sent = n.toString(); w.b = n; send(msg("win.resized", "win" to id, "bounds" to w.b)) }
     private fun dark() = when (theme) { "dark" -> true; "light" -> false; else -> a.resources.configuration.uiMode and 48 == 32 }
     @Suppress("DEPRECATION") private fun paint(w: Wc) = paint(w.web)
@@ -87,7 +87,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun size(w: Wc, v: WebView = w.web) { v.settings.textZoom = (100 * w.zoom * a.resources.configuration.fontScale.coerceIn(0.85f, 1.3f)).toInt() }
     private var told = ""; private fun may(p: String) = if (app.checkSelfPermission(p) == android.content.pm.PackageManager.PERMISSION_GRANTED) "granted" else "not-determined"
     fun state(again: Boolean = true) { if (stage.width == 0) return; val m = size().apply { remove("x"); remove("y") }.put("scale", d.toDouble()).put("dark", a.resources.configuration.uiMode and 48 == 32).put("media", JSONObject().put("microphone", may(android.Manifest.permission.RECORD_AUDIO)).put("camera", may(android.Manifest.permission.CAMERA))); if (!again && m.toString() == told) return; told = m.toString(); send(msg("state", "state" to m)) }
-    fun clear() { cool(); dialogs.keys.forEach { it.setOnDismissListener(null); it.dismiss() }; dialogs.clear(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
+    fun clear() { cool(); unfill(); keys(null); dialogs.keys.forEach { it.setOnDismissListener(null); it.dismiss() }; dialogs.clear(); wcs.values.forEach { it.web.destroy() }; wcs.clear(); wins.clear(); stage.removeAllViews(); fetches.values.forEach { it.head.cancel(true); it.body.put(END) }; syncs.values.forEach { it.cancel(true) }; asks.values.forEach { it.complete("block") }; asks.clear(); fetches.clear(); syncs.clear(); navs.clear(); waiting.clear(); healthy = false; restored = false }
 
     // ---- custom schemes ride on https hosts that cannot exist, which gives them a proper secure origin
     private fun map(u: String) = Regex("^([a-z][a-z0-9+.-]*)://([^/?#]*)(.*)$", RegexOption.IGNORE_CASE).find(u)?.let { val (s, h, r) = it.destructured; if (s == "https" || s == "http") u else "https://${h.ifEmpty { "local" }}.$s$FAKE${r.ifEmpty { "/" }}" } ?: u
@@ -105,7 +105,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     } }
     private fun post(w: Wc, m: JSONObject) { val p = w.proxy; if (p == null) { if (m.optString("k") != "reply") w.queue += m.toString() } else p.postMessage(m.toString()) }
 
-    private val needsScreen = setOf("dialog", "menu", "open", "save", "openExternal", "download", "win.minimize", "media.ask")
+    private val needsScreen = setOf("dialog", "menu", "open", "save", "openExternal", "openPath", "wc.print", "download", "win.minimize", "media.ask")
     private fun handle(m: JSONObject) { if (act == null && m.getString("t") in needsScreen) { waiting += m; return }; val w = if (m.has("wc")) wcs[m.getInt("wc")] else null
         when (m.getString("t")) {
         "wc.create" -> { val n = Wc(m.getInt("wc"), m); n.web = build(n); wcs[n.id] = n }
@@ -117,9 +117,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "wc.go" -> w?.let { it.failed = false; it.web.goBackOrForward(m.getInt("offset")) }; "wc.reload" -> w?.let(::reload); "wc.stop" -> w?.web?.stopLoading(); "wc.focus" -> w?.web?.let { if (!it.hasFocus()) it.requestFocus() }
         "wc.zoom" -> w?.let { it.zoom = m.getDouble("zoom"); size(it) }; "wc.ua" -> w?.web?.settings?.userAgentString = m.getString("ua")
         "wc.find" -> w?.web?.let { if (m.isNull("text")) it.clearMatches() else it.findAllAsync(m.getString("text")) }
-        "wc.edit" -> if (m.getString("cmd") == "paste") clip()?.let { w?.web?.evaluateJavascript("document.execCommand('insertText',false,${JSONObject.quote(it)})", null) } else w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
+        "wc.edit" -> if (m.getString("cmd") == "paste") hand.paste { o -> o.optString("text").takeIf { it.isNotEmpty() }?.let { ui.post { w?.web?.evaluateJavascript("document.execCommand('insertText',false,${JSONObject.quote(it)})", null) } } } else w?.web?.evaluateJavascript("document.execCommand(${JSONObject.quote(m.getString("cmd"))})", null)
         "wc.destroy" -> w?.let { wcs.remove(it.id); (it.web.parent as? FrameLayout)?.removeView(it.web); it.web.destroy() }
-        "wc.capture" -> re(m, null)
+        "wc.capture" -> capture(w, m)
         "win.create" -> { val main = m.optBoolean("main"); val box = FrameLayout(a).apply { visibility = View.GONE; if (!main) elevation = 8 * d; if (!m.optBoolean("transparent")) setBackgroundColor(a.getColor(R.color.bg)) }; val n = Win(box, main, m.getJSONObject("bounds")); wins[m.getInt("win")] = n; stage.addView(box); fit(n); if (main) resized(m.getInt("win"), n) }
         "win.show" -> wins[m.getInt("win")]?.let { it.shown = true; it.box.visibility = View.VISIBLE; front(it.box) }; "win.focus" -> wins[m.getInt("win")]?.takeIf { it.shown }?.let { front(it.box) }
         "win.hide" -> wins[m.getInt("win")]?.let { it.shown = false; it.box.visibility = View.GONE }; "win.minimize" -> if (wins[m.getInt("win")]?.main == true) act!!.moveTaskToBack(true)
@@ -127,20 +127,39 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         "answer" -> navs.remove(m.getString("rid"))?.let { (v, u) -> if (m.optBoolean("ok") && wcs[v.id] === v) { v.failed = false; v.web.loadUrl(u) } }
         "cookies.get", "cookies.set", "cookies.remove", "cookies.header", "cookies.store" -> cookies(m)
         "ses.clear" -> { val p = m.optString("partition"); if (m.getString("what") == "cache") wcs.values.firstOrNull { it.partition == p }?.web?.clearCache(true) else clearData(p, strings(m, "kinds"), strings(m, "origins")); if (m.has("id")) re(m, true) }
-        "openExternal" -> { val u = Uri.parse(m.getString("url")); if (u.scheme in setOf("https", "http", "mailto")) { act!!.startActivity(Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE)); re(m, true) } else send(JSONObject().put("re", m.getInt("id")).put("error", "blocked link type")) }
-        "openPath" -> { Toast.makeText(a, "Saved in ${m.getString("path")}", Toast.LENGTH_LONG).show(); if (m.has("id")) re(m, true) }
+        "openExternal" -> { val u = Uri.parse(m.getString("url")).normalizeScheme(); if (u.scheme in setOf("https", "http", "mailto", "tel", "sms")) { act!!.startActivity(Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); re(m, true) } else send(JSONObject().put("re", m.getInt("id")).put("error", "blocked link type")) }
+        "openPath" -> { val p = m.getString("path"); val f = linux.real(p); if (!f.exists()) throw java.io.FileNotFoundException("$p does not exist"); hand.open(act!!, f, p, m.optBoolean("show")); if (m.has("id")) re(m, true) }
         "download" -> act!!.download(m.getString("url"), null, null, null)
-        "clip" -> a.getSystemService(android.content.ClipboardManager::class.java).setPrimaryClip(android.content.ClipData.newPlainText("", m.getString("text")))
-        "clip.read" -> re(m, clip()); "media.ask" -> act!!.media(listOf(m.optString("kind"))) { re(m, it) }
+        "clip" -> hand.copy(m); "clip.read" -> hand.paste { re(m, it) }
+        "media.ask" -> act!!.media(listOf(m.optString("kind"))) { re(m, it) }
+        "wc.print" -> { w?.let(::print); re(m, w != null) }
+        "key.done" -> m.optString("rid").let { k -> wcs.values.forEach { it.input.done(k, m.optBoolean("took")) } }
         "toast", "error" -> Toast.makeText(a, m.optString("text", m.optString("title")), Toast.LENGTH_LONG).show()
         "dialog" -> dialog(m); "menu" -> menu(m, m.getJSONArray("items"))
-        "open" -> { val p = m.getJSONArray("properties").toString(); act!!.pick("openDirectory" in p, false, m.optString("defaultPath"), null) { re(m, JSONArray(listOfNotNull(it))) } }
-        "save" -> { val f = m.optString("defaultPath"); act!!.pick(true, true, f.substringBeforeLast('/', ""), f.substringAfterLast('/').ifEmpty { "file" }) { re(m, it) } }
+        "open" -> { val p = m.getJSONArray("properties").toString(); val into = m.optString("into"); val types = m.optJSONArray("filters")?.let { l -> (0 until l.length()).flatMap { i -> l.getJSONObject(i).optJSONArray("extensions").let { e -> List(e?.length() ?: 0) { e!!.getString(it).lowercase() } } } }.orEmpty()
+            act!!.pick("openDirectory" in p, false, m.optString("defaultPath"), null, if ("*" in types) emptyList() else types, { l -> hand.bring(l, linux.real(into)).map { into + "/" + it.relativeTo(linux.real(into)).path } }, "multiSelections" in p) { re(m, JSONArray(it)) } }
+        "save" -> { val f = m.optString("defaultPath"); act!!.pick(true, true, f.substringBeforeLast('/', ""), f.substringAfterLast('/').ifEmpty { "file" }) { re(m, it.firstOrNull()) } }
         "theme" -> { theme = m.optString("source", "system"); wcs.values.forEach(::paint) }; "relaunch", "app.focus", "ses.ua" -> {}
         else -> if (m.has("id")) re(m, null)
     } }
 
-    private fun clip(): String? = runCatching { a.getSystemService(android.content.ClipboardManager::class.java).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(a)?.toString() }.getOrNull()
+    private fun print(w: Wc) { val x = act ?: return; val t = w.web.title.orEmpty().ifEmpty { "Claude" }; x.getSystemService(android.print.PrintManager::class.java).print(t, w.web.createPrintDocumentAdapter(t), null) }
+    private fun capture(w: Wc?, m: JSONObject) { val v = w?.web; if (v == null || v.width == 0 || v.height == 0) return re(m, null); val o = m.optJSONObject("rect"); fun at(k: String, all: Int) = o?.let { (it.optDouble(k, 0.0) * d).toInt() } ?: all
+        val x = at("x", 0).coerceIn(0, v.width - 1); val y = at("y", 0).coerceIn(0, v.height - 1); val b = android.graphics.Bitmap.createBitmap(at("width", v.width).coerceIn(1, v.width - x), at("height", v.height).coerceIn(1, v.height - y), android.graphics.Bitmap.Config.ARGB_8888)
+        v.draw(android.graphics.Canvas(b).apply { translate(-(x + v.scrollX).toFloat(), -(y + v.scrollY).toFloat()) }); kotlin.concurrent.thread(name = "capture") { re(m, hand.encode(b)); b.recycle() } }
+
+    private var full: Pair<View, WebChromeClient.CustomViewCallback>? = null
+    private fun fill(v: View, cb: WebChromeClient.CustomViewCallback) { unfill(); full = v to cb; v.elevation = 100 * d; v.setBackgroundColor(Color.BLACK); stage.addView(v, FrameLayout.LayoutParams(-1, -1)) }
+    private fun unfill(tell: Boolean = true) { val (v, cb) = full ?: return; full = null; stage.removeView(v); if (tell) cb.onCustomViewHidden() }
+
+    // ---- phone keyboards lack the keys a terminal needs, so a row of them stands below the page while one has the cursor
+    private var bar: android.widget.LinearLayout? = null; private var typing: Wc? = null
+    private fun keys(w: Wc?) { val x = act; typing = w; if (w != null && bar != null) return; bar?.let { (it.parent as? android.view.ViewGroup)?.removeView(it) }; bar = null; room(0)
+        if (w == null || x == null || a.resources.configuration.hardKeyboardHidden == android.content.res.Configuration.HARDKEYBOARDHIDDEN_NO) return; val h = (44 * d).toInt()
+        bar = android.widget.LinearLayout(x).apply { setBackgroundColor(x.getColor(R.color.surface)); for ((t, code, meta) in Input.TERMINAL) addView(android.widget.TextView(x).apply { text = t; gravity = android.view.Gravity.CENTER; textSize = 15f; setTextColor(x.getColor(R.color.on_surface)); isFocusable = false; isClickable = true; setOnClickListener { typing?.let { it.input.press(it.web, code, meta) } } }, android.widget.LinearLayout.LayoutParams(0, -1, 1f)) }
+        x.root.addView(bar, 1, FrameLayout.LayoutParams(-1, h, android.view.Gravity.BOTTOM)); room(h) }
+    private fun room(h: Int) { val lp = stage.layoutParams as? FrameLayout.LayoutParams ?: return; if (lp.bottomMargin != h) { lp.bottomMargin = h; stage.layoutParams = lp } }
+
     private fun strings(m: JSONObject, k: String) = m.optJSONArray(k)?.let { l -> List(l.length()) { l.getString(it) } }
     /** Clears exactly what was asked for: null kinds or origins mean all of them. */
     private fun clearData(p: String, kinds: List<String>?, origins: List<String>?) { if (p.isNotEmpty() && profile(p) == null) return // old WebViews keep one shared store; never clear Claude's own sign-in through it
@@ -173,15 +192,26 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         paint(v); size(w, v)
         // Keep the page's process important even while the app is in the background, so it has less to catch up on.
         v.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false); v.setBackgroundColor(if (w.cfg.optBoolean("transparent")) Color.TRANSPARENT else a.getColor(R.color.bg)); jar(w.partition).setAcceptThirdPartyCookies(v, true); v.overScrollMode = View.OVER_SCROLL_NEVER; v.isVerticalScrollBarEnabled = false; v.isHorizontalScrollBarEnabled = false
-        if (!w.direct) { WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> if (isMain) fromPage(w, message.data ?: return@addWebMessageListener, source, proxy) }
+        if (!w.direct) { WebViewCompat.addWebMessageListener(v, "__cdaPost", setOf("*")) { _, message, source, isMain, proxy -> val t = message.data ?: return@addWebMessageListener; if (isMain) fromPage(w, t, source, proxy) else fromFrame(w, t, proxy) }
         WebViewCompat.addDocumentStartJavaScript(v, w.cfg.getString("script"), setOf("*")) }
-        v.setDownloadListener { url, ua, cd, mime, _ -> if (w.direct) Unit else if (url.startsWith("blob:")) { if (w.partition.isEmpty()) post(w, msg("", "k" to "blob", "url" to url)) } else act?.download(url, cd, mime, ua, w.named?.takeIf { it.first == url }?.second) }
+        v.setDownloadListener { url, ua, cd, mime, _ -> val name = w.named?.takeIf { it.first == url }?.second; if (w.direct) Unit else if (url.startsWith("blob:")) { if (w.partition.isEmpty()) blob(w, url) } else if (Uri.parse(url).host?.endsWith(FAKE) == true) relay(w, url, cd, mime, name) else act?.download(url, cd, mime, ua, name) }
+        v.setOnTouchListener { x, e -> w.input.touch(x, e); false }; v.setOnKeyListener { x, _, e -> w.input.key(x, e) }
         v.webViewClient = Client(w); v.webChromeClient = Chrome(w); return v }
+
+    /** Only the page or frame that made a blob: address can read it. */
+    private fun blob(w: Wc, url: String) { if (url.startsWith("blob:" + origin(w.url) + "/")) return post(w, msg("", "k" to "blob", "url" to url)); w.saving += url; w.frames.forEach { runCatching { it.postMessage(JSONObject().put("url", url).toString()) } } }
+    private fun fromFrame(w: Wc, text: String, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
+        "frame" -> { if (w.frames.size >= 64) w.frames.removeAt(0); w.frames += proxy }
+        "blob" -> if (m.optString("url") in w.saving) { if (m.has("err") || m.optBoolean("last")) w.saving -= m.getString("url"); act?.saveBlob(m) } } }
+    private fun relay(w: Wc, url: String, cd: String?, mime: String?, name: String?) = kotlin.concurrent.thread(name = "relay") { val r = viaMain(w, url, "GET", emptyMap(), "other"); val f = hand.given("relay-${seq.incrementAndGet()}")
+        val ok = r.statusCode < 400 && runCatching { r.data.use { i -> f.outputStream().use { i.copyTo(it) } } }.isSuccess; ui.post { if (ok) act?.keep(f, FileName.of(url, cd, name, MimeTypeMap.getSingleton().getExtensionFromMimeType(mime ?: r.mimeType)), true) else { f.delete(); Toast.makeText(app, "Download failed", Toast.LENGTH_LONG).show() } } }
 
     private fun fromPage(w: Wc, text: String, source: Uri, proxy: JavaScriptReplyProxy) { val m = runCatching { JSONObject(text) }.getOrNull() ?: return; when (m.optString("t")) {
         "blob" -> if (w.partition.isEmpty()) act?.saveBlob(m)
-        "open" -> send(msg("wc.open", "wc" to w.id, "url" to unmap(m.getString("url"))))
-        "clip.read" -> if (w.partition.isEmpty() && ours("$source")) post(w, msg("", "k" to "clip", "rid" to m.getInt("rid"), "doc" to m.getString("doc"), "text" to clip().orEmpty()))
+        "open" -> send(msg("wc.open", "wc" to w.id, "url" to unmap(m.getString("url")), "top" to true))
+        "print" -> print(w); "terminal" -> if (m.optBoolean("on")) keys(w) else ui.postDelayed({ if (typing === w) w.web.evaluateJavascript("!!document.activeElement?.closest('.xterm')") { if (it != "true" && typing === w) keys(null) } }, 150)
+        "clip.write" -> if (w.partition.isEmpty() && ours("$source")) hand.copy(JSONObject().put("image", m.getString("image")))
+        "clip.read" -> if (w.partition.isEmpty() && ours("$source")) hand.paste { o -> ui.post { post(w, o.put("k", "clip").put("rid", m.getInt("rid")).put("doc", m.getString("doc"))) } }
         "named" -> w.named = m.getString("url") to m.getString("name")
         "ready" -> { w.proxy = proxy; w.queue.forEach(proxy::postMessage); w.queue.clear(); if (BuildConfig.DEBUG) android.util.Log.i("cda", "page ready ${source} exposes ${m.optJSONArray("exposed")?.length()}") }
         // The origin comes from WebView itself; a page cannot claim to be another site.
@@ -200,9 +230,10 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun direct(w: Wc, r: WebResourceRequest): WebResourceResponse? { val rid = "q${seq.incrementAndGet()}"; val f = CompletableFuture<String>(); asks[rid] = f; send(msg("ask.request", "rid" to rid, "wc" to w.id, "url" to r.url.toString(), "method" to r.method, "headers" to JSONObject(r.requestHeaders as Map<*, *>), "type" to type(r)))
         return when (try { f.get(10, TimeUnit.SECONDS) } catch (e: Exception) { asks.remove(rid); "block" }) { "ok" -> null; "relay" -> viaMain(w, r); else -> WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))) } }
 
-    private fun viaMain(w: Wc, r: WebResourceRequest): WebResourceResponse { val rid = "f${seq.incrementAndGet()}"; val f = Fetch(); fetches[rid] = f
-        send(msg("fetch", "rid" to rid, "wc" to w.id, "url" to unmap(r.url.toString()), "method" to r.method, "headers" to JSONObject(r.requestHeaders as Map<*, *>), "type" to type(r)))
-        val h = try { f.head.get(60, TimeUnit.SECONDS) } catch (e: Exception) { fetches.remove(rid); w.failed = w.failed || r.isForMainFrame; return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0))) }
+    private fun viaMain(w: Wc, r: WebResourceRequest) = viaMain(w, r.url.toString(), r.method, r.requestHeaders, type(r))
+    private fun viaMain(w: Wc, url: String, method: String, headers: Map<String, String>, type: String): WebResourceResponse { val rid = "f${seq.incrementAndGet()}"; val f = Fetch(); fetches[rid] = f
+        send(msg("fetch", "rid" to rid, "wc" to w.id, "url" to unmap(url), "method" to method, "headers" to JSONObject(headers as Map<*, *>), "type" to type))
+        val h = try { f.head.get(60, TimeUnit.SECONDS) } catch (e: Exception) { fetches.remove(rid); w.failed = w.failed || type == "mainFrame"; return WebResourceResponse("text/plain", "utf-8", 404, "Not Found", emptyMap(), ByteArrayInputStream(ByteArray(0))) }
         val hs = LinkedHashMap<String, String>(); h.getJSONArray("headers").let { l -> for (i in 0 until l.length()) l.getJSONArray(i).let { k -> hs.merge(k.getString(0), k.getString(1)) { x, y -> "$x, $y" } } }
         val ct = hs.entries.firstOrNull { it.key.equals("content-type", true) }?.value ?: "application/octet-stream"; val code = h.getInt("status").let { if (it in 300..399 || it < 200) 404 else it }
         val body = object : InputStream() { var cur = ByteArray(0); var at = 0; var done = false
@@ -218,7 +249,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
             // WebView never hands over what a page sends, so sending is left to the page once the filters agree.
             w.partition.isNotEmpty() -> if (r.method == "GET" || r.method == "HEAD") viaMain(w, r) else direct(w, r); else -> null } }
         override fun shouldOverrideUrlLoading(v: WebView, r: WebResourceRequest): Boolean { if (!r.isForMainFrame || (r.isRedirect && w.partition.isEmpty())) return false; val rid = "n${seq.incrementAndGet()}"; navs[rid] = w to r.url.toString(); send(msg("ask.navigate", "wc" to w.id, "rid" to rid, "url" to unmap(r.url.toString()), "redirect" to r.isRedirect)); return true }
-        override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; w.offline = false; if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)); if (w.partition.isEmpty()) { remember(url); jar("").flush() } }
+        override fun onPageStarted(v: WebView, url: String, icon: android.graphics.Bitmap?) { w.url = url; w.offline = false; w.frames.clear(); w.saving.clear(); if (typing === w) keys(null); if (url == "about:blank") w.proxy = null; ev(w, "start", "url" to unmap(url)); ev(w, "commit", "url" to unmap(url)); if (w.partition.isEmpty()) { remember(url); jar("").flush() } }
         override fun doUpdateVisitedHistory(v: WebView, url: String, reload: Boolean) { if (url != w.url) { w.url = url; ev(w, "inpage", "url" to unmap(url), *hist(v)); if (w.partition.isEmpty()) remember(url) } else ev(w, "hist", *hist(v)) }
         override fun onPageCommitVisible(v: WebView, url: String) { ev(w, "dom"); ev(w, "paint"); if (ours(url)) shown() }
         /** Claude's page is on screen, or would be if there were a network. Either way this version works. */
@@ -230,6 +261,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     }
     private inner class Chrome(val w: Wc) : WebChromeClient() {
         override fun onConsoleMessage(m: ConsoleMessage): Boolean { ev(w, "console", "level" to if (m.messageLevel() == ConsoleMessage.MessageLevel.ERROR) "error" else "info", "message" to m.message(), "line" to m.lineNumber(), "source" to m.sourceId()); return true }
+        override fun onShowCustomView(v: View, cb: CustomViewCallback) = fill(v, cb)
+        override fun onHideCustomView() = unfill(false)
+        override fun onGeolocationPermissionsShowPrompt(o: String, cb: GeolocationPermissions.Callback) = cb.invoke(o, false, false)
         override fun onReceivedTitle(v: WebView, t: String) = ev(w, "title", "title" to t)
         override fun onCreateWindow(v: WebView, dialog: Boolean, gesture: Boolean, res: Message): Boolean { if (!gesture) return false; val t = WebView(a); (res.obj as WebView.WebViewTransport).webView = t.also { it.webViewClient = NewWindow(w, it) }; res.sendToTarget(); return true }
         override fun onShowFileChooser(v: WebView, cb: ValueCallback<Array<Uri>>, p: FileChooserParams): Boolean { val x = act ?: return false; x.chooseFiles(p, cb); return true }
@@ -264,7 +298,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun open(d: AlertDialog, question: JSONObject? = null) { dialogs.keys.removeAll { !it.isShowing }; dialogs[d] = question; d.show() }
 
     /** Back closes a window, then whatever lies open on the page, then goes a page back. `none` runs if there was nothing. */
-    fun back(none: () -> Unit) { wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return }
+    fun back(none: () -> Unit) { if (full != null) return unfill(); wins.entries.lastOrNull { !it.value.main && it.value.shown }?.let { send(msg("win.close", "win" to it.key)); return }
         val w = wcs.values.filter { it.place?.optBoolean("visible") == true && ours(it.url) }.maxByOrNull { it.place!!.optInt("z") } ?: return none()
         var done = false; fun end(r: String?) { if (done) return; done = true; if (r == "true" || wcs[w.id] !== w) Unit else if (r != null && w.web.canGoBack()) w.web.goBack() else none() }
         w.web.evaluateJavascript("window.__cdaBack?.()") { end(it ?: "null") }; ui.postDelayed({ end(null) }, 1000) } // a page that hangs never answers, and back must still leave the app

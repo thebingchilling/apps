@@ -33,7 +33,7 @@
   const receive = (m) => {
     if (m.k === 'reply') { const p = pend.get(m.rid); if (!p || m.doc !== doc) return; pend.delete(m.rid); m.err ? p.rej(new Error(m.err)) : p.res(dec(m.v)); }
     else if (m.k === 'msg') ipc.emit(m.c, { ...E, ports: (m.ports || []).map((id) => { const c = new MessageChannel(); link(id, c.port1); return c.port2; }) }, ...dec(m.a));
-    else if (m.k === 'port') ports.get(m.id)?.postMessage(dec(m.a)); else if (m.k === 'portclose') { ports.get(m.id)?.close(); ports.delete(m.id); } else if (m.k === 'blob') giveBlob(m.url); else if (m.k === 'clip' && m.doc === doc) { pastes.get(m.rid)?.(m.text); pastes.delete(m.rid); } };
+    else if (m.k === 'port') ports.get(m.id)?.postMessage(dec(m.a)); else if (m.k === 'portclose') { ports.get(m.id)?.close(); ports.delete(m.id); } else if (m.k === 'blob') giveBlob(m.url); else if (m.k === 'clip' && m.doc === doc) { pastes.get(m.rid)?.(m); pastes.delete(m.rid); } };
   // Values crossing the bridge are copied and frozen, as Electron does.
   const bridge = (v, d = 0) => { if (d > 100) throw new Error('too deep'); if (typeof v === 'function') { const f = (...a) => { const r = v(...a); return r && typeof r.then === 'function' ? r.then((x) => bridge(x)) : bridge(r); }; return Object.freeze(f); }
     if (v === null || typeof v !== 'object' || v instanceof Element || v instanceof Promise || v instanceof Date || v instanceof Error || v instanceof Blob || v instanceof ArrayBuffer || ArrayBuffer.isView(v) || v instanceof Map || v instanceof Set || v instanceof MessagePort) return v;
@@ -53,8 +53,18 @@
   addEventListener('click', (e) => { const a = e.composedPath().find((x) => x instanceof HTMLAnchorElement); if (e.isTrusted && !e.defaultPrevented && a?.href && a.target === '_blank' && !a.hasAttribute('download') && !a.relList.contains('opener') && out(a.href)) e.preventDefault(); });
   const giveBlob = async (url) => { try { const b = blobs.get(bare(url)) || await (await fetch(url)).blob(), N = 393216; for (let i = 0; i === 0 || i < b.size; i += N) post(JS({ t: 'blob', url, name: names.get(bare(url)) || b.name || '', mime: b.type, first: i === 0, last: i + N >= b.size, d: b64(new Uint8Array(await b.slice(i, i + N).arrayBuffer())) })); } catch (e) { post(JS({ t: 'blob', url, err: String(e) })); } };
   // WebView always refuses pages the clipboard. Android hands it to the app, so ask there, and only right after a tap.
-  const pastes = new Map();
-  if (globalThis.navigator?.clipboard) navigator.clipboard.readText = () => (navigator.userActivation?.isActive ? new Promise((res) => { const id = ++n; pastes.set(id, res); post(JS({ t: 'clip.read', rid: id, doc })); }) : Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError')));
+  const pastes = new Map(), denied = () => Promise.reject(new DOMException('Read permission denied.', 'NotAllowedError'));
+  const paste = () => new Promise((res) => { const id = ++n; pastes.set(id, res); post(JS({ t: 'clip.read', rid: id, doc })); });
+  const clip = globalThis.navigator?.clipboard;
+  if (clip) {
+    const write = clip.write?.bind(clip), bytes = async (b) => b64(new Uint8Array(await b.arrayBuffer()));
+    clip.readText = () => (navigator.userActivation?.isActive ? paste().then((m) => m.text || '') : denied());
+    clip.read = () => (navigator.userActivation?.isActive ? paste().then((m) => { const o = {}; if (m.text) o['text/plain'] = new Blob([m.text], { type: 'text/plain' }); if (m.html) o['text/html'] = new Blob([m.html], { type: 'text/html' });
+      if (m.image) o['image/png'] = new Blob([Uint8Array.from(UNB(m.image), (c) => c.charCodeAt(0))], { type: 'image/png' }); return Object.keys(o).length ? [new ClipboardItem(o)] : []; }) : denied());
+    // WebView accepts a picture and then loses it.
+    clip.write = async (l) => { const i = [...l].find((x) => x.types.includes('image/png')); if (!i) return write(l); if (!navigator.userActivation?.isActive) throw new DOMException('Write permission denied.', 'NotAllowedError'); post(JS({ t: 'clip.write', image: await bytes(await i.getType('image/png')) })); };
+  }
+  window.print = () => post(JS({ t: 'print' }));
   const exposed = []; let zoom = 1;
   const electron = { ipcRenderer: ipc,
     contextBridge: { exposeInMainWorld: (k, v) => { exposed.push(k); Object.defineProperty(window, k, { value: bridge(v), enumerable: true, configurable: false, writable: false }); }, exposeInIsolatedWorld() {}, executeInMainWorld: ({ func, args = [] }) => func(...args) },

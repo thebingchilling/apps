@@ -64,6 +64,9 @@
     const s = swipe; swipe = null; if (!s?.moved || e.timeStamp - s.at > 80) return; let last = performance.now();
     const run = (now) => { const ms = Math.min(50, now - last); last = now; s.speed *= 0.997 ** ms; if (Math.abs(s.speed) < 0.03 || !s.on.isConnected) return; turn(s, s.speed * ms); glide = requestAnimationFrame(run); }; glide = requestAnimationFrame(run); }, { capture: true, passive: true });
   addEventListener('touchcancel', () => { swipe = null; }, { capture: true, passive: true });
+  // Phone keyboards lack the keys a terminal needs. The app shows a row of them while one has the cursor.
+  const terminal = (e) => e instanceof HTMLElement && e.tagName === 'TEXTAREA' && !!e.closest('.xterm'), say = (on) => { if (typeof port === 'object' && port) port.postMessage(JSON.stringify({ t: 'terminal', on })); };
+  addEventListener('focusin', (e) => { if (terminal(e.target)) say(true); }, true); addEventListener('focusout', (e) => { if (terminal(e.target)) say(false); }, true);
   // The back gesture first closes what lies on top, as in any Android app. What ignores Escape once does not hold up the next one.
   const tried = new WeakSet();
   Object.defineProperty(window, '__cdaBack', { value: () => {

@@ -6,24 +6,23 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 ## How it works
 | Folder | What it is |
 |---|---|
-| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts, `prime.js` prepares it for a new version before its first start |
-| `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot, `Updates.kt` fetches new versions of Claude and of this app |
-| `device/` | Scripts that run on the phone: `setup.sh` installs and updates, `start.sh` starts and rolls back |
+| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `frame.js` in pages embedded in it, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts, `prime.js` prepares it for a new version before its first start |
+| `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot and starts Claude there with nothing in between, `Versions.kt` picks the version to start and goes back from one that fails, `Input.kt` reports taps and keys to Claude, `Handover.kt` exchanges files and the clipboard with other apps, `Updates.kt` fetches new versions of Claude and of this app |
+| `device/` | Scripts that run on the phone: `setup.sh` installs and updates |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
 
 ## Updates
-Every four hours, on Wi-Fi and whether or not Claude is open, the app asks Anthropic's signed apt repository for a newer version.
-`apt` checks the signature and checksum. The new version takes over once Claude has been off screen and not working for five
-minutes, or at the next start. If it fails to start, the last working one comes back.
-The app itself is updated the same way from this repository's releases, after checking the published checksum. On a rooted phone that
-happens unasked while Claude is not in use. Without root, Android insists on a tap: a notification offers it once per version.
+Nothing updates by itself. Check for updates on the start screen (up to 180 MB) asks Anthropic's signed apt repository for a newer Claude,
+and this repository's releases for a newer app, then installs what it finds and restarts Claude. If Claude is working, it asks before restarting.
+`apt` checks the signature and checksum of Claude, and the app checks the published checksum of its own update. If a new Claude fails to start,
+the last working one comes back. Android asks you to confirm an update of the app itself, except on a rooted phone.
 If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
 
 ## Closing and reopening
 Reopening within four hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background
-or Remote Control is on, because Android requires one for that. Each full start shows a start screen
-with a Settings button until the page can be used.
+or Remote Control is on, because Android requires one for that. Each full start shows the start screen
+until the page can be used.
 
 ## Storage and memory
 Setup leaves out what a phone does not use: the bundled pages only business setups open, V8 caches made for Electron, files
@@ -32,26 +31,34 @@ version is deleted once the new one has started properly. With no Claude Code wo
 and frees its memory after 30 minutes unused if memory is getting short, and after four hours in any case. Opening the app starts it again on the same page.
 
 ## Phone files from cloud sessions
-1. In Phone options, open Shared phone folders and choose folders, or All phone storage. Claude sees them under `/root/Phone`.
+1. On the start screen, tap Shared folder and choose folders, or All phone storage. Claude sees them under `/root/Phone`.
 2. In Claude, open Settings, Claude Code, Remote Control, add the folder, and turn on "Let cloud sessions use this computer".
 3. Allow the app to ignore battery optimisation when Android asks.
 
 A cloud session can then read, change and run things in that folder. Commands it runs can also reach the rest of what is shared, so share
-only what you want it to touch. While Remote Control is on, Claude stays running. Should the app not notice that it is on, use
-"Always stay reachable in the background" in Phone options. Android keeps other apps' private folders closed.
+only what you want it to touch. While Remote Control is on, Claude stays running. Should the app not notice that it is on, turn
+on Always on. Android keeps other apps' private folders closed.
 
-## Phone options
-Settings on the start screen, or a long press on the app icon, has shared folders, staying reachable, restarting Claude, checking for updates (about 180 MB each) and copying the log. New shared
-folders need a restart of Claude. Files Claude makes on the page are saved to the phone's Downloads.
+## Start screen
+It has three things: Check for updates, Always on (keeps Claude running in the background) and Shared folder. Touching any of them keeps the
+screen open until you tap "Tap here to open it". To reach it while Claude is open, long press the app icon and choose Settings.
+Claude restarts to use a newly shared folder. If something goes wrong, hold the icon on the start screen to copy the log.
+
+## Files, links and other apps
+- Links in chats open in the phone's browser, mail or phone app. Claude opens them only right after a real tap, which the app reports to it.
+- Attaching offers the camera (once Claude may use it) and the phone's files. Where Claude Code asks for a file, From phone does the same.
+- Downloads go to the phone's Downloads. What Claude Code saves in `/root/Downloads` appears in `Download/Claude` once the app may use storage.
+- Files Claude opens or points at can be opened in another app, shared, or saved to Downloads.
+- Text, formatted text and pictures can be copied and pasted both ways. Pages can be printed or saved as PDF, and videos can fill the screen.
 
 ## On a phone
 - Claude is told there is only touch and a phone keyboard, even if the phone also reports a mouse or pen.
 - The keyboard opens when the message box or the frame around it is tapped, or a choice that brings up a text field. It does not open whenever a chat does.
-- Pasting inside Claude uses the phone's clipboard. Only text is copied to it.
 - A question from Claude closed without an answer counts as no.
 - Enter on the phone's keyboard starts a new line and the arrow sends. On an attached keyboard Enter sends, as on a computer.
 - Claude keeps its own look and sizes; only scrollbars are hidden. The phone's text size is followed up to 130%. Claude's own zoom setting comes on top.
-- Swiping scrolls the terminal. Phone keyboards have no Ctrl, Esc or Tab, so stopping a command there needs a keyboard app that does.
+- Swiping scrolls the terminal. Phone keyboards have no Ctrl, Esc or Tab, so a row with Esc, Tab, Ctrl+C, Ctrl+D, Ctrl+Z and arrows shows while it is in use.
+- Claude's keyboard shortcuts work on an attached keyboard.
 - The back gesture closes the top menu or dialog first, then goes back a page.
 
 ## Limits
@@ -60,9 +67,7 @@ folders need a restart of Claude. Files Claude makes on the page are saved to th
 - Claude's page scripts share a JavaScript world with the page. Electron isolates them, WebView cannot.
 - Request filters Claude sets for its main session are not applied to claude.ai's own page loads. In its approval and
   sign-in windows they can refuse a request, but not change what comes back.
-- Downloads made inside embedded frames, such as published artifacts, are not saved yet.
 - After the phone restarts, or if Android ends the app, open it once to be reachable by Remote Control again.
-- Claude cannot put pictures on the phone's clipboard, only text.
 - Ubuntu packages (git, curl) are installed once and not updated automatically.
 
 ## Build

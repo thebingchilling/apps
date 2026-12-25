@@ -5,9 +5,11 @@ const vm = require('node:vm'), fs = require('node:fs'), path = require('node:pat
 const sum = (b) => crypto.createHash('sha256').update(b).digest();
 module.exports = (appPath, dir) => {
   const Real = vm.Script, fresh = new Map(), mark = path.join(dir, 'starting'); let done = false;
-  // V8 trusts what it is given. If the last start did not get past loading, the kept code might be why, so begin without it.
-  if (fs.existsSync(mark)) try { fs.rmSync(dir, { recursive: true }); } catch {}
-  try { if (fs.existsSync(dir)) fs.writeFileSync(mark, ''); } catch {}
+  // V8 trusts what it is given. If two starts in a row did not get past loading, the kept code might be why, so begin without it.
+  // One alone means little: Android ends apps at any moment, and starting without this code takes about twice as long.
+  let failed = 0; try { failed = fs.statSync(mark).size; } catch {}
+  if (failed > 1) try { fs.rmSync(dir, { recursive: true }); } catch {}
+  try { if (fs.existsSync(dir)) fs.appendFileSync(mark, 'x'); } catch {}
   // A phone can lose power in the middle of writing, so each file starts with a checksum of the rest.
   const read = (f) => { try { const b = fs.readFileSync(f), d = b.subarray(32); return sum(d).equals(b.subarray(0, 32)) ? d : undefined; } catch { return undefined; } };
   vm.Script = class Script extends Real {
