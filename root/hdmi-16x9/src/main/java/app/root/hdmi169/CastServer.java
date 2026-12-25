@@ -35,7 +35,9 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -61,6 +63,9 @@ final class CastServer {
     private static final int MIRACAST_SOURCE = 1;
     private static final long SCAN_EVERY_MS = 10_000;
     private static final long JOIN_MS = 30_000;
+    private static final long ADDRESS_MS = 250;
+    private static final long SETTLE_MS = 2_000;
+    private static final long FIND_EVERY_MS = 5_000;
     private static final long CLOSE_AFTER_LEAVING_MS = 2_000;
 
     private final XposedModule module;
@@ -69,7 +74,11 @@ final class CastServer {
     private final Messenger inbox;
     private final Runnable rescan;
     private final Runnable scan = this::scan;
-    private final Runnable timeout = () -> failed("The display didn't answer");
+    private final Runnable timeout = () -> notJoined("The display didn't answer");
+    private final Runnable look = this::look;
+    private final Runnable find = this::find;
+    // Displays that only connect when they lead themselves.
+    private final Set<String> leaders = new HashSet<>();
     private Messenger client;
     private WifiP2pManager wifi;
     private WifiP2pManager.Channel channel;
@@ -77,6 +86,8 @@ final class CastServer {
     private VirtualDisplay display;
     private String target;
     private boolean linked;
+    private boolean lead;
+    private boolean finding;
     private Doorman door;
 
     CastServer(XposedModule module, Context context, Handler handler, Runnable rescan) {
@@ -239,7 +250,9 @@ final class CastServer {
         if (wifi == null) return false;
         WifiP2pManager.Channel[] opened = new WifiP2pManager.Channel[1];
         opened[0] = wifi.initialize(context, handler.getLooper(), () -> {
-            if (channel == opened[0]) channel = null;
+            if (channel != opened[0]) return;
+            channel = null;
+            if (target != null) failed("The connection was lost");
         });
         channel = opened[0];
         if (channel == null) return false;
@@ -288,7 +301,7 @@ final class CastServer {
                 module.log(Log.WARN, TAG, "Wi-Fi Direct " + what + " failed, reason " + reason);
                 if (!what.equals("join")) return;
                 handler.post(() -> {
-                    if (target != null) failed("Wi-Fi couldn't reach the display (" + reason + ")");
+                    if (target != null && !finding) notJoined("Wi-Fi couldn't reach the display (" + reason + ")");
                 });
             }
         };
@@ -331,7 +344,17 @@ final class CastServer {
                 if (info != null && info.isEnabled() && (info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_PRIMARY_SINK
                         || info.getDeviceType() == WifiP2pWfdInfo.DEVICE_TYPE_SOURCE_OR_PRIMARY_SINK)) found.add(d);
             }
-            nearby(true, found);
+            if (!finding) {
+                nearby(true, found);
+                return;
+            }
+            for (WifiP2pDevice d : found) {
+                if (!d.deviceAddress.equalsIgnoreCase(target)) continue;
+                finding = false;
+                handler.removeCallbacks(find);
+                join();
+                return;
+            }
         }));
     }
 
@@ -357,15 +380,45 @@ final class CastServer {
         drop();
         if (!ready()) return;
         target = address;
+        lead = !leaders.contains(address);
+        join();
+    }
+
+    private void join() {
         WifiP2pConfig config = new WifiP2pConfig();
-        config.deviceAddress = address;
+        config.deviceAddress = target;
         config.wps.setup = WpsInfo.PBC;
         // Whoever leads picks the channel. The phone picks the one its own Wi-Fi is on; on two channels the radio
         // keeps switching, which slows both. One below the most, so a TV that insists on leading still can.
-        config.groupOwnerIntent = LEAD_THE_GROUP;
+        config.groupOwnerIntent = lead ? LEAD_THE_GROUP : WifiP2pConfig.GROUP_OWNER_INTENT_MIN;
         dontRemember(config);
+        handler.removeCallbacks(timeout);
         handler.postDelayed(timeout, JOIN_MS);
         wifi.connect(channel, config, result("join"));
+    }
+
+    // Some displays can't join a phone that leads, so before giving up it's tried once the other way round.
+    private void notJoined(String why) {
+        String address = target;
+        if (address == null || !lead || channel == null) {
+            failed(why);
+            return;
+        }
+        ServerSide.status(context.getContentResolver(), "cast: " + why + "; letting the TV lead");
+        drop();
+        target = address;
+        lead = false;
+        finding = true;
+        handler.postDelayed(timeout, JOIN_MS);
+        handler.postDelayed(find, SETTLE_MS);
+    }
+
+    // Android forgets a display it failed to join, so it has to be found again first.
+    private void find() {
+        if (!finding || channel == null) return;
+        handler.postDelayed(find, FIND_EVERY_MS);
+        wifi.discoverPeers(channel, result("search"));
+        peers();
     }
 
     // Android otherwise saves the TV in its list of Wi-Fi Direct devices, where it outlives this module.
@@ -380,28 +433,37 @@ final class CastServer {
     private void changed(Intent intent) {
         if (channel == null) return;
         if (WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION.equals(intent.getAction())) {
-            if (target == null) peers();
+            if (target == null || finding) peers();
             return;
         }
         NetworkInfo network = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
-        if (target == null || network == null) return;
+        if (target == null || finding || network == null) return;
         if (network.isConnected()) {
-            wifi.requestGroupInfo(channel, group -> handler.post(() -> joined(group)));
+            look();
         } else if (linked && !network.isConnectedOrConnecting()) {
-            failed("The connection was lost");
+            if (door != null) notJoined("The connection was lost");
+            else failed("The connection was lost");
         }
     }
 
+    private void look() {
+        handler.removeCallbacks(look);
+        if (channel == null || target == null || linked || finding) return;
+        wifi.requestGroupInfo(channel, group -> handler.post(() -> joined(group)));
+    }
+
     private void joined(WifiP2pGroup group) {
-        if (group == null || target == null || linked || !contains(group, target)
-                && !(group.isGroupOwner() && group.getClientList().size() == 1)) return;
+        if (group == null || target == null || linked || finding || !contains(group, target)) return;
         try {
             InetAddress ours = null;
-            for (InetAddress a : Collections.list(NetworkInterface.getByName(group.getInterface()).getInetAddresses())) {
+            NetworkInterface on = NetworkInterface.getByName(group.getInterface());
+            for (InetAddress a : on == null ? Collections.<InetAddress>emptyList() : Collections.list(on.getInetAddresses())) {
                 if (a instanceof Inet4Address) ours = a;
             }
             if (ours == null) {
-                failed("The display gave no network address");
+                // When the phone leads, Android gives it an address only a moment later. The timeout ends this.
+                handler.removeCallbacks(look);
+                handler.postDelayed(look, ADDRESS_MS);
                 return;
             }
             handler.removeCallbacks(timeout);
@@ -439,8 +501,11 @@ final class CastServer {
             handler.post(() -> {
                 boolean wanted = door == opened;
                 if (wanted) door = null;
-                if (wanted && why == null) tell(LINKED, links);
-                if (wanted && why != null) failed(why);
+                if (wanted && why == null) {
+                    if (target != null && !lead) leaders.add(target);
+                    tell(LINKED, links);
+                }
+                if (wanted && why != null) notJoined(why);
                 SharedLink.discard(links);
             });
         }, "hdmi169-door").start();
@@ -475,26 +540,33 @@ final class CastServer {
     }
 
     // One that joined just before the cancel stays connected unless that connection is ended too.
-    private void leave(WifiP2pManager.Channel on, String address, boolean joined) {
+    private void leave(WifiP2pManager.Channel on, String address, boolean joined, boolean led) {
         if (joined) {
             wifi.removeGroup(on, result("leave"));
             return;
         }
         wifi.cancelConnect(on, result("cancel"));
         wifi.requestGroupInfo(on, group -> handler.post(() -> {
-            if (group != null && contains(group, address)) wifi.removeGroup(on, result("leave"));
+            if (group == null) return;
+            // Our own group, which the display never got into.
+            boolean empty = led && group.isGroupOwner() && group.getClientList().isEmpty();
+            if (empty || contains(group, address)) wifi.removeGroup(on, result("leave"));
         }));
     }
 
     private void drop() {
         handler.removeCallbacks(timeout);
+        handler.removeCallbacks(look);
+        handler.removeCallbacks(find);
+        finding = false;
         shut();
         if (target == null) return;
         boolean joined = linked;
+        boolean led = lead;
         String left = target;
         target = null;
         linked = false;
         if (joined) miracast(MIRACAST_OFF);
-        if (channel != null) attempt("leave the display", () -> leave(channel, left, joined));
+        if (channel != null) attempt("leave the display", () -> leave(channel, left, joined, led));
     }
 }
