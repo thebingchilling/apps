@@ -92,6 +92,7 @@ final class Cast {
         // Left open behind a dark screen, the menu would keep searching for TVs.
         IntentFilter dark = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         dark.addAction(ServerSide.ACTION);
+        dark.addAction(Intent.ACTION_CLOSE_SYSTEM_DIALOGS);
         register(close, dark, "android.permission.DEVICE_POWER");
         context.sendBroadcast(new Intent(ACTION_SERVER).setPackage("android").putExtra("client", inbox)
                 .addFlags(Intent.FLAG_RECEIVER_FOREGROUND));
@@ -188,9 +189,10 @@ final class Cast {
         return run == null ? 0 : run.appState;
     }
 
-    void castApp(int task, String name) {
+    void castApp(int task, int uid, String name) {
         if (run == null || run.mode == null) return;
         run.app = name;
+        run.sound.only(uid);
         run.appState = 0;
         tell(CastServer.APP, task, 0, null);
         if (menu != null) menu.dismiss();
@@ -199,6 +201,7 @@ final class Cast {
     void castScreen() {
         if (run == null || run.app == null) return;
         run.app = null;
+        run.sound.only(0);
         tell(CastServer.WHOLE, 0, 0, null);
         changed();
     }
@@ -231,6 +234,7 @@ final class Cast {
     private final class Run implements CastSession.Listener {
         final String name;
         final boolean test;
+        final ScreenSound sound = new ScreenSound(module, context);
         CastSession session;
         volatile TestDisplay display;
         VideoMode mode;
@@ -245,8 +249,12 @@ final class Cast {
 
         void begin(Bundle links) throws IOException {
             if (test) display = new TestDisplay(new SharedLink(links.getBundle("test")));
-            session = new CastSession(new SharedLink(links.getBundle("display")), new ScreenVideo(this::screen), this);
-            if (test) display.start();
+            session = new CastSession(new SharedLink(links.getBundle("display")), new ScreenVideo(this::screen), sound, this);
+            if (test) {
+                sound.aloud();
+                display.listen(sound::play);
+                display.start();
+            }
             session.start();
         }
 

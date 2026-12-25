@@ -15,12 +15,19 @@ final class TestDisplay {
     private static final Pattern PRESENTATION = Pattern.compile("(rtsp://\\S+)");
 
     private static final int MOST_RECENT = 180;
+    private static final int SOUND = 1920;
 
     interface Viewer {
         void picture(byte[] data, int length, boolean key);
     }
 
+    interface Ear {
+        void samples(byte[] pcm);
+    }
+
     volatile int frames;
+    volatile int sounds;
+    volatile int loudest;
     volatile int keyFrames;
     volatile int lost;
     volatile int errors;
@@ -31,6 +38,11 @@ final class TestDisplay {
     private int counter = -1;
     private int pmtPid = -1;
     private int videoPid = -1;
+    private int soundPid = -1;
+    private int soundCounter = -1;
+    private final byte[] pcm = new byte[4 + SOUND];
+    private int heard;
+    private Ear ear;
     private volatile boolean closed;
     private volatile Viewer viewer;
     private Viewer ready;
@@ -41,6 +53,10 @@ final class TestDisplay {
 
     TestDisplay(Link link) {
         this.link = link;
+    }
+
+    void listen(Ear by) {
+        ear = by;
     }
 
     void start() {
@@ -88,7 +104,7 @@ final class TestDisplay {
                 }
                 boolean formats = m.method().equals("GET_PARAMETER") && m.body.containsKey("wfd_video_formats");
                 answer(m.cseq(), formats ? "wfd_content_protection: none\r\nwfd_video_formats: " + FORMATS
-                        + "\r\nwfd_audio_codecs: none\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast "
+                        + "\r\nwfd_audio_codecs: LPCM 00000003 00\r\nwfd_client_rtp_ports: RTP/AVP/UDP;unicast "
                         + link.packetPort() + " 0 mode=play\r\n" : "");
                 if (!greeted) {
                     greeted = true;
@@ -118,6 +134,7 @@ final class TestDisplay {
     }
 
     private void receive() {
+        Thread.currentThread().setPriority(Thread.MAX_PRIORITY);
         byte[] buffer = new byte[2048];
         try {
             while (!closed) {
@@ -132,6 +149,7 @@ final class TestDisplay {
                 if (gap > 0) {
                     lost += gap;
                     counter = -1;
+                    soundCounter = -1;
                     // What a TV does when its picture breaks up.
                     ask("SET_PARAMETER " + Rtsp.URL, "", "wfd_idr_request\r\n");
                 }
@@ -151,7 +169,12 @@ final class TestDisplay {
         } else if (pid == 0) {
             if (table(b, at + 5)) pmtPid = (b[at + 15] & 0x1f) << 8 | b[at + 16] & 0xff;
         } else if (pid == pmtPid) {
-            if (table(b, at + 5) && b[at + 17] == 0x1b) videoPid = (b[at + 18] & 0x1f) << 8 | b[at + 19] & 0xff;
+            if (!table(b, at + 5) || b[at + 17] != 0x1b) return;
+            videoPid = (b[at + 18] & 0x1f) << 8 | b[at + 19] & 0xff;
+            int second = at + 22 + b[at + 21];
+            if (b[at + 7] > 28 && b[second] == (byte) 0x83) soundPid = (b[second + 1] & 0x1f) << 8 | b[second + 2] & 0xff;
+        } else if (pid == soundPid) {
+            sound(b, at, start);
         } else if (pid == videoPid) {
             int next = b[at + 3] & 15;
             if (counter >= 0 && next != (counter + 1 & 15)) errors++;
@@ -165,6 +188,28 @@ final class TestDisplay {
             }
             keep(b, data, at + TsMuxer.PACKET - data);
         }
+    }
+
+    private void sound(byte[] b, int at, boolean start) {
+        int next = b[at + 3] & 15;
+        if (soundCounter >= 0 && next != (soundCounter + 1 & 15)) errors++;
+        soundCounter = next;
+        int data = at + 4 + ((b[at + 3] & 0x20) != 0 ? 1 + (b[at + 4] & 0xff) : 0);
+        if (start) {
+            if (b[data + 3] != (byte) 0xbd) errors++;
+            data += 9 + (b[data + 8] & 0xff);
+            heard = 0;
+        }
+        int length = Math.min(at + TsMuxer.PACKET - data, pcm.length - heard);
+        System.arraycopy(b, data, pcm, heard, length);
+        heard += length;
+        if (heard < pcm.length) return;
+        heard = 0;
+        sounds++;
+        int peak = 0;
+        for (int i = 4; i < pcm.length; i += 32) peak = Math.max(peak, Math.abs(pcm[i] << 8 | pcm[i + 1] & 0xff));
+        loudest = Math.max(peak, loudest * 9 / 10);
+        if (ear != null) ear.samples(Arrays.copyOfRange(pcm, 4, pcm.length));
     }
 
     private void view(boolean nextIsKey) {

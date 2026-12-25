@@ -1,20 +1,38 @@
 package app.root.hdmi169;
 
-// H.264 in an MPEG transport stream, laid out the way Android's own Wi-Fi display source did it.
+import java.util.Arrays;
+
+// H.264 and plain 48 kHz stereo in an MPEG transport stream, laid out the way Android's own Wi-Fi display source did it.
 final class TsMuxer {
     static final int PACKET = 188;
     static final int PID_PMT = 0x100;
     static final int PID_PCR = 0x1000;
     static final int PID_VIDEO = 0x1011;
+    static final int PID_SOUND = 0x1100;
     private static final int PES_HEADER = 14;
+    private static final int SOUND_ENTRY = 9;
     private static final long TABLES_EVERY_US = 100_000;
 
+    private final boolean withSound;
     private int tables;
     private int video;
+    private int sound;
     private long lastTables = -TABLES_EVERY_US;
     private final byte[] profile = {0x42, (byte) 0xc0, 0x28};
     private byte[] out;
     private int at;
+
+    TsMuxer(boolean withSound) {
+        this.withSound = withSound;
+    }
+
+    byte[] sound(byte[] samples, long ptsUs) {
+        int first = Math.min(samples.length, PACKET - 4 - PES_HEADER);
+        out = new byte[(1 + (samples.length - first + PACKET - 5) / (PACKET - 4)) * PACKET];
+        at = 0;
+        pes(PID_SOUND, 0xbd, samples, first, ptsUs);
+        return out;
+    }
 
     byte[] packetize(byte[] frame, long ptsUs, long nowUs, boolean key) {
         if (key) readProfile(frame);
@@ -28,32 +46,39 @@ final class TsMuxer {
             tables = tables + 1 & 15;
             section(0, new byte[] {0, (byte) 0xb0, 0x0d, 0, 0, (byte) 0xc3, 0, 0, 0, 1,
                     (byte) (0xe0 | PID_PMT >> 8), (byte) PID_PMT});
-            section(PID_PMT, new byte[] {2, (byte) 0xb0, 28, 0, 1, (byte) 0xc3, 0, 0,
+            byte[] streams = {2, (byte) 0xb0, 28, 0, 1, (byte) 0xc3, 0, 0,
                     (byte) (0xe0 | PID_PCR >> 8), (byte) PID_PCR, (byte) 0xf0, 0,
                     0x1b, (byte) (0xe0 | PID_VIDEO >> 8), (byte) PID_VIDEO, (byte) 0xf0, 10,
-                    40, 4, profile[0], profile[1], profile[2], 0x3f, 42, 2, 0x7e, 0x1f});
+                    40, 4, profile[0], profile[1], profile[2], 0x3f, 42, 2, 0x7e, 0x1f,
+                    (byte) 0x83, (byte) (0xe0 | PID_SOUND >> 8), (byte) PID_SOUND, (byte) 0xf0, 4, (byte) 0x83, 2, 0x46, 0x2f};
+            if (withSound) streams[2] += SOUND_ENTRY;
+            section(PID_PMT, withSound ? streams : Arrays.copyOf(streams, streams.length - SOUND_ENTRY));
             clock(nowUs);
         }
+        pes(PID_VIDEO, 0xe0, frame, first, ptsUs);
+        return out;
+    }
+
+    private void pes(int pid, int stream, byte[] frame, int first, long ptsUs) {
         int size = frame.length + 8;
         long pts = ptsUs * 9 / 100;
-        header(PID_VIDEO, true, PACKET - 4 - PES_HEADER - first);
+        header(pid, true, PACKET - 4 - PES_HEADER - first);
         // A video PES that doesn't fit the 16-bit length says 0.
-        put(0, 0, 1, 0xe0, size > 0xffff ? 0 : size >> 8, size > 0xffff ? 0 : size, 0x84, 0x80, 5,
+        put(0, 0, 1, stream, size > 0xffff ? 0 : size >> 8, size > 0xffff ? 0 : size, 0x84, 0x80, 5,
                 (int) (0x21 | (pts >> 30 & 7) << 1), (int) (pts >> 22), (int) (pts >> 14 & 0xfe | 1),
                 (int) (pts >> 7), (int) (pts << 1 & 0xfe | 1));
         copy(frame, 0, first);
         for (int done = first; done < frame.length; ) {
             int n = Math.min(frame.length - done, PACKET - 4);
-            header(PID_VIDEO, false, PACKET - 4 - n);
+            header(pid, false, PACKET - 4 - n);
             copy(frame, done, n);
             done += n;
         }
-        return out;
     }
 
     private void header(int pid, boolean start, int stuffing) {
-        put(0x47, (start ? 0x40 : 0) | pid >> 8, pid, (stuffing > 0 ? 0x30 : 0x10) | video);
-        video = video + 1 & 15;
+        int count = pid == PID_VIDEO ? video++ : sound++;
+        put(0x47, (start ? 0x40 : 0) | pid >> 8, pid, (stuffing > 0 ? 0x30 : 0x10) | count & 15);
         if (stuffing == 0) return;
         put(stuffing - 1);
         if (stuffing > 1) put(0);

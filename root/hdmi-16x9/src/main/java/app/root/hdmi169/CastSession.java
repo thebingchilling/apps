@@ -18,6 +18,8 @@ final class CastSession implements Runnable {
     private static final int REPLY_MS = 15_000;
     private static final int SILENCE_MS = 60_000;
     private static final int KEEP_ALIVE_MS = 20_000;
+    private static final int PCM_48K = 2;
+    private static final Pattern PCM = Pattern.compile("LPCM\\s+([0-9A-Fa-f]{8})");
     private static final Pattern CLIENT_PORT = Pattern.compile("client_port=(\\d+)(-(\\d+))?");
 
     interface Video {
@@ -26,6 +28,17 @@ final class CastSession implements Runnable {
         void keyFrame();
 
         void stop();
+    }
+
+    interface Sound {
+        // 48 kHz, 16-bit, stereo, highest byte first.
+        void start(Samples samples);
+
+        void stop();
+    }
+
+    interface Samples {
+        void samples(byte[] pcm, long ptsUs);
     }
 
     interface Frames {
@@ -42,9 +55,11 @@ final class CastSession implements Runnable {
 
     private final Link link;
     private final Video video;
+    private final Sound sound;
     private final Listener listener;
     private final Map<Integer, Step> waiting = new HashMap<>();
-    private final TsMuxer muxer = new TsMuxer();
+    private TsMuxer muxer;
+    private boolean audible;
     private final byte[] packet = new byte[12 + TS_PER_RTP * TsMuxer.PACKET];
     private boolean ready;
     private int clientPort;
@@ -58,9 +73,10 @@ final class CastSession implements Runnable {
     private volatile boolean closed;
     private volatile boolean broken;
 
-    CastSession(Link link, Video video, Listener listener) {
+    CastSession(Link link, Video video, Sound sound, Listener listener) {
         this.link = link;
         this.video = video;
+        this.sound = sound;
         this.listener = listener;
     }
 
@@ -83,6 +99,10 @@ final class CastSession implements Runnable {
             close();
             try {
                 if (started) video.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                sound.stop();
             } catch (Throwable ignored) {
             }
             listener.ended(broken ? "The picture couldn't be sent" : asked ? null : problem);
@@ -108,9 +128,12 @@ final class CastSession implements Runnable {
         if (step == Step.ASK_FORMATS) {
             mode = VideoMode.choose(message.body.get("wfd_video_formats"));
             rtpPorts = message.body.get("wfd_client_rtp_ports");
+            Matcher pcm = PCM.matcher(message.body.getOrDefault("wfd_audio_codecs", ""));
+            audible = pcm.find() && (Long.parseLong(pcm.group(1), 16) & PCM_48K) != 0;
+            muxer = new TsMuxer(audible);
             if (rtpPorts == null) rtpPorts = "RTP/AVP/UDP;unicast " + OLD_DONGLE_PORT + " 0 mode=play";
             request(Step.SET_FORMAT, "SET_PARAMETER " + Rtsp.URL, "", "wfd_video_formats: " + mode.spec()
-                    + "\r\nwfd_presentation_URL: rtsp://" + link.address()
+                    + (audible ? "\r\nwfd_audio_codecs: LPCM 0000000" + PCM_48K + " 00" : "") + "\r\nwfd_presentation_URL: rtsp://" + link.address()
                     + "/wfd1.0/streamid=0 none\r\nwfd_client_rtp_ports: " + rtpPorts + "\r\n");
         } else if (step == Step.SET_FORMAT) {
             request(Step.TRIGGER, "SET_PARAMETER " + Rtsp.URL, "", "wfd_trigger_method: SETUP\r\n");
@@ -183,6 +206,7 @@ final class CastSession implements Runnable {
         started = true;
         link.readTimeout(SILENCE_MS);
         video.start(mode, this::frame);
+        if (audible) sound.start(this::samples);
         Thread alive = new Thread(this::keepAlive, "hdmi169-alive");
         alive.setDaemon(true);
         alive.start();
@@ -210,7 +234,19 @@ final class CastSession implements Runnable {
             return;
         }
         if (paused || closed) return;
-        byte[] ts = muxer.packetize(data, ptsUs, System.nanoTime() / 1000, key);
+        synchronized (muxer) {
+            stream(muxer.packetize(data, ptsUs, System.nanoTime() / 1000, key));
+        }
+    }
+
+    private void samples(byte[] pcm, long ptsUs) {
+        if (paused || closed) return;
+        synchronized (muxer) {
+            stream(muxer.sound(pcm, ptsUs));
+        }
+    }
+
+    private void stream(byte[] ts) {
         int size = TS_PER_RTP * TsMuxer.PACKET;
         for (int offset = 0, n = 1; offset < ts.length; offset += size, n++) {
             int length = Math.min(size, ts.length - offset);

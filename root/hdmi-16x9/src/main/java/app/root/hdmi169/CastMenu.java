@@ -40,6 +40,7 @@ final class CastMenu extends Dialog {
     private static final int ACTIVITY_TYPE_STANDARD = 1;
     private static final int MAX_TASKS = 30;
     private static final int MAX_APPS = 8;
+    private static final int AUDIBLE = 30;
 
     private final Cast cast;
     private final Handler handler;
@@ -187,7 +188,7 @@ final class CastMenu extends Dialog {
                 ApplicationInfo app = packages.getApplicationInfo(task.topActivity.getPackageName(), 0);
                 String name = packages.getApplicationLabel(app).toString();
                 int id = task.taskId;
-                row(name, null, packages.getApplicationIcon(app), () -> cast.castApp(id, name));
+                row(name, null, packages.getApplicationIcon(app), () -> cast.castApp(id, app.uid, name));
                 added++;
             } catch (PackageManager.NameNotFoundException ignored) {
             }
@@ -291,7 +292,8 @@ final class CastMenu extends Dialog {
         lastTick = now;
         return size + rate + "\nReceived " + frames + " pictures, "
                 + String.format(java.util.Locale.getDefault(), "%.1f", test.bytes / 1e6) + " MB\nLost packets: "
-                + test.lost + ", errors: " + test.errors;
+                + test.lost + ", errors: " + test.errors + "\nSound: "
+                + (test.sounds == 0 ? "none" : test.loudest > AUDIBLE ? "playing" : "silent");
     }
 
     private Drawable icon() {
