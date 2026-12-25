@@ -125,7 +125,11 @@ cast. No root request: it runs inside Android's own processes.
   everything above: 16:9, the black screen and quiet notifications. Smooth comes
   before sharp: a TV (or phone) that can't do 1080p at 60 gets 720p at 60 if the TV takes it, and
   1080p at 30 only after that. The menu shows which one is in use.
-- **Sound** goes to the TV as 48 kHz stereo, uncompressed, which every Miracast TV has
+- **Wi-Fi.** The phone asks to lead the connection, so it can use the channel its own Wi-Fi is on;
+  on two channels the radio keeps switching and both get slow. A TV may still insist on its own.
+  When the Wi-Fi can't keep up, the picture gets less detailed instead of late. The status setting
+  notes both channels.
+- **Sound** (the menu says where it is) goes to the TV as 48 kHz stereo, uncompressed, which every Miracast TV has
   to accept, and the phone's own speaker is silent for it. That's what apps play:
   media and games. Ringtones, alarms and calls stay on the phone. After 10
   seconds of silence nothing is sent until something plays. If Android refuses, or

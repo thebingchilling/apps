@@ -19,6 +19,11 @@ final class CastSession implements Runnable {
     private static final int SILENCE_MS = 60_000;
     private static final int KEEP_ALIVE_MS = 20_000;
     private static final int GOODBYE_MS = 1_000;
+    private static final long WINDOW_NS = 1_000_000_000L;
+    private static final long STUCK_NS = 2_000_000;
+    private static final long TOO_STUCK_NS = 100_000_000;
+    private static final int LOWEST = 25;
+    private static final int CALM_WINDOWS = 5;
     private static final int PCM_48K = 2;
     private static final Pattern PCM = Pattern.compile("LPCM\\s+([0-9A-Fa-f]{8})");
     private static final Pattern CLIENT_PORT = Pattern.compile("client_port=(\\d+)(-(\\d+))?");
@@ -29,6 +34,8 @@ final class CastSession implements Runnable {
         void start(VideoMode mode, Frames frames) throws Exception;
 
         void keyFrame();
+
+        void quality(int percent);
 
         void stop();
     }
@@ -71,6 +78,10 @@ final class CastSession implements Runnable {
     private int cseq;
     private int sequence;
     private int sendErrors;
+    private long window;
+    private long stuck;
+    private int calm;
+    private int quality = 100;
     private boolean started;
     private volatile boolean paused;
     private volatile boolean closed;
@@ -245,11 +256,30 @@ final class CastSession implements Runnable {
     private void samples(byte[] pcm, long ptsUs) {
         if (paused || closed) return;
         synchronized (muxer) {
-            stream(muxer.sound(pcm, ptsUs));
+            stream(muxer.sound(pcm, ptsUs, System.nanoTime() / 1000));
         }
     }
 
+    // Sending waits when the Wi-Fi can't keep up. A smaller picture arrives in time; a queue only makes it late.
+    private void adapt(long now) {
+        if (now - window < WINDOW_NS) return;
+        window = now;
+        int before = quality;
+        if (stuck > TOO_STUCK_NS) {
+            quality = Math.max(LOWEST, quality * 3 / 4);
+            calm = 0;
+        } else if (stuck > 0) {
+            calm = 0;
+        } else if (++calm >= CALM_WINDOWS) {
+            quality = Math.min(100, quality + 10);
+            calm = 0;
+        }
+        stuck = 0;
+        if (quality != before) video.quality(quality);
+    }
+
     private void stream(byte[] ts) {
+        adapt(System.nanoTime());
         int size = TS_PER_RTP * TsMuxer.PACKET;
         for (int offset = 0, n = 1; offset < ts.length; offset += size, n++) {
             int length = Math.min(size, ts.length - offset);
@@ -263,10 +293,14 @@ final class CastSession implements Runnable {
                 packet[8 + i] = (byte) (0xdeadbeef >> 24 - 8 * i);
             }
             System.arraycopy(ts, offset, packet, 12, length);
+            long began = System.nanoTime();
             try {
                 link.send(packet, 12 + length, clientPort);
                 sendErrors = 0;
+                long took = System.nanoTime() - began;
+                if (took > STUCK_NS) stuck += took;
             } catch (IOException e) {
+                stuck += TOO_STUCK_NS;
                 if (++sendErrors > 500) frame(null, 0, false);
                 return;
             }

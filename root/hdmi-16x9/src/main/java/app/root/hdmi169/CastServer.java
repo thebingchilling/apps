@@ -56,6 +56,7 @@ final class CastServer {
     private static final int DENSITY = 240;
     private static final int THROUGHPUT_MBPS = 50;
     private static final int TEMPORARY = -1;
+    private static final int LEAD_THE_GROUP = 14;
     private static final int MIRACAST_OFF = 0;
     private static final int MIRACAST_SOURCE = 1;
     private static final long SCAN_EVERY_MS = 10_000;
@@ -359,8 +360,9 @@ final class CastServer {
         WifiP2pConfig config = new WifiP2pConfig();
         config.deviceAddress = address;
         config.wps.setup = WpsInfo.PBC;
-        // Lets the phone stay on its own Wi-Fi network as well.
-        config.groupOwnerIntent = WifiP2pConfig.GROUP_OWNER_INTENT_MIN;
+        // Whoever leads picks the channel. The phone picks the one its own Wi-Fi is on; on two channels the radio
+        // keeps switching, which slows both. One below the most, so a TV that insists on leading still can.
+        config.groupOwnerIntent = LEAD_THE_GROUP;
         dontRemember(config);
         handler.postDelayed(timeout, JOIN_MS);
         wifi.connect(channel, config, result("join"));
@@ -391,7 +393,8 @@ final class CastServer {
     }
 
     private void joined(WifiP2pGroup group) {
-        if (group == null || target == null || linked || !contains(group, target)) return;
+        if (group == null || target == null || linked || !contains(group, target)
+                && !(group.isGroupOwner() && group.getClientList().size() == 1)) return;
         try {
             InetAddress ours = null;
             for (InetAddress a : Collections.list(NetworkInterface.getByName(group.getInterface()).getInetAddresses())) {
@@ -404,6 +407,9 @@ final class CastServer {
             handler.removeCallbacks(timeout);
             linked = true;
             miracast(MIRACAST_SOURCE);
+            attempt("note the channel", () -> ServerSide.status(context.getContentResolver(), "cast joined: phone leads="
+                    + group.isGroupOwner() + ", TV on " + group.getFrequency() + " MHz, own Wi-Fi on "
+                    + context.getSystemService(WifiManager.class).getConnectionInfo().getFrequency() + " MHz"));
             open(ours, CastSession.PORT, false);
         } catch (Exception e) {
             failed("Couldn't connect: " + e.getMessage());

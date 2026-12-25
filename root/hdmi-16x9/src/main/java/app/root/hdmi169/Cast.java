@@ -189,6 +189,10 @@ final class Cast {
         return run == null ? null : run.mode;
     }
 
+    String sound() {
+        return run.sound.state();
+    }
+
     TestDisplay test() {
         return run == null ? null : run.display;
     }

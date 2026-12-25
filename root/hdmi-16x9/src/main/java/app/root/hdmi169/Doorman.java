@@ -45,7 +45,8 @@ final class Doorman implements Closeable {
                     if (!trusts(client)) continue;
                     client.setTcpNoDelay(true);
                     try (DatagramSocket packets = new DatagramSocket(0, address)) {
-                        packets.setSendBufferSize(1 << 20);
+                        // Small, so a slow connection shows at once instead of as a growing delay.
+                        packets.setSendBufferSize(1 << 18);
                         guest.arrived(client, packets);
                     }
                     return;

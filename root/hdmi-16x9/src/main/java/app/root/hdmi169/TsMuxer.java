@@ -11,7 +11,9 @@ final class TsMuxer {
     static final int PID_SOUND = 0x1100;
     private static final int PES_HEADER = 14;
     private static final int SOUND_ENTRY = 9;
-    private static final long TABLES_EVERY_US = 100_000;
+    private static final long TABLES_EVERY_US = 50_000;
+    // Capturing and encoding take time: without this the TV gets everything after it was due, and may drop or stutter it.
+    private static final long LEAD_US = 150_000;
 
     private final boolean withSound;
     private int tables;
@@ -26,42 +28,44 @@ final class TsMuxer {
         this.withSound = withSound;
     }
 
-    byte[] sound(byte[] samples, long ptsUs) {
+    byte[] sound(byte[] samples, long ptsUs, long nowUs) {
         int first = Math.min(samples.length, PACKET - 4 - PES_HEADER);
-        out = new byte[(1 + (samples.length - first + PACKET - 5) / (PACKET - 4)) * PACKET];
-        at = 0;
+        open(1 + (samples.length - first + PACKET - 5) / (PACKET - 4), nowUs, false);
         pes(PID_SOUND, 0xbd, samples, first, ptsUs);
         return out;
     }
 
     byte[] packetize(byte[] frame, long ptsUs, long nowUs, boolean key) {
         if (key) readProfile(frame);
-        boolean withTables = key || nowUs - lastTables >= TABLES_EVERY_US;
         int first = Math.min(frame.length, PACKET - 4 - PES_HEADER);
-        int count = 1 + (frame.length - first + PACKET - 5) / (PACKET - 4) + (withTables ? 3 : 0);
-        out = new byte[count * PACKET];
-        at = 0;
-        if (withTables) {
-            lastTables = nowUs;
-            tables = tables + 1 & 15;
-            section(0, new byte[] {0, (byte) 0xb0, 0x0d, 0, 0, (byte) 0xc3, 0, 0, 0, 1,
-                    (byte) (0xe0 | PID_PMT >> 8), (byte) PID_PMT});
-            byte[] streams = {2, (byte) 0xb0, 28, 0, 1, (byte) 0xc3, 0, 0,
-                    (byte) (0xe0 | PID_PCR >> 8), (byte) PID_PCR, (byte) 0xf0, 0,
-                    0x1b, (byte) (0xe0 | PID_VIDEO >> 8), (byte) PID_VIDEO, (byte) 0xf0, 10,
-                    40, 4, profile[0], profile[1], profile[2], 0x3f, 42, 2, 0x7e, 0x1f,
-                    (byte) 0x83, (byte) (0xe0 | PID_SOUND >> 8), (byte) PID_SOUND, (byte) 0xf0, 4, (byte) 0x83, 2, 0x46, 0x2f};
-            if (withSound) streams[2] += SOUND_ENTRY;
-            section(PID_PMT, withSound ? streams : Arrays.copyOf(streams, streams.length - SOUND_ENTRY));
-            clock(nowUs);
-        }
+        open(1 + (frame.length - first + PACKET - 5) / (PACKET - 4), nowUs, key);
         pes(PID_VIDEO, 0xe0, frame, first, ptsUs);
         return out;
     }
 
+    // The clock goes out with the sound too: a still picture sends nothing, and the TV can't play sound without it.
+    private void open(int count, long nowUs, boolean key) {
+        boolean withTables = key || nowUs - lastTables >= TABLES_EVERY_US;
+        out = new byte[(count + (withTables ? 3 : 0)) * PACKET];
+        at = 0;
+        if (!withTables) return;
+        lastTables = nowUs;
+        tables = tables + 1 & 15;
+        section(0, new byte[] {0, (byte) 0xb0, 0x0d, 0, 0, (byte) 0xc3, 0, 0, 0, 1,
+                (byte) (0xe0 | PID_PMT >> 8), (byte) PID_PMT});
+        byte[] streams = {2, (byte) 0xb0, 28, 0, 1, (byte) 0xc3, 0, 0,
+                (byte) (0xe0 | PID_PCR >> 8), (byte) PID_PCR, (byte) 0xf0, 0,
+                0x1b, (byte) (0xe0 | PID_VIDEO >> 8), (byte) PID_VIDEO, (byte) 0xf0, 10,
+                40, 4, profile[0], profile[1], profile[2], 0x3f, 42, 2, 0x7e, 0x1f,
+                (byte) 0x83, (byte) (0xe0 | PID_SOUND >> 8), (byte) PID_SOUND, (byte) 0xf0, 4, (byte) 0x83, 2, 0x46, 0x2f};
+        if (withSound) streams[2] += SOUND_ENTRY;
+        section(PID_PMT, withSound ? streams : Arrays.copyOf(streams, streams.length - SOUND_ENTRY));
+        clock(nowUs);
+    }
+
     private void pes(int pid, int stream, byte[] frame, int first, long ptsUs) {
         int size = frame.length + 8;
-        long pts = ptsUs * 9 / 100;
+        long pts = (ptsUs + LEAD_US) * 9 / 100;
         header(pid, true, PACKET - 4 - PES_HEADER - first);
         // A video PES that doesn't fit the 16-bit length says 0.
         put(0, 0, 1, stream, size > 0xffff ? 0 : size >> 8, size > 0xffff ? 0 : size, 0x84, 0x80, 5,

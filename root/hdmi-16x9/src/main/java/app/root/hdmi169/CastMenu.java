@@ -122,7 +122,7 @@ final class CastMenu extends Dialog {
         }
         if (cast.connected()) {
             detail.setText(size());
-            if (cast.test() != null) handler.postDelayed(tick, 1_000);
+            if (cast.mode() != null) handler.postDelayed(tick, 1_000);
         }
     }
 
@@ -256,7 +256,7 @@ final class CastMenu extends Dialog {
         if (mode == null) return "The TV shows everything on the phone.";
         TestDisplay test = cast.test();
         String size = mode.width + " × " + mode.height;
-        if (test == null) return size + ", up to " + mode.fps + " pictures a second";
+        if (test == null) return size + ", up to " + mode.fps + " pictures a second\nSound: " + cast.sound();
         int frames = test.frames;
         long now = SystemClock.uptimeMillis();
         String rate = lastTick == 0 || now - lastTick < 500 ? ""

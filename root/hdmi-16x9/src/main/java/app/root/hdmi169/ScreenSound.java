@@ -46,10 +46,11 @@ final class ScreenSound implements CastSession.Sound {
     private final XposedModule module;
     private final Context context;
     private final AudioManager audio;
-    private CastSession.Samples samples;
+    private volatile CastSession.Samples samples;
     private Object policy;
-    private AudioRecord record;
+    private volatile AudioRecord record;
     private volatile AudioTrack speaker;
+    private volatile boolean audible;
     private boolean taken;
     private boolean apart;
     private Handler handler;
@@ -65,6 +66,12 @@ final class ScreenSound implements CastSession.Sound {
     public synchronized void start(CastSession.Samples to) {
         samples = to;
         retake();
+    }
+
+    String state() {
+        if (samples == null) return "this TV takes none";
+        if (record == null) return "Android didn't hand it over, so it's on the phone";
+        return audible ? "going to the TV" : "nothing is playing";
     }
 
     private synchronized void retake() {
@@ -198,6 +205,7 @@ final class ScreenSound implements CastSession.Sound {
             new Thread(() -> read(from, to), "hdmi169-sound").start();
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "no sound on the display; it stays on the phone", t);
+            ServerSide.status(context.getContentResolver(), "no sound on the TV: " + (t.getCause() == null ? t : t.getCause()));
             give();
             retry();
         }
@@ -220,6 +228,7 @@ final class ScreenSound implements CastSession.Sound {
                 unit[3] = 2 << 3 | 1;
                 ByteBuffer.wrap(unit, HEADER, PIECE).asShortBuffer().put(piece);
                 quiet = Arrays.equals(piece, silence) ? quiet + 1 : 0;
+                audible = quiet == 0;
                 if (quiet < QUIET_PIECES) to.samples(unit, next);
                 next += PIECE / 4 * 1_000_000L / RATE;
             }

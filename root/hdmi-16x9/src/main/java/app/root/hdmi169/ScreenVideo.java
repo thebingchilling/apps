@@ -16,6 +16,7 @@ final class ScreenVideo implements CastSession.Video {
     private MediaCodec codec;
     private Surface surface;
     private Thread reader;
+    private int bitRate;
     private volatile boolean stopped;
 
     ScreenVideo(BiConsumer<Surface, VideoMode> screen) {
@@ -40,7 +41,8 @@ final class ScreenVideo implements CastSession.Video {
     public void start(VideoMode mode, CastSession.Frames frames) throws Exception {
         MediaFormat plain = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, mode.width, mode.height);
         plain.setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatSurface);
-        plain.setInteger(MediaFormat.KEY_BIT_RATE, bitRate(mode));
+        bitRate = bitRate(mode);
+        plain.setInteger(MediaFormat.KEY_BIT_RATE, bitRate);
         plain.setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps);
         plain.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
         plain.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
@@ -72,8 +74,8 @@ final class ScreenVideo implements CastSession.Video {
     }
 
     private static int bitRate(VideoMode mode) {
-        if (mode.height >= 1080) return mode.fps > 30 ? 14_000_000 : 10_000_000;
-        if (mode.height >= 720) return mode.fps > 30 ? 8_000_000 : 6_000_000;
+        if (mode.height >= 1080) return mode.fps > 30 ? 10_000_000 : 8_000_000;
+        if (mode.height >= 720) return mode.fps > 30 ? 6_000_000 : 4_000_000;
         return 2_500_000;
     }
 
@@ -112,8 +114,17 @@ final class ScreenVideo implements CastSession.Video {
 
     @Override
     public void keyFrame() {
+        set(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+    }
+
+    @Override
+    public void quality(int percent) {
+        set(MediaCodec.PARAMETER_KEY_VIDEO_BITRATE, bitRate / 100 * percent);
+    }
+
+    private void set(String parameter, int value) {
         Bundle now = new Bundle();
-        now.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
+        now.putInt(parameter, value);
         try {
             codec.setParameters(now);
         } catch (IllegalStateException ignored) {
