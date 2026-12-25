@@ -23,10 +23,24 @@ final class ScreenVideo implements CastSession.Video {
     }
 
     @Override
+    public boolean fullHd60() {
+        MediaCodec encoder = null;
+        try {
+            encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC);
+            return encoder.getCodecInfo().getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).getVideoCapabilities()
+                    .areSizeAndRateSupported(1920, 1080, 60);
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (encoder != null) encoder.release();
+        }
+    }
+
+    @Override
     public void start(VideoMode mode, CastSession.Frames frames) throws Exception {
         MediaFormat plain = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, mode.width, mode.height);
         plain.setInteger(MediaFormat.KEY_COLOR_FORMAT, CodecCapabilities.COLOR_FormatSurface);
-        plain.setInteger(MediaFormat.KEY_BIT_RATE, mode.height >= 1080 ? 10_000_000 : mode.height >= 720 ? 6_000_000 : 2_500_000);
+        plain.setInteger(MediaFormat.KEY_BIT_RATE, bitRate(mode));
         plain.setInteger(MediaFormat.KEY_FRAME_RATE, mode.fps);
         plain.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2);
         plain.setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0);
@@ -38,7 +52,8 @@ final class ScreenVideo implements CastSession.Video {
         exact.setInteger(MediaFormat.KEY_PRIORITY, 0);
         exact.setInteger(MediaFormat.KEY_PROFILE, mode.profile == VideoMode.PROFILE_HIGH
                 ? CodecProfileLevel.AVCProfileConstrainedHigh : CodecProfileLevel.AVCProfileConstrainedBaseline);
-        exact.setInteger(MediaFormat.KEY_LEVEL, mode.level == VideoMode.LEVEL_4 ? CodecProfileLevel.AVCLevel4
+        exact.setInteger(MediaFormat.KEY_LEVEL, mode.level == VideoMode.LEVEL_4_2 ? CodecProfileLevel.AVCLevel42
+                : mode.level == VideoMode.LEVEL_4 ? CodecProfileLevel.AVCLevel4
                 : mode.level == VideoMode.LEVEL_3_2 ? CodecProfileLevel.AVCLevel32 : CodecProfileLevel.AVCLevel31);
         MediaFormat baseline = new MediaFormat(plain);
         baseline.setInteger(MediaFormat.KEY_PROFILE, CodecProfileLevel.AVCProfileBaseline);
@@ -54,6 +69,12 @@ final class ScreenVideo implements CastSession.Video {
         reader = new Thread(() -> read(frames), "hdmi169-video");
         reader.start();
         screen.accept(surface, mode);
+    }
+
+    private static int bitRate(VideoMode mode) {
+        if (mode.height >= 1080) return mode.fps > 30 ? 14_000_000 : 10_000_000;
+        if (mode.height >= 720) return mode.fps > 30 ? 8_000_000 : 6_000_000;
+        return 2_500_000;
     }
 
     private void configure(MediaFormat format) throws Exception {

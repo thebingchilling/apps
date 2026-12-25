@@ -21,7 +21,6 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Message;
 import android.os.Messenger;
-import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
 import android.view.Display;
@@ -51,9 +50,6 @@ final class CastServer {
     static final int NEARBY = 7;
     static final int LINKED = 8;
     static final int FAILED = 9;
-    static final int APP = 10;
-    static final int WHOLE = 11;
-    static final int APP_STATE = 12;
     static final int TEST = 13;
     static final int ASIDE = 14;
     private static final String TAG = "HdmiAspect";
@@ -78,11 +74,6 @@ final class CastServer {
     private WifiP2pManager.Channel channel;
     private BroadcastReceiver changes;
     private VirtualDisplay display;
-    private AppCast app;
-    private Surface picture;
-    private int width;
-    private int height;
-    private int fps;
     private String target;
     private boolean linked;
     private Doorman door;
@@ -174,18 +165,7 @@ final class CastServer {
                     drop();
                     break;
                 case SHOW:
-                    take(data);
-                    whole();
-                    break;
-                case WHOLE:
-                    clear();
-                    whole();
-                    break;
-                case APP:
-                    clear();
-                    if (data.containsKey("surface")) take(data);
-                    if (picture == null) break;
-                    app = new AppCast(module, context, handler, copy(picture), width, height, DENSITY, fps, m.arg1, this::appState);
+                    show(data);
                     break;
                 case HIDE:
                     hide();
@@ -198,19 +178,9 @@ final class CastServer {
             }
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "cast request " + m.what + " failed", t);
-            if (m.what == APP) appState(AppCast.BROKEN);
-            else if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
+            if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
         }
         return true;
-    }
-
-    private void take(Bundle data) {
-        data.setClassLoader(Surface.class.getClassLoader());
-        hide();
-        picture = data.getParcelable("surface");
-        width = data.getInt("width");
-        height = data.getInt("height");
-        fps = data.getInt("fps");
     }
 
     private void tell(int what, Bundle data) {
@@ -231,53 +201,30 @@ final class CastServer {
         tell(FAILED, data);
     }
 
-    private void appState(int state) {
-        Bundle data = new Bundle();
-        data.putInt("state", state);
-        tell(APP_STATE, data);
-    }
-
-    private void whole() {
-        if (picture == null) return;
+    private void show(Bundle data) {
+        hide();
+        data.setClassLoader(Surface.class.getClassLoader());
+        Surface picture = data.getParcelable("surface");
+        int width = data.getInt("width");
+        int height = data.getInt("height");
         DisplayManager displays = context.getSystemService(DisplayManager.class);
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC | DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR;
         if (paced()) {
             display = displays.createVirtualDisplay(new VirtualDisplayConfig.Builder(Cast.DISPLAY, width, height, DENSITY)
-                    .setSurface(copy(picture)).setFlags(flags).setRequestedRefreshRate(fps).build());
+                    .setSurface(picture).setFlags(flags).setRequestedRefreshRate(data.getInt("fps")).build());
         } else {
-            display = displays.createVirtualDisplay(Cast.DISPLAY, width, height, DENSITY, copy(picture), flags);
+            display = displays.createVirtualDisplay(Cast.DISPLAY, width, height, DENSITY, picture, flags);
         }
         if (display == null) failed("Android didn't allow copying the screen");
     }
 
     // Android 14 can do this too, but its screen compositor crashes, and Android with it, when windows change
     // in a frame it skips for the display.
-    static boolean paced() {
+    private static boolean paced() {
         return Build.VERSION.SDK_INT >= 35;
     }
 
-    // Android destroys the surface along with the display it was given to.
-    private static Surface copy(Surface of) {
-        Parcel parcel = Parcel.obtain();
-        try {
-            of.writeToParcel(parcel, 0);
-            parcel.setDataPosition(0);
-            return Surface.CREATOR.createFromParcel(parcel);
-        } finally {
-            parcel.recycle();
-        }
-    }
-
     private void hide() {
-        clear();
-        if (picture != null) picture.release();
-        picture = null;
-    }
-
-    private void clear() {
-        AppCast one = app;
-        app = null;
-        if (one != null) attempt("stop casting one app", one::stop);
         VirtualDisplay old = display;
         display = null;
         if (old != null) attempt("remove the display", old::release);

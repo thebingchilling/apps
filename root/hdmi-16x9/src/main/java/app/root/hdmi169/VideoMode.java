@@ -8,10 +8,11 @@ final class VideoMode {
     static final int LEVEL_3_1 = 1;
     static final int LEVEL_3_2 = 2;
     static final int LEVEL_4 = 4;
-    // Position in the standard's list of TV formats, width, height, frames per second, level needed.
+    static final int LEVEL_4_2 = 16;
+    // Position in the standard's list of TV formats, width, height, frames per second, level needed. Smooth before sharp.
     private static final int[][] MODES = {
-            {7, 1920, 1080, 30, LEVEL_4}, {5, 1280, 720, 30, LEVEL_3_1}, {6, 1280, 720, 60, LEVEL_3_2},
-            {0, 640, 480, 60, LEVEL_3_1}};
+            {8, 1920, 1080, 60, LEVEL_4_2}, {6, 1280, 720, 60, LEVEL_3_2}, {7, 1920, 1080, 30, LEVEL_4},
+            {5, 1280, 720, 30, LEVEL_3_1}, {0, 640, 480, 60, LEVEL_3_1}};
 
     final int width;
     final int height;
@@ -29,12 +30,13 @@ final class VideoMode {
         this.profile = profile;
     }
 
-    static VideoMode choose(String offered) throws IOException {
+    static VideoMode choose(String offered, boolean fullHd60) throws IOException {
         if (offered == null || offered.startsWith("none")) throw new IOException("the display takes no video");
         String[] fields = offered.split("[\\s,]+");
         VideoMode best = null;
         try {
             for (int[] mode : MODES) {
+                if (mode[4] == LEVEL_4_2 && !fullHd60) continue;
                 // Two fields for the display itself, then eleven for each profile it takes.
                 for (int i = 2; i + 4 < fields.length; i += 11) {
                     int profile = Integer.parseInt(fields[i], 16);

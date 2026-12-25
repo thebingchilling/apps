@@ -155,11 +155,6 @@ final class Cast {
                     if (run == null || run.session != null || run.test != data.containsKey("test")) SharedLink.discard(data);
                     else run.begin(data);
                     break;
-                case CastServer.APP_STATE:
-                    if (run != null && run.app != null) run.appState = data.getInt("state");
-                    if (run == null && wired != null) wired.appState = data.getInt("state");
-                    changed();
-                    break;
                 case CastServer.FAILED:
                     if (run != null) run.fail(data.getString("why"));
                     break;
@@ -196,41 +191,6 @@ final class Cast {
 
     TestDisplay test() {
         return run == null ? null : run.display;
-    }
-
-    String app() {
-        if (run != null) return run.app;
-        return wired == null ? null : wired.app;
-    }
-
-    int appState() {
-        if (run != null) return run.appState;
-        return wired == null ? 0 : wired.appState;
-    }
-
-    void castApp(int task, int uid, String name) {
-        if (run == null) {
-            wiredApp(task, uid, name);
-            return;
-        }
-        if (run.mode == null) return;
-        run.app = name;
-        run.sound.only(uid);
-        run.appState = 0;
-        tell(CastServer.APP, task, 0, null);
-        if (menu != null) menu.dismiss();
-    }
-
-    void castScreen() {
-        if (run == null) {
-            wiredScreen();
-            return;
-        }
-        if (run.app == null) return;
-        run.app = null;
-        run.sound.only(0);
-        tell(CastServer.WHOLE, 0, 0, null);
-        changed();
     }
 
     void connect(int index) {
@@ -283,9 +243,6 @@ final class Cast {
     }
 
     private void release(Wired from) {
-        if (from.app != null) tell(CastServer.HIDE, 0, 0, null);
-        from.app = null;
-        from.appState = 0;
         from.off = false;
         attempt("give the sound back", from::soundBack);
         attempt("uncover the display", from::uncover);
@@ -314,46 +271,26 @@ final class Cast {
         changed();
     }
 
-    private void cover(Wired on, Wired.Screen screen) {
+    private void cover(Wired on) {
         try {
-            on.cover(context, screen, () -> main.post(() -> {
+            on.cover(context, () -> main.post(() -> {
                 if (wired == on) wiredScreen();
             }));
             aside(on.display.getDisplayId());
         } catch (Throwable t) {
-            module.log(Log.ERROR, TAG, "Android didn't allow a picture of its own on the display", t);
+            module.log(Log.ERROR, TAG, "Android didn't allow a window on the display", t);
             release(on);
             problem = "This phone doesn't allow that on this display, so it shows the whole screen.";
         }
     }
 
-    private void wiredApp(int task, int uid, String name) {
-        Wired on = wired;
-        if (on == null || on.off || server == null) return;
-        boolean another = on.app != null;
-        problem = null;
-        on.app = name;
-        on.appState = 0;
-        on.sound(module, context, uid);
-        on.task = task;
-        if (another) tell(CastServer.APP, task, 0, null);
-        else cover(on, (surface, width, height, fps) -> {
-            if (wired != on || on.app == null) return;
-            attempt("send the app's picture", () -> tell(CastServer.APP, on.task, 0, picture(surface, width, height, fps)));
-        });
-        if (menu != null && on.app != null) menu.dismiss();
-        else changed();
-    }
-
     private void wiredOff() {
         Wired on = wired;
         if (server == null) return;
-        if (on.app != null) tell(CastServer.HIDE, 0, 0, null);
         problem = null;
-        on.app = null;
         on.off = true;
-        on.sound(module, context, 0);
-        cover(on, null);
+        on.sound(module, context);
+        cover(on);
         scan();
         changed();
     }
@@ -374,8 +311,6 @@ final class Cast {
         CastSession session;
         volatile TestDisplay display;
         VideoMode mode;
-        String app;
-        int appState;
         private String why;
 
         Run(String name, boolean test) {
@@ -437,7 +372,7 @@ final class Cast {
                 module.log(Log.INFO, TAG, "cast ended: " + (problem == null ? "asked to" : problem));
                 tell(CastServer.HIDE, 0, 0, null);
                 tell(CastServer.DROP, 0, 0, null);
-                if (wired != null && wired.off) wired.sound(module, context, 0);
+                if (wired != null && wired.off) wired.sound(module, context);
                 scan();
                 changed();
             });

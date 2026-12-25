@@ -24,6 +24,8 @@ final class CastSession implements Runnable {
     private static final Pattern CLIENT_PORT = Pattern.compile("client_port=(\\d+)(-(\\d+))?");
 
     interface Video {
+        boolean fullHd60();
+
         void start(VideoMode mode, Frames frames) throws Exception;
 
         void keyFrame();
@@ -127,7 +129,7 @@ final class CastSession implements Runnable {
         if (step == null || step == Step.OTHER) return;
         if (!message.isOk()) throw new IOException("the display refused " + step + " (" + message.first + ")");
         if (step == Step.ASK_FORMATS) {
-            mode = VideoMode.choose(message.body.get("wfd_video_formats"));
+            mode = VideoMode.choose(message.body.get("wfd_video_formats"), video.fullHd60());
             rtpPorts = message.body.get("wfd_client_rtp_ports");
             Matcher pcm = PCM.matcher(message.body.getOrDefault("wfd_audio_codecs", ""));
             audible = pcm.find() && (Long.parseLong(pcm.group(1), 16) & PCM_48K) != 0;

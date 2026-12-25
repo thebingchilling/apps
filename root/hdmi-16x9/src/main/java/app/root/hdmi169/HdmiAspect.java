@@ -43,7 +43,7 @@ public class HdmiAspect extends XposedModule {
     private long startedAt;
     private TvMode tvMode;
     private Cast cast;
-    // A connected display that shows one app or nothing, so the phone acts as if it weren't there.
+    // A connected display switched off in the menu, so the phone acts as if it weren't there.
     static volatile int aside = Display.INVALID_DISPLAY;
 
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.

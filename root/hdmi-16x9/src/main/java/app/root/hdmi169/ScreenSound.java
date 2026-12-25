@@ -38,7 +38,6 @@ final class ScreenSound implements CastSession.Sound {
     private static final int MATCH_USAGE = 1;
     private static final int MATCH_UID = 4;
     private static final int LOOP_BACK = 2;
-    private static final int NOTHING = -1;
     private static final int RETRIES = 5;
     private static final long RETRY_MS = 2_000;
     private static final int QUIET_PIECES = 1_000;
@@ -51,8 +50,7 @@ final class ScreenSound implements CastSession.Sound {
     private Object policy;
     private AudioRecord record;
     private volatile AudioTrack speaker;
-    private volatile int only;
-    private int taken = NOTHING;
+    private boolean taken;
     private boolean apart;
     private Handler handler;
     private int retries = RETRIES;
@@ -69,36 +67,16 @@ final class ScreenSound implements CastSession.Sound {
         retake();
     }
 
-    // Only this app's sound; 0 for everything. Android's audio service can be slow, and this is System UI's main thread.
-    void only(int uid) {
-        only = uid;
-        if (handler != null) {
-            handler.post(() -> {
-                retries = RETRIES;
-                retake();
-            });
-            return;
-        }
-        new Thread(() -> {
-            try {
-                retake();
-            } catch (Throwable t) {
-                module.log(Log.ERROR, TAG, "sound not switched", t);
-            }
-        }, "hdmi169-retake").start();
-    }
-
     private synchronized void retake() {
-        int wanted = apart && (!onTv() || !awake() && !playing()) ? NOTHING : only;
+        boolean wanted = !apart || onTv() && (awake() || playing());
         if (samples == null || taken == wanted) return;
         give();
         taken = wanted;
-        if (wanted != NOTHING) take(wanted);
+        if (wanted) take();
     }
 
-    // For a display Android plays to by itself: this app's sound stays on it (0 for none), the rest goes to the phone.
-    void keepOffTv(int uid) {
-        only = uid;
+    // For a display Android plays to by itself.
+    void keepOffTv() {
         apart = true;
         HandlerThread thread = new HandlerThread("hdmi169-apart");
         thread.start();
@@ -160,7 +138,7 @@ final class ScreenSound implements CastSession.Sound {
         try {
             for (AudioPlaybackConfiguration c : audio.getActivePlaybackConfigurations()) {
                 int uid = (int) c.getClass().getMethod("getClientUid").invoke(c);
-                if (uid != Process.myUid() && uid != only && TvMode.playing(c)) return true;
+                if (uid != Process.myUid() && TvMode.playing(c)) return true;
             }
             return false;
         } catch (ReflectiveOperationException e) {
@@ -171,7 +149,7 @@ final class ScreenSound implements CastSession.Sound {
     // Until it works again, other apps are heard on the display.
     private void retry() {
         if (!apart || samples == null) return;
-        taken = NOTHING;
+        taken = false;
         if (retries-- > 0) handler.postDelayed(this::retake, RETRY_MS);
     }
 
@@ -190,7 +168,7 @@ final class ScreenSound implements CastSession.Sound {
         return null;
     }
 
-    private void take(int uid) {
+    private void take() {
         try {
             Class<?> rules = Class.forName(POLICY + "AudioMixingRule$Builder");
             Object rule = rules.getConstructor().newInstance();
@@ -198,10 +176,7 @@ final class ScreenSound implements CastSession.Sound {
             for (int usage : new int[] {AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN}) {
                 add.invoke(rule, MATCH_USAGE, new AudioAttributes.Builder().setUsage(usage).build());
             }
-            Method leave = rules.getMethod("excludeMixRule", int.class, Object.class);
-            if (uid != 0 && !apart) add.invoke(rule, MATCH_UID, uid);
-            else leave.invoke(rule, MATCH_UID, Process.myUid());
-            if (uid != 0 && apart) leave.invoke(rule, MATCH_UID, uid);
+            rules.getMethod("excludeMixRule", int.class, Object.class).invoke(rule, MATCH_UID, Process.myUid());
             Class<?> mixes = Class.forName(POLICY + "AudioMix$Builder");
             Object builder = mixes.getConstructor(Class.forName(POLICY + "AudioMixingRule")).newInstance(rules.getMethod("build").invoke(rule));
             mixes.getMethod("setFormat", AudioFormat.class).invoke(builder, new AudioFormat.Builder().setSampleRate(RATE)

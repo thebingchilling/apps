@@ -10,8 +10,8 @@ android {
         applicationId 'app.root.hdmi169'
         minSdk 31
         targetSdk 36
-        versionCode 31
-        versionName '6.7'
+        versionCode 32
+        versionName '6.8'
     }
 
     buildTypes {

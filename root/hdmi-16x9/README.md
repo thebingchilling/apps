@@ -95,22 +95,17 @@ puts back everything it changed.
 The **Cast to TV** tile's menu works the same for an HDMI or USB-C display, and one the
 phone's own casting connected:
 
-- **One app** puts only that app on the TV, as [below](#casting). The phone goes back to
-  its normal shape, and locks and notifies as normal.
-- **Whole screen** goes back to the mirrored phone in 16:9.
 - **Disconnect** makes the TV black and gives the phone its normal shape and sound back,
   with the cable still in. The display is then listed in the menu; tap it to bring the
   picture back. Unplugging does the same as always.
 
-Nothing is remembered: after any disconnect, a short dropout included, the TV starts with the
-whole screen again, and **One app** has to be picked again.
+Nothing is remembered: after unplugging, a short dropout included, the TV starts with the
+picture on again.
 
-The TV's picture for one app is a window of System UI's on that display, at up to 1080p.
-Android sends the chosen app's sound to the TV itself; the rest is moved to the
-phone's speaker, about a tenth of a second late. The volume keys still set the TV's volume then, not
+While it's disconnected there, what the phone plays is moved to its
+speaker, about a tenth of a second late. The volume keys still set the TV's volume then, not
 the speaker's. While the phone's screen is off and nothing plays, the module stops listening, so the
 phone can sleep. With headphones on, or a display without sound, Android decides as usual.
-Protected video stays black when it's cast as one app.
 
 ## Wireless
 
@@ -126,24 +121,15 @@ displays nearby; tap one to connect. While casting, the same tile opens the menu
 with **Disconnect**. Closing the menu doesn't stop the
 cast. No root request: it runs inside Android's own processes.
 
-- The TV gets the phone's screen at up to 1920x1080, 30 pictures a second, plus
-  everything above: 16:9, the black screen and quiet notifications.
+- The TV gets the phone's screen at up to 1920x1080, 60 pictures a second, plus
+  everything above: 16:9, the black screen and quiet notifications. Smooth comes
+  before sharp: a TV (or phone) that can't do 1080p at 60 gets 720p at 60 if the TV takes it, and
+  1080p at 30 only after that. The menu shows which one is in use.
 - **Sound** goes to the TV as 48 kHz stereo, uncompressed, which every Miracast TV has
   to accept, and the phone's own speaker is silent for it. That's what apps play:
-  media and games. Ringtones, alarms and calls stay on the phone. When casting one app, only that
-  app's sound goes to the TV, and everything else plays on the phone. After 10
+  media and games. Ringtones, alarms and calls stay on the phone. After 10
   seconds of silence nothing is sent until something plays. If Android refuses, or
   copying the sound stops partway, the sound is back on the phone and the picture carries on.
-- **One app.** While casting, **One app** lists the apps that are open. Pick one and
-  it goes into Android's own floating window (picture-in-picture), the TV shows
-  only that app, and the phone goes back to its normal shape and works as usual:
-  no black screen, and nothing else on the phone reaches the TV. Moving the window
-  doesn't move the picture. The app draws at the TV's size, and Android's window shows
-  it scaled down, so the TV gets a sharp picture. Apps that don't offer a floating window get
-  one too while they're cast, at their usual size; some pause in it. Tap the window
-  to use the app full screen; it floats again when you leave it. If Android still
-  refuses, the app is cast while it's open, and the TV goes black when you leave it. Turning the phone's
-  screen off stops the app, so the picture stops too. **Whole screen** goes back.
 - **Test display.** Behind the menu's three dots, so it isn't picked by accident: a display that exists only on
   this phone, for trying things without a TV. It answers like a TV, receives and
   checks the picture, and the menu plays what arrived, as a TV would show it (the phone
@@ -170,12 +156,11 @@ cast. No root request: it runs inside Android's own processes.
   does, which is why the tile isn't lit while casting.
 - **While casting**, the phone's own video chip does the encoding, and sound is only
   copied, never compressed. On Android 15
-  and later the copy for the TV is drawn only as often as it's sent (30 times a
+  and later the copy for the TV is drawn only as often as it's sent (up to 60 times a
   second), not at the phone's full 90 or 120. Android 12 and 13 can't limit it, and
   Android 14's screen compositor can crash when asked to. On
   a still screen the last picture is repeated for about a second, then nothing is
   sent until something changes.
-- **While casting one app**, the module checks its size and window four times a second.
 - The test display costs as much as a real cast, so disconnect it when done.
 
 ## Mirroring only
@@ -196,11 +181,9 @@ so that never happens. Switching the module off brings the choice back.
 | Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
 | While casting: a virtual display that copies the screen, and a video encoder | system_server and SystemUI | The picture for the TV. Both go when casting ends or System UI stops |
 | While casting: an audio policy that hands media and game sound to System UI, taken off again when casting ends | SystemUI process | The sound for the TV. Android removes it by itself if System UI stops |
-| While casting one app: its size, its "supports picture-in-picture" mark and "enter it when left" | system_server, in memory only | A sharp picture, and a floating window for any app. Put back when casting it ends |
-| While casting one app: a private virtual display with a copy of that app's picture, and the app put in picture-in-picture | system_server | Android's own way of sharing one app pauses while the app is in the floating window (Android 15 and later) |
 | While the menu is open or casting: a Wi-Fi Direct search and connection, announcing the phone as a Miracast source | system_server | Finds the TV and joins it. Android forgets the announcement when Wi-Fi is switched off |
-| While one app is on a plugged-in display, or it's disconnected in the menu: a black window on it, with the app's picture in it | SystemUI process | Android stops mirroring to a display that has a window. Mirroring comes back when it's removed, or System UI stops |
-| In the same cases: an audio policy that hands every other app's media and game sound to System UI, which plays it on the phone's speaker | SystemUI process | Only the chosen app's sound is on the TV. Android removes it by itself if System UI stops |
+| While a plugged-in display is disconnected in the menu: a black window on it | SystemUI process | Android stops mirroring to a display that has a window. Mirroring comes back when it's removed, or System UI stops |
+| In the same case: an audio policy that hands media and game sound to System UI, which plays it on the phone's speaker | SystemUI process | Nothing is heard on the TV. Android removes it by itself if System UI stops |
 | A Quick Settings tile, a service in the module's own app | The module's app | Opens the menu. It holds no permissions and does nothing else |
 | Two receivers, one for the tile and one for System UI | SystemUI and system_server | Open the menu, and carry requests between the two. The first only obeys this module's app, the second only System UI |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |

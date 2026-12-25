@@ -1,10 +1,7 @@
 package app.root.hdmi169;
 
-import android.app.ActivityManager;
 import android.app.Dialog;
 import android.content.Context;
-import android.content.pm.ApplicationInfo;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
 import android.graphics.Outline;
@@ -18,7 +15,6 @@ import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.os.Handler;
 import android.os.SystemClock;
-import android.os.UserHandle;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.Surface;
@@ -35,15 +31,10 @@ import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
-import java.lang.reflect.InvocationTargetException;
-
 // A Material 3 bottom sheet in the phone's own colours, built by hand: modules carry no libraries or resources.
 final class CastMenu extends Dialog {
     private static final int TYPE_STATUS_BAR_SUB_PANEL = 2017;
     private static final int MAX_WIDTH_DP = 640;
-    private static final int ACTIVITY_TYPE_STANDARD = 1;
-    private static final int MAX_TASKS = 30;
-    private static final int MAX_APPS = 8;
     private static final int AUDIBLE = 30;
 
     private final Cast cast;
@@ -62,7 +53,6 @@ final class CastMenu extends Dialog {
     private String shown = "";
     private int lastFrames;
     private long lastTick;
-    private boolean choosing;
     private TestDisplay watched;
     private Preview preview;
     private PopupWindow more;
@@ -124,14 +114,14 @@ final class CastMenu extends Dialog {
         handler.removeCallbacks(tick);
         // Only what changed is rebuilt, so a row isn't replaced under a finger.
         String state = cast.name() + "|" + (cast.mode() != null) + "|" + cast.problem + "|" + cast.wifi + "|"
-                + cast.serverReady() + "|" + (cast.name() == null ? cast.names : "") + "|" + cast.app() + "|"
-                + cast.appState() + "|" + choosing + "|" + cast.waiting() + "|" + cast.connected();
+                + cast.serverReady() + "|" + (cast.name() == null ? cast.names : "") + "|"
+                + cast.waiting() + "|" + cast.connected();
         if (!state.equals(shown)) {
             shown = state;
             build();
         }
         if (cast.connected()) {
-            detail.setText(describe());
+            detail.setText(size());
             if (cast.test() != null) handler.postDelayed(tick, 1_000);
         }
     }
@@ -149,11 +139,6 @@ final class CastMenu extends Dialog {
         String name = cast.name();
         boolean on = cast.connected();
         if (name != null && more != null) more.dismiss();
-        if (!on) choosing = false;
-        if (choosing) {
-            chooseApp();
-            return;
-        }
         TextView title = label(sheet, name == null ? "Cast to TV" : on ? "Casting to " + name : "Connecting to " + name, 24, text, false);
         if (name == null && cast.serverReady()) moreButton(title);
         String hint = !cast.wifi ? "Turn on Wi-Fi to find TVs nearby." : "Looking for TVs nearby. Open screen mirroring on the TV if it isn't listed.";
@@ -162,18 +147,13 @@ final class CastMenu extends Dialog {
         View gap = new View(getContext());
         sheet.addView(gap, new LinearLayout.LayoutParams(1, dp(16)));
         if (name == null) {
-            if (cast.waiting() != null) row(cast.waiting(), "Plugged in", icon(), cast::connectWired);
+            if (cast.waiting() != null) row(cast.waiting(), "Plugged in", cast::connectWired);
             for (int i = 0; i < cast.names.size(); i++) {
                 int index = i;
-                row(cast.names.get(i), "Wireless display", icon(), () -> cast.connect(index));
+                row(cast.names.get(i), "Wireless display", () -> cast.connect(index));
             }
         } else {
-            if (on) {
-                if (cast.test() != null) preview();
-                if (cast.app() != null) row("Whole screen", "Everything on the phone, in 16:9", icon(), cast::castScreen);
-                row(cast.app() == null ? "One app" : "Another app", "Only the app, in Android's floating window", icon(),
-                        () -> choose(true));
-            }
+            if (cast.test() != null && on) preview();
             button(on ? "Disconnect" : "Cancel", cast::disconnect);
         }
     }
@@ -217,56 +197,6 @@ final class CastMenu extends Dialog {
     public void dismiss() {
         if (more != null) more.dismiss();
         super.dismiss();
-    }
-
-    private void choose(boolean on) {
-        choosing = on;
-        update();
-    }
-
-    private void chooseApp() {
-        label(sheet, "Cast one app", 24, text, false);
-        detail = label(sheet, "", 14, quiet, false);
-        sheet.addView(new View(getContext()), new LinearLayout.LayoutParams(1, dp(16)));
-        PackageManager packages = getContext().getPackageManager();
-        int added = 0;
-        for (ActivityManager.RunningTaskInfo task : getContext().getSystemService(ActivityManager.class).getRunningTasks(MAX_TASKS)) {
-            if (added == MAX_APPS || task.topActivity == null || !isApp(task)) continue;
-            try {
-                ApplicationInfo app = app(packages, task);
-                String name = packages.getApplicationLabel(app).toString();
-                int id = task.taskId;
-                row(name, null, packages.getUserBadgedIcon(packages.getApplicationIcon(app),
-                        UserHandle.getUserHandleForUid(app.uid)), () -> cast.castApp(id, app.uid, name));
-                added++;
-            } catch (PackageManager.NameNotFoundException ignored) {
-            }
-        }
-        button("Back", () -> choose(false));
-    }
-
-    // A work profile's or second copy of an app has the same name but its own uid, which its sound is found by.
-    private static ApplicationInfo app(PackageManager packages, ActivityManager.RunningTaskInfo task)
-            throws PackageManager.NameNotFoundException {
-        String name = task.topActivity.getPackageName();
-        try {
-            int user = task.getClass().getField("userId").getInt(task);
-            return (ApplicationInfo) PackageManager.class.getMethod("getApplicationInfoAsUser", String.class, int.class, int.class)
-                    .invoke(packages, name, 0, user);
-        } catch (InvocationTargetException e) {
-            throw new PackageManager.NameNotFoundException(name);
-        } catch (ReflectiveOperationException e) {
-            return packages.getApplicationInfo(name, 0);
-        }
-    }
-
-    // Not the home screen or the list of recent apps.
-    private static boolean isApp(ActivityManager.RunningTaskInfo task) {
-        try {
-            return task.getClass().getField("topActivityType").getInt(task) == ACTIVITY_TYPE_STANDARD;
-        } catch (ReflectiveOperationException e) {
-            return true;
-        }
     }
 
     // What a TV would show, played from what the test display received.
@@ -321,31 +251,9 @@ final class CastMenu extends Dialog {
         preview = null;
     }
 
-    private String describe() {
-        if (choosing) return "Pick from the apps that are open. Notifications and the rest of the phone stay off the TV.";
-        return subject() + size();
-    }
-
-    private String subject() {
-        String app = cast.app();
-        if (app == null) return "";
-        switch (cast.appState()) {
-            case AppCast.FLOATING:
-                return "Only " + app + ". The rest of the phone is yours.\n";
-            case AppCast.FULL_SCREEN:
-                return "Only " + app + ". It has no floating window, so the TV goes black when you leave it.\n";
-            case AppCast.CLOSED:
-                return app + " was closed, so the TV is black.\n";
-            case AppCast.BROKEN:
-                return "This phone couldn't cast " + app + " on its own, so the TV is black.\n";
-            default:
-                return "Opening " + app + "\u2026\n";
-        }
-    }
-
     private String size() {
         VideoMode mode = cast.mode();
-        if (mode == null) return cast.app() == null ? "The TV shows everything on the phone." : "";
+        if (mode == null) return "The TV shows everything on the phone.";
         TestDisplay test = cast.test();
         String size = mode.width + " × " + mode.height;
         if (test == null) return size + ", up to " + mode.fps + " pictures a second";
@@ -365,16 +273,15 @@ final class CastMenu extends Dialog {
         return new BitmapDrawable(getContext().getResources(), CastIcon.draw(dp(24), accent));
     }
 
-    private void row(String title, String about, Drawable picture, Runnable action) {
+    private void row(String title, String about, Runnable action) {
         LinearLayout row = new LinearLayout(getContext());
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(16), dp(12), dp(16), dp(12));
         row.setMinimumHeight(dp(72));
         row.setBackground(pressable(container, text, 20));
         ImageView icon = new ImageView(getContext());
-        icon.setImageDrawable(picture);
-        int side = dp(about == null ? 40 : 24);
-        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(side, side);
+        icon.setImageDrawable(icon());
+        LinearLayout.LayoutParams iconSize = new LinearLayout.LayoutParams(dp(24), dp(24));
         iconSize.setMarginEnd(dp(16));
         row.addView(icon, iconSize);
         LinearLayout words = new LinearLayout(getContext());
@@ -382,7 +289,7 @@ final class CastMenu extends Dialog {
         TextView first = label(words, title, 16, text, false);
         first.setMaxLines(1);
         first.setEllipsize(TextUtils.TruncateAt.END);
-        if (about != null) label(words, about, 14, quiet, false);
+        label(words, about, 14, quiet, false);
         row.addView(words, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.setOnClickListener(v -> handler.post(action));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
