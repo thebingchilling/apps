@@ -42,6 +42,9 @@ public class HdmiAspect extends XposedModule {
     private boolean plugged;
     private long startedAt;
     private TvMode tvMode;
+    private Cast cast;
+    // A connected display that shows one app or nothing, so the phone acts as if it weren't there.
+    static volatile int aside = Display.INVALID_DISPLAY;
 
     // Android reapplies a saved forced size at boot; not saving it means no restart can keep 16:9.
     @Override
@@ -184,15 +187,17 @@ public class HdmiAspect extends XposedModule {
             main = new SafeHandler(this, Looper.getMainLooper());
             tvMode = new TvMode(this, context, main);
             tvMode.connected(already != null);
-            new Cast(this, context, main);
+            cast = new Cast(this, context, main, displays, () -> setAside(context));
             displays.registerDisplayListener(new DisplayManager.DisplayListener() {
                 @Override
                 public void onDisplayAdded(int displayId) {
                     if (displayId != Display.DEFAULT_DISPLAY) found(context);
+                    cast.plugged();
                 }
 
                 @Override
                 public void onDisplayRemoved(int displayId) {
+                    cast.plugged();
                     if (displayId == tv) main.postDelayed(() -> lost(context), UNPLUG_MS);
                 }
 
@@ -221,9 +226,15 @@ public class HdmiAspect extends XposedModule {
                 context.registerReceiver(shutdown, shutdownFilter, null, main);
             }
             update(context);
+            cast.plugged();
         } catch (Throwable t) {
             log(Log.ERROR, TAG, "could not start", t);
         }
+    }
+
+    private void setAside(Context context) {
+        if (tv != Display.INVALID_DISPLAY && tv == aside) lost(context);
+        else found(context);
     }
 
     // Only removing the TV's display counts as unplugging: popup view briefly changes what it reports.
@@ -249,7 +260,7 @@ public class HdmiAspect extends XposedModule {
 
     private void lost(Context context) {
         try {
-            if (tv == Display.INVALID_DISPLAY || displays.getDisplay(tv) != null) return;
+            if (tv == Display.INVALID_DISPLAY || tv != aside && displays.getDisplay(tv) != null) return;
             Display d = externalDisplay(displays);
             if (d != null) {
                 tv = d.getDisplayId();
@@ -332,10 +343,19 @@ public class HdmiAspect extends XposedModule {
     }
 
     static Display externalDisplay(DisplayManager displays) throws Exception {
+        return find(displays, false);
+    }
+
+    static Display pluggedDisplay(DisplayManager displays) throws Exception {
+        return find(displays, true);
+    }
+
+    private static Display find(DisplayManager displays, boolean plugged) throws Exception {
         Method getType = Display.class.getMethod("getType");
         for (Display d : displays.getDisplays()) {
             int type = (int) getType.invoke(d);
-            if (d.getDisplayId() != Display.DEFAULT_DISPLAY && (isTv(type) || isOwnCast(d))) {
+            int id = d.getDisplayId();
+            if (id != Display.DEFAULT_DISPLAY && (plugged ? isTv(type) : isTv(type) && id != aside || isOwnCast(d))) {
                 Display.Mode mode = d.getMode();
                 if (Math.min(mode.getPhysicalWidth(), mode.getPhysicalHeight()) < 200) continue;
                 return d;

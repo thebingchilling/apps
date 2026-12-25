@@ -31,6 +31,7 @@ import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
+import android.widget.PopupWindow;
 import android.widget.ScrollView;
 import android.widget.TextView;
 
@@ -64,6 +65,7 @@ final class CastMenu extends Dialog {
     private boolean choosing;
     private TestDisplay watched;
     private Preview preview;
+    private PopupWindow more;
 
     CastMenu(Context context, Cast cast, Handler handler) {
         super(context, android.R.style.Theme_DeviceDefault_Dialog_NoActionBar);
@@ -123,12 +125,12 @@ final class CastMenu extends Dialog {
         // Only what changed is rebuilt, so a row isn't replaced under a finger.
         String state = cast.name() + "|" + (cast.mode() != null) + "|" + cast.problem + "|" + cast.wifi + "|"
                 + cast.serverReady() + "|" + (cast.name() == null ? cast.names : "") + "|" + cast.app() + "|"
-                + cast.appState() + "|" + choosing;
+                + cast.appState() + "|" + choosing + "|" + cast.waiting() + "|" + cast.connected();
         if (!state.equals(shown)) {
             shown = state;
             build();
         }
-        if (cast.mode() != null) {
+        if (cast.connected()) {
             detail.setText(describe());
             if (cast.test() != null) handler.postDelayed(tick, 1_000);
         }
@@ -145,24 +147,26 @@ final class CastMenu extends Dialog {
         bar.bottomMargin = dp(20);
         sheet.addView(handle, bar);
         String name = cast.name();
-        boolean on = cast.mode() != null;
+        boolean on = cast.connected();
+        if (name != null && more != null) more.dismiss();
         if (!on) choosing = false;
         if (choosing) {
             chooseApp();
             return;
         }
-        label(sheet, name == null ? "Cast to TV" : on ? "Casting to " + name : "Connecting to " + name, 24, text, false);
+        TextView title = label(sheet, name == null ? "Cast to TV" : on ? "Casting to " + name : "Connecting to " + name, 24, text, false);
+        if (name == null && cast.serverReady()) moreButton(title);
         String hint = !cast.wifi ? "Turn on Wi-Fi to find TVs nearby." : "Looking for TVs nearby. Open screen mirroring on the TV if it isn't listed.";
         detail = label(sheet, name == null ? hint : on ? "" : "Say yes on the TV if it asks.", 14, quiet, false);
         if (cast.problem != null) label(sheet, cast.problem, 14, error, false);
         View gap = new View(getContext());
         sheet.addView(gap, new LinearLayout.LayoutParams(1, dp(16)));
         if (name == null) {
+            if (cast.waiting() != null) row(cast.waiting(), "Plugged in", icon(), cast::connectWired);
             for (int i = 0; i < cast.names.size(); i++) {
                 int index = i;
                 row(cast.names.get(i), "Wireless display", icon(), () -> cast.connect(index));
             }
-            if (cast.serverReady()) row(Cast.TEST_NAME, "On this phone, no TV needed", icon(), cast::connectTest);
         } else {
             if (on) {
                 if (cast.test() != null) preview();
@@ -172,6 +176,47 @@ final class CastMenu extends Dialog {
             }
             button(on ? "Disconnect" : "Cancel", cast::disconnect);
         }
+    }
+
+    // Out of the way, so it isn't picked by accident.
+    private void moreButton(TextView title) {
+        sheet.removeView(title);
+        LinearLayout top = new LinearLayout(getContext());
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        top.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView dots = new TextView(getContext());
+        dots.setText("\u22ee");
+        dots.setTextSize(24);
+        dots.setTextColor(quiet);
+        dots.setGravity(Gravity.CENTER);
+        dots.setContentDescription("More options");
+        dots.setBackground(pressable(0, text, 24));
+        dots.setOnClickListener(this::openMore);
+        top.addView(dots, new LinearLayout.LayoutParams(dp(48), dp(48)));
+        sheet.addView(top);
+    }
+
+    private void openMore(View from) {
+        TextView test = new TextView(getContext());
+        test.setText(Cast.TEST_NAME);
+        test.setTextSize(16);
+        test.setTextColor(text);
+        test.setGravity(Gravity.CENTER_VERTICAL);
+        test.setPadding(dp(16), 0, dp(16), 0);
+        test.setBackground(pressable(container, text, 12));
+        more = new PopupWindow(test, dp(200), dp(56), true);
+        more.setElevation(dp(3));
+        test.setOnClickListener(v -> {
+            more.dismiss();
+            handler.post(cast::connectTest);
+        });
+        more.showAsDropDown(from, 0, 0, Gravity.END);
+    }
+
+    @Override
+    public void dismiss() {
+        if (more != null) more.dismiss();
+        super.dismiss();
     }
 
     private void choose(boolean on) {
@@ -300,6 +345,7 @@ final class CastMenu extends Dialog {
 
     private String size() {
         VideoMode mode = cast.mode();
+        if (mode == null) return cast.app() == null ? "The TV shows everything on the phone." : "";
         TestDisplay test = cast.test();
         String size = mode.width + " × " + mode.height;
         if (test == null) return size + ", up to " + mode.fps + " pictures a second";

@@ -24,6 +24,7 @@ import android.os.Messenger;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.util.Log;
+import android.view.Display;
 import android.view.Surface;
 
 import java.io.IOException;
@@ -54,6 +55,7 @@ final class CastServer {
     static final int WHOLE = 11;
     static final int APP_STATE = 12;
     static final int TEST = 13;
+    static final int ASIDE = 14;
     private static final String TAG = "HdmiAspect";
     private static final int DENSITY = 240;
     private static final int THROUGHPUT_MBPS = 50;
@@ -68,6 +70,7 @@ final class CastServer {
     private final Context context;
     private final Handler handler;
     private final Messenger inbox;
+    private final Runnable rescan;
     private final Runnable scan = this::scan;
     private final Runnable timeout = () -> failed("The display didn't answer");
     private Messenger client;
@@ -84,7 +87,8 @@ final class CastServer {
     private boolean linked;
     private Doorman door;
 
-    CastServer(XposedModule module, Context context, Handler handler) {
+    CastServer(XposedModule module, Context context, Handler handler, Runnable rescan) {
+        this.rescan = rescan;
         this.module = module;
         this.context = context;
         this.handler = handler;
@@ -143,6 +147,12 @@ final class CastServer {
         hide();
         drop();
         stopScan();
+        aside(Display.INVALID_DISPLAY);
+    }
+
+    private void aside(int displayId) {
+        HdmiAspect.aside = displayId;
+        rescan.run();
     }
 
     private boolean received(Message m) {
@@ -164,12 +174,7 @@ final class CastServer {
                     drop();
                     break;
                 case SHOW:
-                    data.setClassLoader(Surface.class.getClassLoader());
-                    hide();
-                    picture = data.getParcelable("surface");
-                    width = m.arg1;
-                    height = m.arg2;
-                    fps = data.getInt("fps");
+                    take(data);
                     whole();
                     break;
                 case WHOLE:
@@ -178,11 +183,15 @@ final class CastServer {
                     break;
                 case APP:
                     clear();
+                    if (data.containsKey("surface")) take(data);
                     if (picture == null) break;
                     app = new AppCast(module, context, handler, copy(picture), width, height, DENSITY, fps, m.arg1, this::appState);
                     break;
                 case HIDE:
                     hide();
+                    break;
+                case ASIDE:
+                    aside(m.arg1);
                     break;
                 default:
                     break;
@@ -193,6 +202,15 @@ final class CastServer {
             else if (m.what != SCAN) failed("Something went wrong: " + t.getClass().getSimpleName());
         }
         return true;
+    }
+
+    private void take(Bundle data) {
+        data.setClassLoader(Surface.class.getClassLoader());
+        hide();
+        picture = data.getParcelable("surface");
+        width = data.getInt("width");
+        height = data.getInt("height");
+        fps = data.getInt("fps");
     }
 
     private void tell(int what, Bundle data) {

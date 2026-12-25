@@ -2,6 +2,8 @@ package app.root.hdmi169;
 
 import android.content.Context;
 import android.media.AudioAttributes;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
@@ -27,6 +29,7 @@ final class ScreenSound implements CastSession.Sound {
     private static final int MATCH_USAGE = 1;
     private static final int MATCH_UID = 4;
     private static final int LOOP_BACK = 2;
+    private static final int NOTHING = -1;
     private static final int QUIET_PIECES = 1_000;
     private static final long DRIFT_US = 40_000;
 
@@ -38,7 +41,9 @@ final class ScreenSound implements CastSession.Sound {
     private AudioRecord record;
     private volatile AudioTrack speaker;
     private volatile int only;
-    private int taken;
+    private int taken = NOTHING;
+    private boolean apart;
+    private volatile boolean ended;
 
     ScreenSound(XposedModule module, Context context) {
         this.module = module;
@@ -49,7 +54,7 @@ final class ScreenSound implements CastSession.Sound {
     @Override
     public synchronized void start(CastSession.Samples to) {
         samples = to;
-        take();
+        retake();
     }
 
     // Only this app's sound; 0 for everything. Android's audio service can be slow, and this is System UI's main thread.
@@ -59,14 +64,68 @@ final class ScreenSound implements CastSession.Sound {
     }
 
     private synchronized void retake() {
-        if (samples == null || taken == only) return;
+        int wanted = apart && !onTv() ? NOTHING : only;
+        if (samples == null || taken == wanted) return;
         give();
-        take();
+        taken = wanted;
+        if (wanted != NOTHING) take(wanted);
     }
 
-    private void take() {
-        int uid = only;
-        taken = uid;
+    // For a display Android plays to by itself: this app's sound stays on it (0 for none), the rest goes to the phone.
+    void keepOffTv(int uid) {
+        only = uid;
+        apart = true;
+        audio.registerAudioDeviceCallback(devices, null);
+        new Thread(() -> {
+            try {
+                synchronized (this) {
+                    if (ended) return;
+                    aloud();
+                    AudioTrack track = speaker;
+                    track.setStartThresholdInFrames(PIECE);
+                    track.setPreferredDevice(output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
+                    start((unit, time) -> play(unit, HEADER));
+                }
+            } catch (Throwable t) {
+                module.log(Log.ERROR, TAG, "all sound stays on the display", t);
+            }
+        }, "hdmi169-apart").start();
+    }
+
+    void endKeepOffTv() {
+        ended = true;
+        audio.unregisterAudioDeviceCallback(devices);
+        new Thread(this::stop, "hdmi169-together").start();
+    }
+
+    private final AudioDeviceCallback devices = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
+            only(only);
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
+            only(only);
+        }
+    };
+
+    // With headphones on, Android plays everything there, and nothing has to move.
+    private boolean onTv() {
+        return output(AudioDeviceInfo.TYPE_HDMI, AudioDeviceInfo.TYPE_HDMI_ARC, AudioDeviceInfo.TYPE_HDMI_EARC) != null
+                && output(AudioDeviceInfo.TYPE_WIRED_HEADSET, AudioDeviceInfo.TYPE_WIRED_HEADPHONES,
+                AudioDeviceInfo.TYPE_USB_HEADSET, AudioDeviceInfo.TYPE_BLUETOOTH_A2DP, AudioDeviceInfo.TYPE_BLE_HEADSET,
+                AudioDeviceInfo.TYPE_BLE_SPEAKER, AudioDeviceInfo.TYPE_HEARING_AID) == null;
+    }
+
+    private AudioDeviceInfo output(int... types) {
+        for (AudioDeviceInfo device : audio.getDevices(AudioManager.GET_DEVICES_OUTPUTS)) {
+            for (int type : types) if (device.getType() == type) return device;
+        }
+        return null;
+    }
+
+    private void take(int uid) {
         try {
             Class<?> rules = Class.forName(POLICY + "AudioMixingRule$Builder");
             Object rule = rules.getConstructor().newInstance();
@@ -74,8 +133,10 @@ final class ScreenSound implements CastSession.Sound {
             for (int usage : new int[] {AudioAttributes.USAGE_MEDIA, AudioAttributes.USAGE_GAME, AudioAttributes.USAGE_UNKNOWN}) {
                 add.invoke(rule, MATCH_USAGE, new AudioAttributes.Builder().setUsage(usage).build());
             }
-            if (uid != 0) add.invoke(rule, MATCH_UID, uid);
-            else rules.getMethod("excludeMixRule", int.class, Object.class).invoke(rule, MATCH_UID, Process.myUid());
+            Method leave = rules.getMethod("excludeMixRule", int.class, Object.class);
+            if (uid != 0 && !apart) add.invoke(rule, MATCH_UID, uid);
+            else leave.invoke(rule, MATCH_UID, Process.myUid());
+            if (uid != 0 && apart) leave.invoke(rule, MATCH_UID, uid);
             Class<?> mixes = Class.forName(POLICY + "AudioMix$Builder");
             Object builder = mixes.getConstructor(Class.forName(POLICY + "AudioMixingRule")).newInstance(rules.getMethod("build").invoke(rule));
             mixes.getMethod("setFormat", AudioFormat.class).invoke(builder, new AudioFormat.Builder().setSampleRate(RATE)
@@ -174,10 +235,14 @@ final class ScreenSound implements CastSession.Sound {
 
     // On the test display's receiving thread, so it never waits for the lock.
     void play(byte[] pcm) {
+        play(pcm, 0);
+    }
+
+    private void play(byte[] pcm, int from) {
         AudioTrack track = speaker;
         if (track == null) return;
-        short[] piece = new short[pcm.length / 2];
-        ByteBuffer.wrap(pcm).asShortBuffer().get(piece);
+        short[] piece = new short[(pcm.length - from) / 2];
+        ByteBuffer.wrap(pcm, from, pcm.length - from).asShortBuffer().get(piece);
         track.write(piece, 0, piece.length, AudioTrack.WRITE_NON_BLOCKING);
     }
 }
