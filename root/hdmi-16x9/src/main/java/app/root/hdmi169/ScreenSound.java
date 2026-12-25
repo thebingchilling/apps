@@ -1,20 +1,29 @@
 package app.root.hdmi169;
 
+import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioDeviceCallback;
 import android.media.AudioDeviceInfo;
 import android.media.AudioFormat;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.AudioRecord;
 import android.media.AudioTrack;
+import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.Process;
 import android.util.Log;
 
 import java.lang.reflect.Method;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
+import java.util.List;
 
 import io.github.libxposed.api.XposedModule;
 
@@ -30,6 +39,8 @@ final class ScreenSound implements CastSession.Sound {
     private static final int MATCH_UID = 4;
     private static final int LOOP_BACK = 2;
     private static final int NOTHING = -1;
+    private static final int RETRIES = 5;
+    private static final long RETRY_MS = 2_000;
     private static final int QUIET_PIECES = 1_000;
     private static final long DRIFT_US = 40_000;
 
@@ -43,7 +54,8 @@ final class ScreenSound implements CastSession.Sound {
     private volatile int only;
     private int taken = NOTHING;
     private boolean apart;
-    private volatile boolean ended;
+    private Handler handler;
+    private int retries = RETRIES;
 
     ScreenSound(XposedModule module, Context context) {
         this.module = module;
@@ -60,11 +72,24 @@ final class ScreenSound implements CastSession.Sound {
     // Only this app's sound; 0 for everything. Android's audio service can be slow, and this is System UI's main thread.
     void only(int uid) {
         only = uid;
-        new Thread(this::retake, "hdmi169-retake").start();
+        if (handler != null) {
+            handler.post(() -> {
+                retries = RETRIES;
+                retake();
+            });
+            return;
+        }
+        new Thread(() -> {
+            try {
+                retake();
+            } catch (Throwable t) {
+                module.log(Log.ERROR, TAG, "sound not switched", t);
+            }
+        }, "hdmi169-retake").start();
     }
 
     private synchronized void retake() {
-        int wanted = apart && !onTv() ? NOTHING : only;
+        int wanted = apart && (!onTv() || !awake() && !playing()) ? NOTHING : only;
         if (samples == null || taken == wanted) return;
         give();
         taken = wanted;
@@ -75,40 +100,80 @@ final class ScreenSound implements CastSession.Sound {
     void keepOffTv(int uid) {
         only = uid;
         apart = true;
-        audio.registerAudioDeviceCallback(devices, null);
-        new Thread(() -> {
-            try {
-                synchronized (this) {
-                    if (ended) return;
-                    aloud();
-                    AudioTrack track = speaker;
-                    track.setStartThresholdInFrames(PIECE);
-                    track.setPreferredDevice(output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
-                    start((unit, time) -> play(unit, HEADER));
-                }
-            } catch (Throwable t) {
-                module.log(Log.ERROR, TAG, "all sound stays on the display", t);
-            }
-        }, "hdmi169-apart").start();
+        HandlerThread thread = new HandlerThread("hdmi169-apart");
+        thread.start();
+        handler = new SafeHandler(module, thread.getLooper());
+        handler.post(() -> {
+            IntentFilter screen = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+            screen.addAction(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(power, screen, null, handler, Context.RECEIVER_EXPORTED);
+            else context.registerReceiver(power, screen, null, handler);
+            audio.registerAudioDeviceCallback(devices, handler);
+            audio.registerAudioPlaybackCallback(players, handler);
+            aloud();
+            speaker.setStartThresholdInFrames(PIECE);
+            speaker.setPreferredDevice(output(AudioDeviceInfo.TYPE_BUILTIN_SPEAKER));
+            start((unit, time) -> play(unit, HEADER));
+        });
     }
 
     void endKeepOffTv() {
-        ended = true;
-        audio.unregisterAudioDeviceCallback(devices);
-        new Thread(this::stop, "hdmi169-together").start();
+        handler.post(this::stop);
+        handler.post(() -> audio.unregisterAudioDeviceCallback(devices));
+        handler.post(() -> audio.unregisterAudioPlaybackCallback(players));
+        handler.post(() -> context.unregisterReceiver(power));
+        ((HandlerThread) handler.getLooper().getThread()).quitSafely();
     }
+
+    private final BroadcastReceiver power = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context c, Intent intent) {
+            handler.post(ScreenSound.this::retake);
+        }
+    };
+
+    private final AudioManager.AudioPlaybackCallback players = new AudioManager.AudioPlaybackCallback() {
+        @Override
+        public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+            handler.post(ScreenSound.this::retake);
+        }
+    };
 
     private final AudioDeviceCallback devices = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] added) {
-            only(only);
+            handler.post(ScreenSound.this::retake);
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removed) {
-            only(only);
+            handler.post(ScreenSound.this::retake);
         }
     };
+
+    // Listening keeps the phone from sleeping, so with its screen off it's only done for something to hear.
+    private boolean awake() {
+        return context.getSystemService(PowerManager.class).isInteractive();
+    }
+
+    private boolean playing() {
+        try {
+            for (AudioPlaybackConfiguration c : audio.getActivePlaybackConfigurations()) {
+                int uid = (int) c.getClass().getMethod("getClientUid").invoke(c);
+                if (uid != Process.myUid() && uid != only && TvMode.playing(c)) return true;
+            }
+            return false;
+        } catch (ReflectiveOperationException e) {
+            return true;
+        }
+    }
+
+    // Until it works again, other apps are heard on the display.
+    private void retry() {
+        if (!apart || samples == null) return;
+        taken = NOTHING;
+        if (retries-- > 0) handler.postDelayed(this::retake, RETRY_MS);
+    }
 
     // With headphones on, Android plays everything there, and nothing has to move.
     private boolean onTv() {
@@ -159,6 +224,7 @@ final class ScreenSound implements CastSession.Sound {
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "no sound on the display; it stays on the phone", t);
             give();
+            retry();
         }
     }
 
@@ -192,6 +258,7 @@ final class ScreenSound implements CastSession.Sound {
         if (record != from) return;
         module.log(Log.WARN, TAG, "sound went back to the phone");
         give();
+        retry();
     }
 
     private void give() {

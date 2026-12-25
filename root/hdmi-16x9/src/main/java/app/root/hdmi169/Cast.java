@@ -287,15 +287,24 @@ final class Cast {
         from.app = null;
         from.appState = 0;
         from.off = false;
-        from.soundBack();
-        from.uncover();
+        attempt("give the sound back", from::soundBack);
+        attempt("uncover the display", from::uncover);
         if (HdmiAspect.aside != Display.INVALID_DISPLAY) aside(Display.INVALID_DISPLAY);
+    }
+
+    // One step going wrong must not skip the rest.
+    private void attempt(String what, Runnable step) {
+        try {
+            step.run();
+        } catch (Throwable t) {
+            module.log(Log.ERROR, TAG, "could not " + what, t);
+        }
     }
 
     private void aside(int display) {
         HdmiAspect.aside = display;
         tell(CastServer.ASIDE, display, 0, null);
-        asideChanged.run();
+        attempt("change the phone's shape", asideChanged);
     }
 
     private void wiredScreen() {
@@ -307,9 +316,9 @@ final class Cast {
 
     private void cover(Wired on, Wired.Screen screen) {
         try {
-            on.cover(context, screen, () -> {
+            on.cover(context, screen, () -> main.post(() -> {
                 if (wired == on) wiredScreen();
-            });
+            }));
             aside(on.display.getDisplayId());
         } catch (Throwable t) {
             module.log(Log.ERROR, TAG, "Android didn't allow a picture of its own on the display", t);
@@ -329,7 +338,8 @@ final class Cast {
         on.task = task;
         if (another) tell(CastServer.APP, task, 0, null);
         else cover(on, (surface, width, height, fps) -> {
-            if (wired == on && on.app != null) tell(CastServer.APP, on.task, 0, picture(surface, width, height, fps));
+            if (wired != on || on.app == null) return;
+            attempt("send the app's picture", () -> tell(CastServer.APP, on.task, 0, picture(surface, width, height, fps)));
         });
         if (menu != null && on.app != null) menu.dismiss();
         else changed();

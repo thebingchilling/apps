@@ -102,10 +102,14 @@ phone's own casting connected:
   with the cable still in. The display is then listed in the menu; tap it to bring the
   picture back. Unplugging does the same as always.
 
+Nothing is remembered: after any disconnect, a short dropout included, the TV starts with the
+whole screen again, and **One app** has to be picked again.
+
 The TV's picture for one app is a window of System UI's on that display, at up to 1080p.
 Android sends the chosen app's sound to the TV itself; the rest is moved to the
 phone's speaker, about a tenth of a second late. The volume keys still set the TV's volume then, not
-the speaker's. With headphones on, or a display without sound, Android decides as usual.
+the speaker's. While the phone's screen is off and nothing plays, the module stops listening, so the
+phone can sleep. With headphones on, or a display without sound, Android decides as usual.
 Protected video stays black when it's cast as one app.
 
 ## Wireless
