@@ -198,7 +198,7 @@ final class TvMode {
     }
 
     // The list also holds idle and paused players, such as a phone app's ringtone player kept open.
-    static boolean playing(AudioPlaybackConfiguration c) {
+    private static boolean playing(AudioPlaybackConfiguration c) {
         try {
             return (int) c.getClass().getMethod("getPlayerState").invoke(c) == PLAYER_STATE_STARTED;
         } catch (Throwable t) {

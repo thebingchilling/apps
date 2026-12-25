@@ -12,11 +12,7 @@ final class SafeHandler extends Handler {
     private final XposedModule module;
 
     SafeHandler(XposedModule module, Looper looper) {
-        this(module, looper, null);
-    }
-
-    SafeHandler(XposedModule module, Looper looper, Callback callback) {
-        super(looper, callback);
+        super(looper);
         this.module = module;
     }
 

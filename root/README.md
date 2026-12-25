@@ -66,9 +66,7 @@ and fewer files mean less that can go wrong on a device with no easy way back.
     job is there.
   - Prefer an after-hook that adjusts a result over replacing a method.
   - No permissions, no services, no receivers, no providers, no resources
-    beyond what the manifest needs. One exception, allowed by the owner:
-    `hdmi-16x9` has a Quick Settings tile, which has to be a service and name an
-    icon (one of Android's own).
+    beyond what the manifest needs.
   - Plain Java with no dependencies (no Kotlin stdlib, no AndroidX); the
     Xposed/libxposed API is `compileOnly`. Release builds use R8 with
     `minifyEnabled` and `shrinkResources`.

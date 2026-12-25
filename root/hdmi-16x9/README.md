@@ -13,9 +13,6 @@ power button and the screen timeout show a black screen on the phone instead of
 locking it, so the TV keeps playing, and notifications never show or ring on
 the TV. The TV only mirrors the phone; Android's own desktop never opens on it.
 
-It also casts to a Miracast TV itself, with a menu opened from a Quick Settings
-tile (see [Casting](#casting)), without the phone's own casting feature.
-
 Built for general Android 12+ (API 31+): standard Android code only, nothing
 made for one brand.
 
@@ -90,83 +87,12 @@ puts back everything it changed.
 - Toasts (short messages like "Copied") aren't notifications and can still
   show on the TV.
 
-## The menu with a cable
-
-The **Cast to TV** tile's menu works the same for an HDMI or USB-C display, and one the
-phone's own casting connected:
-
-- **Disconnect** makes the TV black and gives the phone its normal shape and sound back,
-  with the cable still in. The display is then listed in the menu; tap it to bring the
-  picture back. Unplugging does the same as always.
-
-Nothing is remembered: after unplugging, a short dropout included, the TV starts with the
-picture on again.
-
-While it's disconnected there, what the phone plays is moved to its
-speaker, about a tenth of a second late. The volume keys still set the TV's volume then, not
-the speaker's. While the phone's screen is off and nothing plays, the module stops listening, so the
-phone can sleep. With headphones on, or a display without sound, Android decides as usual.
-
 ## Wireless
 
-A wireless display (Miracast) connected in the phone's own way gets the same
+A wireless display (Miracast) that Android itself is connected to gets the same
 16:9, black screen and quiet notifications. The module doesn't touch connecting
 or disconnecting. Losing the connection counts as unplugging once the display
 hasn't come back within 1.5 seconds.
-
-## Casting
-
-Add the **Cast to TV** tile to Quick Settings and tap it. The menu lists Miracast
-displays nearby; tap one to connect. While casting, the same tile opens the menu
-with **Disconnect**. Closing the menu doesn't stop the
-cast. No root request: it runs inside Android's own processes.
-
-- The TV gets the phone's screen at up to 1920x1080, 60 pictures a second, plus
-  everything above: 16:9, the black screen and quiet notifications. Smooth comes
-  before sharp: a TV (or phone) that can't do 1080p at 60 gets 720p at 60 if the TV takes it, and
-  1080p at 30 only after that. The menu shows which one is in use.
-- **Wi-Fi.** The phone asks to lead the connection, so it can use the channel its own Wi-Fi is on;
-  on two channels the radio keeps switching and both get slow. A TV may still insist on its own, and one that
-  can't join a phone that leads is tried again the other way round (it may ask twice).
-  When the Wi-Fi can't keep up, the picture gets less detailed instead of late. The status setting
-  notes both channels.
-- **Sound** (the menu says where it is) goes to the TV as 48 kHz stereo, uncompressed, which every Miracast TV has
-  to accept, and the phone's own speaker is silent for it. That's what apps play:
-  media and games. Ringtones, alarms and calls stay on the phone. After 10
-  seconds of silence nothing is sent until something plays. If Android refuses, or
-  copying the sound stops partway, the sound is back on the phone and the picture carries on.
-- **Test display.** Behind the menu's three dots, so it isn't picked by accident: a display that exists only on
-  this phone, for trying things without a TV. It answers like a TV, receives and
-  checks the picture, and the menu plays what arrived, as a TV would show it (the phone
-  plays the sound), with how many pictures came and what was lost or broken. It covers everything except finding a TV
-  and joining it over Wi-Fi Direct, and what a particular TV is fussy about.
-- Android only copies what may be shown elsewhere: protected video stays black.
-- System UI may not open network connections, so system_server opens the ones for
-  the TV and hands them over, which Android's rules allow. System UI gets no access
-  to anything else on the network.
-- The TV connection only listens on the address shared with that TV, and refuses
-  anything connecting from the phone itself, so another app can't get at the
-  picture. The test display's connection takes only the test display.
-- It searches only while the menu is open, and the menu closes when you
-  go Home, the screen turns off or the black screen comes on.
-- Android isn't asked to remember the TV, so nothing of it stays in the phone's
-  Wi-Fi Direct list. The TV may ask for permission each time.
-
-## Battery and speed
-
-- **With no TV connected** nothing runs: no timers, no polling, no app of its own
-  in the background. What's left is a few listeners in processes that are always
-  running, and hooks that check one value and move on.
-- **Opening Quick Settings** doesn't start the module's app; only tapping the tile
-  does, which is why the tile isn't lit while casting.
-- **While casting**, the phone's own video chip does the encoding, and sound is only
-  copied, never compressed. On Android 15
-  and later the copy for the TV is drawn only as often as it's sent (up to 60 times a
-  second), not at the phone's full 90 or 120. Android 12 and 13 can't limit it, and
-  Android 14's screen compositor can crash when asked to. On
-  a still screen the last picture is repeated for about a second, then nothing is
-  sent until something changes.
-- The test display costs as much as a real cast, so disconnect it when done.
 
 ## Mirroring only
 
@@ -184,13 +110,6 @@ so that never happens. Switching the module off brings the choice back.
 | A black window (type 2024, marked for the phone's own screen only, keeps the screen on at minimum brightness) | SystemUI process | The black screen; only while it's shown |
 | The status bar and notification shade marked for the phone's own screen only (`setSkipScreenshot`, put on again each time Android gives them a new surface) | SystemUI process | Keeps notifications off the TV while connected |
 | Global setting `app_root_hdmi169_armed` | Settings | Tells system_server when the black screen may replace locking (connected, unlocked, no call). It holds the boot count and the time it was written, so a value left from an earlier start (a soft reboot included) is ignored, and it's ignored unless system_server itself sees a plugged-in display |
-| While casting: a virtual display that copies the screen, and a video encoder | system_server and SystemUI | The picture for the TV. Both go when casting ends or System UI stops |
-| While casting: an audio policy that hands media and game sound to System UI, taken off again when casting ends | SystemUI process | The sound for the TV. Android removes it by itself if System UI stops |
-| While the menu is open or casting: a Wi-Fi Direct search and connection, announcing the phone as a Miracast source | system_server | Finds the TV and joins it. Android forgets the announcement when Wi-Fi is switched off |
-| While a plugged-in display is disconnected in the menu: a black window on it | SystemUI process | Android stops mirroring to a display that has a window. Mirroring comes back when it's removed, or System UI stops |
-| In the same case: an audio policy that hands media and game sound to System UI, which plays it on the phone's speaker | SystemUI process | Nothing is heard on the TV. Android removes it by itself if System UI stops |
-| A Quick Settings tile, a service in the module's own app | The module's app | Opens the menu. It holds no permissions and does nothing else |
-| Two receivers, one for the tile and one for System UI | SystemUI and system_server | Open the menu, and carry requests between the two. The first only obeys this module's app, the second only System UI |
 | Global setting `app_root_hdmi169_restore` | Settings | The size before 16:9, saved before switching and deleted after restoring, so a crash or reboot can't lose it |
 
 Hooks:
@@ -239,7 +158,7 @@ It restores exactly the size the screen had before, never a 16:9 one: if the
 screen was already 16:9 when you plugged in, it
 goes back to the phone's own size. If you change the size yourself while
 connected, it leaves yours alone, unless yours is 16:9 too. Virtual displays
-don't count as connected, except the module's own while casting.
+don't count as connected.
 
 ## Never sticks
 
@@ -258,7 +177,7 @@ survives a restart:
   module switches 16:9 off.
 - **Undone at start.** If 16:9 is still on when the module loads, it's
   switched off at once, and starting up never switches it on: a display found
-  in the first minute has to be plugged in again, while casting always counts.
+  in the first minute has to be plugged in again.
 - **Checked after switching.** Right after 16:9 goes on, the module reads
   Android's saved size (`display_size_forced`). If 16:9 got saved anyway (the
   save hook not loading, say), it
@@ -289,9 +208,8 @@ the phone.
 
 ## Limits
 
-- Miracast only, no Google Cast (Chromecast).
-- A leftover Wi-Fi Direct connection to something else can get in the way of a new
-  one; switching Wi-Fi off and on clears it.
+- Wireless means Miracast. Google Cast (Chromecast) doesn't create a wireless
+  display in Android, so it isn't covered.
 - Pop-ups a brand draws in windows of its own, outside the status bar and the
   notification shade, still show on the TV.
 - A brand's own desktop mode that doesn't ask Android first isn't blocked.
@@ -302,4 +220,4 @@ the phone.
 - Samsung, One UI 8.5 (Android 16), wired HDMI: the power button showing the black
   screen instead of locking (3.5, with an older kind of black screen).
 - 5.0 and later (new black screen, notifications kept off the TV, no camera bar,
-  mirroring only, casting): not tested on a phone yet.
+  mirroring only, wireless): not tested on a phone yet.

@@ -106,7 +106,6 @@ final class ServerSide {
                     });
             readArmed();
             rescan();
-            new CastServer(module, c, handler, this::rescan);
         });
     }
 
