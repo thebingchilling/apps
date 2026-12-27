@@ -22,7 +22,7 @@ class StatusProvider : ContentProvider() {
         if (method != "status") return null
         val identity = clearCallingIdentity()
         val status = try {
-            Status(Ping.ask(context))
+            Ping.ask(context)
         } finally {
             restoreCallingIdentity(identity)
         }

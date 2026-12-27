@@ -13,11 +13,20 @@ android {
         applicationId = "app.quartz.bridge"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.1.1"
     }
 
     buildFeatures.buildConfig = true
+
+    // Installed copies are always this build: code that runs in Android's own processes must not
+    // come from a debuggable app.
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
 
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

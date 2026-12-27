@@ -28,13 +28,16 @@ class StatusActivity : Activity() {
         super.onResume()
         text.text = "Checking..."
         thread {
-            val report = describe(Status(Ping.ask(applicationContext)))
+            val report = describe(Ping.ask(applicationContext))
             runOnUiThread { text.text = report }
         }
     }
 }
 
 internal fun describe(status: Status): String {
+    if (status.outdated) {
+        return "Updated, but not active yet.\n\nAndroid still runs the old version until it restarts."
+    }
     if (!status.active) {
         return "Not active.\n\n" +
             "1. Check that Vector 2.1 or newer is running.\n" +

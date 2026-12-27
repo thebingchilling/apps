@@ -19,30 +19,37 @@ import kotlin.concurrent.thread
 class Responder(
     private val host: Host,
     private val loader: ClassLoader,
-    private val log: (String, Throwable?) -> Unit,
+    private val log: (String) -> Unit,
 ) {
     fun start() {
         thread(name = "QuartzBridge", isDaemon = true) {
             try {
                 val context = awaitContext()
-                if (context == null) log("Android didn't finish starting, staying off", null) else register(context)
+                if (context == null) log("Android didn't finish starting, staying off") else register(context)
             } catch (error: Throwable) {
-                log("stays off", error)
+                log("stays off, $error")
             }
         }
     }
 
     private fun awaitContext(): Context? {
         repeat(MAX_WAITS) {
-            if (bootCompleted()) processContext()?.let { return it }
+            if (ready()) processContext()?.let { return it }
             Thread.sleep(WAIT_MILLIS)
         }
         return null
     }
 
-    private fun bootCompleted(): Boolean = Class.forName("android.os.SystemProperties")
-        .getMethod("get", String::class.java)
-        .invoke(null, "sys.boot_completed") == "1"
+    // sys.boot_completed keeps its "1" when only Android's services restart, which is how temporary
+    // root tools load Vector, so the system process asks its own activity manager instead.
+    private fun ready(): Boolean {
+        if (host != Host.SYSTEM) return true
+        val type = Class.forName("android.app.ActivityManagerInternal")
+        val manager = Class.forName("com.android.server.LocalServices")
+            .getMethod("getService", Class::class.java)
+            .invoke(null, type) ?: return false
+        return type.getMethod("isBooted").invoke(manager) == true
+    }
 
     private fun processContext(): Context? {
         val type = Class.forName("android.app.ActivityThread")
@@ -60,12 +67,13 @@ class Responder(
             override fun onReceive(context: Context, intent: Intent) {
                 try {
                     val extras = getResultExtras(true)
+                    extras.putInt(Ping.VERSION, BuildConfig.VERSION_CODE)
                     missing.forEach { (check, names) ->
                         extras.putStringArray(check.key, names.toTypedArray())
                     }
                     resultCode = Ping.ANSWERED
                 } catch (error: Throwable) {
-                    log("couldn't answer", error)
+                    log("couldn't answer, $error")
                 }
             }
         }
@@ -76,7 +84,7 @@ class Responder(
         } else {
             context.registerReceiver(receiver, filter, Ping.PERMISSION, handler)
         }
-        log("ready, missing ${missing.values.flatten()}", null)
+        log("ready, missing ${missing.values.flatten()}")
     }
 
     // The Wi-Fi service comes from its own module file, which the system's class loader can't see.

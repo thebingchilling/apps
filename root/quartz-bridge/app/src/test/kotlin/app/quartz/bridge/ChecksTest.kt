@@ -41,6 +41,13 @@ class ChecksTest {
     }
 
     @Test
+    fun `old code still running after an update isn't active`() {
+        val status = Status(mapOf(Check.CELL to emptyList()), outdated = true)
+        assertFalse(status.active)
+        assertTrue(describe(status).startsWith("Updated"))
+    }
+
+    @Test
     fun `a feature needs every one of its checks to answer with nothing missing`() {
         val hotspot = mapOf(Check.UPSTREAM to emptyList<String>(), Check.OFFLOAD to emptyList())
         assertTrue(Status(hotspot).supports(Feature.HOTSPOT))

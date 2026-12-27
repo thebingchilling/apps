@@ -4,7 +4,7 @@ A Vector module that gives [Quartz](https://github.com/thebingchilling/quartz) i
 code that runs inside Android lives here; Quartz itself never uses root. Quartz shows its
 **Root options** menu only while this module answers from inside Android.
 
-**Version 0.1.0 only checks.** It hooks nothing and changes nothing. It reports whether the phone's
+**This version only checks.** It hooks nothing and changes nothing. It reports whether the phone's
 Android has the code the planned features need:
 
 | Feature | Part | Where |
@@ -27,12 +27,14 @@ start. If root arrives later, it stays off and does nothing.
 ## Safety
 
 - No `su`, scripts, partition writes, system settings or property changes. Nothing outlives a reboot.
+- An answer counts only from the phone's own system apps, and only from the installed version's code.
 - Its code in Android's processes waits for the boot to finish, runs on its own threads and catches
   every error, so a failure there leaves the feature off.
 - It looks classes and methods up without running them, and asks which code exists, never which brand.
 - Only its own app can ping the code inside Android, and its provider answers only Quartz, by package
   name and signature. Quartz's signing key is public in its repository, so that isn't proof against
-  forgery: Quartz needs a private key before the module takes commands.
+  forgery: Quartz needs a private key before the module takes commands. Move to it with a
+  reinstall, not a key rotation, which would keep the public key valid here.
 - To undo it, turn it off in Vector and reboot.
 
 ## How it works
@@ -52,8 +54,9 @@ means the module is running now. Nothing is stored.
 ## Build
 
 ```bash
-./gradlew testDebugUnitTest assembleDebug
+./gradlew testDebugUnitTest lintRelease assembleRelease
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk`. It is signed with the debug key of the machine
+The APK is `app/build/outputs/apk/release/app-release.apk`. Never install a debug build: it would load a
+debuggable app into the system process. It is signed with the debug key of the machine
 that built it, so an APK from another machine needs the old one uninstalled first.
