@@ -8,6 +8,7 @@ import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.RouteInfo
 import android.os.Handler
 import android.util.Range
 import java.net.Inet4Address
@@ -23,7 +24,10 @@ data class Vpn(
 )
 
 /** Follows the main user's VPN that carries all IPv4 traffic, whichever app runs it. */
-class VpnWatcher(private val onChange: (Vpn?) -> Unit) : ConnectivityManager.NetworkCallback() {
+class VpnWatcher(
+    private val log: (String) -> Unit,
+    private val onChange: (Vpn?) -> Unit,
+) : ConnectivityManager.NetworkCallback() {
     private val capabilities = HashMap<Network, NetworkCapabilities>()
     private val links = LinkedHashMap<Network, LinkProperties>()
 
@@ -55,15 +59,17 @@ class VpnWatcher(private val onChange: (Vpn?) -> Unit) : ConnectivityManager.Net
         report()
     }
 
-    private fun report() = quietly {
+    private fun report() = try {
         onChange(links.keys.toList().asReversed().firstNotNullOfOrNull(::describe))
+    } catch (error: Throwable) {
+        log("can't read the VPN, $error")
     }
 
     private fun describe(network: Network): Vpn? {
         val link = links[network] ?: return null
         val name = link.interfaceName ?: return null
         val uids = uidsOf(capabilities[network] ?: return null)
-        if (!belongsToMainUser(uids) || !carriesEverything(link)) return null
+        if (!belongsToMainUser(uids) || !carriesIpv4(link)) return null
         return Vpn(
             network,
             name,
@@ -73,16 +79,27 @@ class VpnWatcher(private val onChange: (Vpn?) -> Unit) : ConnectivityManager.Net
         )
     }
 
-    // Some VPNs list many routes instead of one default, leaving out private addresses.
-    private fun carriesEverything(link: LinkProperties) = SAMPLES.all { address ->
-        link.routes.any { it.matches(address) }
+    // Some VPNs list many routes instead of one default. Android itself adds routes that lead nowhere
+    // for what a VPN leaves out, such as all of IPv4 for one that is IPv6 only.
+    private fun carriesIpv4(link: LinkProperties) = SAMPLES.all { address ->
+        val best = link.routes.filter { it.matches(address) }
+            .maxByOrNull { it.destination.prefixLength }
+        best != null && typeOf(best) == UNICAST
     }
 
+    // Public from Android 13 on, and there but not public in 12.
+    private fun typeOf(route: RouteInfo) =
+        RouteInfo::class.java.getMethod("getType").invoke(route) as Int
+
     @Suppress("UNCHECKED_CAST")
-    private fun uidsOf(capability: NetworkCapabilities) =
+    private fun uidsOf(capability: NetworkCapabilities) = try {
         NetworkCapabilities::class.java.getMethod("getUids").invoke(capability) as Set<Range<Int>>?
+    } catch (_: ReflectiveOperationException) {
+        null
+    }
 
     private companion object {
+        const val UNICAST = 1
         val SAMPLES = listOf("1.1.1.1", "8.8.8.8", "94.140.14.14", "151.101.1.1", "208.67.222.222")
             .map(InetAddress::getByName)
     }

@@ -56,9 +56,11 @@ class HotspotHook(
             XposedInterface.Hooker(::withVpn),
     )
 
-    fun watch(context: Context) = VpnWatcher { vpn ->
+    fun watch(context: Context) = VpnWatcher(log, ::follow).start(context, worker)
+
+    internal fun follow(vpn: Vpn?) {
         if (route.update(vpn)) repick()
-    }.start(context, worker)
+    }
 
     private fun repick() = quietly {
         machine?.let { sendMessage.invoke(it, pickAgain) }
@@ -115,8 +117,15 @@ class HotspotHook(
         return newState.newInstance(link, capabilities, vpn.network)
     }
 
-    private companion object {
-        const val TETHERING = "com.android.networkstack.tethering"
-        const val UNICAST = 1
+    companion object {
+        private const val TETHERING = "com.android.networkstack.tethering"
+        private const val UNICAST = 1
+
+        fun isIn(loader: ClassLoader) = try {
+            Class.forName("$TETHERING.Tethering", false, loader)
+            true
+        } catch (_: ClassNotFoundException) {
+            false
+        }
     }
 }

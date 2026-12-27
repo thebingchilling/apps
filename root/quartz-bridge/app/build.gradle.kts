@@ -13,8 +13,8 @@ android {
         applicationId = "app.quartz.bridge"
         minSdk = 31
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.2.1"
+        versionCode = 5
+        versionName = "0.2.2"
     }
 
     buildFeatures.buildConfig = true
@@ -33,6 +33,8 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    testOptions.unitTests.isIncludeAndroidResources = true
+
     // Vector finds the module through META-INF/xposed.
     packaging.resources.merges += "META-INF/xposed/*"
 }
@@ -41,5 +43,7 @@ kotlin.compilerOptions.jvmTarget.set(JvmTarget.JVM_17)
 
 dependencies {
     compileOnly("io.github.libxposed:api:101.0.0")
+    testImplementation("io.github.libxposed:api:101.0.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.16")
 }

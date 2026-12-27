@@ -35,14 +35,17 @@ root arrives later, it stays off and does nothing.
 - When the VPN goes away, the hotspot goes back to normal at once, like the phone. While a VPN app
   reconnects, connected devices can briefly go out beside it.
 - A blocking VPN, such as Quartz's kill switch, blocks the hotspot too.
-- The hotspot is IPv4 only while a VPN is on. A VPN for a work profile or for part of the internet is ignored.
+- The hotspot is IPv4 only while a VPN is on. A VPN for a work profile, for
+  part of the internet or for IPv6 only is ignored. One limited to some of the phone's apps still counts.
+- Android's own "Block connections without VPN" setting covers the phone's apps, not the hotspot: with it
+  on and the VPN down, connected devices still get the normal connection.
 - Android itself still sees the mock mark. Satellite, Wi-Fi and cell data stay real, so an app that
   compares them can still notice.
 
 ## Safety
 
 - No `su`, scripts, partition writes, system settings or property changes.
-- **Crash guard.** Before anything risky, a marker file is written; two calm minutes later it is
+- **Crash guard.** Before anything risky (start, first use of a VPN or of a mocked location), a marker file is written; two calm minutes later it is
   deleted. If a job starts and finds the marker from the same boot, its process died there, so that job
   stays off until the phone reboots. A restart of Android within those two minutes counts as a crash.
 - Classes and methods are looked up at runtime. If one is missing, that job stays off.
@@ -56,13 +59,14 @@ root arrives later, it stays off and does nothing.
 | | |
 | --- | --- |
 | Phones, any brand | none yet |
+| Android 12, 13, 14 and 15 framework classes (Robolectric) | `HooksTest` runs the hooks on them, with stand-ins for the tethering classes |
 | Google's builds for Android 12, 13 and 16 (emulator images) | the tethering classes, methods and fields are there; not run |
 | Android 12 to 17 | read in each version's AOSP source; not run |
 
 ## Build
 
 ```bash
-./gradlew testDebugUnitTest lintRelease assembleRelease
+./gradlew testReleaseUnitTest lintRelease assembleRelease
 ```
 
 The APK is `app/build/outputs/apk/release/app-release.apk`. Never install a debug build: it would load a

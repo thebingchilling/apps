@@ -11,18 +11,21 @@ import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam
 import java.io.File
 import java.lang.reflect.Executable
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Vector's entry point: one feature in each of two processes, neither needing the other. */
 class BridgeModule : XposedModule() {
     private var process: String? = null
+    private val hotspotStarted = AtomicBoolean()
 
     override fun onModuleLoaded(param: ModuleLoadedParam) {
         process = param.processName
     }
 
     override fun onSystemServerStarting(param: SystemServerStartingParam) =
-        start(Feature.MOCK_MARK, { File("/data/system") }) { _, _ ->
-            install(mapOf(MockMarkHook.target to MockMarkHook))
+        start(Feature.MOCK_MARK, { File("/data/system") }) { guard, _ ->
+            val hook = MockMarkHook(guard)
+            install(mapOf(hook.target to hook))
             null
         }
 
@@ -30,6 +33,8 @@ class BridgeModule : XposedModule() {
         val app = param.applicationInfo
         // Another process can load this package too, without being the one that runs it.
         if (param.packageName !in Ping.TETHERING || app.processName != process) return
+        // Vector calls this again for every new view of the package, some of them without its code.
+        if (!HotspotHook.isIn(param.classLoader) || !hotspotStarted.compareAndSet(false, true)) return
         start(Feature.HOTSPOT, { File(app.deviceProtectedDataDir) }) { guard, worker ->
             val hook = HotspotHook(param.classLoader, guard, worker, ::report)
             install(hook.hooks)
