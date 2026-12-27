@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.RouteInfo
 import android.os.Handler
+import android.provider.Settings
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.net.InetAddress
@@ -40,8 +41,16 @@ class HotspotHook(
     private val accelerated = configType.getDeclaredField("mEnableBpfOffload")
         .apply { isAccessible = true }
 
-    private val route = HotspotRoute<Vpn>()
-    private var logged: Route<Vpn>? = null
+    private val hardware = machineType.getDeclaredField("mOffload").apply { isAccessible = true }
+    private val stopHardware = hardware.type.getMethod("stop").apply { isAccessible = true }
+
+    private var logged: Vpn? = null
+
+    @Volatile
+    private var vpn: Vpn? = null
+
+    @Volatile
+    private var context: Context? = null
 
     @Volatile
     private var accelerationOff = false
@@ -56,14 +65,15 @@ class HotspotHook(
             XposedInterface.Hooker(::withVpn),
     )
 
-    fun watch(context: Context) = VpnWatcher(log, ::follow).start(context, worker)
-
-    internal fun follow(vpn: Vpn?) {
-        if (route.update(vpn)) repick()
+    fun watch(context: Context) {
+        this.context = context
+        VpnWatcher(log, ::follow).start(context, worker)
     }
 
-    private fun repick() = quietly {
-        machine?.let { sendMessage.invoke(it, pickAgain) }
+    internal fun follow(next: Vpn?) {
+        if (next == vpn) return
+        vpn = next
+        quietly { machine?.let { sendMessage.invoke(it, pickAgain) } }
     }
 
     // Accelerated connections skip routing, so those already open would go on beside a new VPN.
@@ -80,18 +90,27 @@ class HotspotHook(
 
     private fun withVpn(chain: XposedInterface.Chain): Any? {
         machine = chain.thisObject
-        val picked = route.pick(androidHasNetwork = chain.getArg(0) != null)
-        if (picked == Route.Android) return chain.proceed()
+        val current = vpn
+        // Android picks nothing without internet, or when the carrier doesn't allow a hotspot.
+        if (chain.getArg(0) == null || (current == null && !onlyVpnAllowed())) return chain.proceed()
         // Android's own pick would go beside the VPN here, so any trouble blocks instead.
         val replacement = try {
-            (picked as? Route.Vpn)?.let { stateOf(it.network) }
+            current?.let {
+                stopHardware.invoke(hardware.get(chain.thisObject))
+                stateOf(it)
+            }
         } catch (error: Throwable) {
             log("hotspot blocked, $error")
             null
         }
-        val result = chain.proceed(arrayOf(replacement))
-        if (route.vpnIsNext()) repick()
-        return result
+        return chain.proceed(arrayOf(replacement))
+    }
+
+    /** Android's "Block connections without VPN", which by itself covers only the phone's apps. */
+    private fun onlyVpnAllowed() = try {
+        Settings.Secure.getInt(context?.contentResolver, "always_on_vpn_lockdown", 0) == 1
+    } catch (_: Throwable) {
+        false
     }
 
     private fun stateOf(vpn: Vpn): Any {
@@ -111,9 +130,8 @@ class HotspotHook(
         val capabilities = NetworkCapabilities::class.java.getConstructor().newInstance()
         NetworkCapabilities::class.java.getMethod("addTransportType", Int::class.java)
             .invoke(capabilities, NetworkCapabilities.TRANSPORT_VPN)
-        val next = Route.Vpn(vpn)
-        if (next != logged) log("hotspot now uses ${vpn.interfaceName}")
-        logged = next
+        if (vpn != logged) log("hotspot now uses ${vpn.interfaceName}")
+        logged = vpn
         return newState.newInstance(link, capabilities, vpn.network)
     }
 

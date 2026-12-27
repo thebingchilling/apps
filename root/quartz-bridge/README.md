@@ -30,23 +30,23 @@ root arrives later, it stays off and does nothing.
 - Acceleration has to be off because accelerated connections skip routing: those already open would go
   on beside a VPN that comes up later. If it can't be turned off, the hotspot gets no network while a VPN
   is on.
-- A VPN that comes up over a running hotspot first cuts it off for an instant, so hardware acceleration
-  lets go of open connections too.
+- Hardware acceleration is stopped through Android's own code once a VPN carries the hotspot, and comes
+  back the next time the hotspot is turned on.
 - When the VPN goes away, the hotspot goes back to normal at once, like the phone. While a VPN app
   reconnects, connected devices can briefly go out beside it.
 - A blocking VPN, such as Quartz's kill switch, blocks the hotspot too.
 - The hotspot is IPv4 only while a VPN is on. A VPN for a work profile, for
   part of the internet or for IPv6 only is ignored. One limited to some of the phone's apps still counts.
-- Android's own "Block connections without VPN" setting covers the phone's apps, not the hotspot: with it
-  on and the VPN down, connected devices still get the normal connection.
+- With Android's "Block connections without VPN" on, the hotspot has no network while the VPN is down.
+  Changing that setting takes effect the next time the hotspot or the VPN changes.
 - Android itself still sees the mock mark. Satellite, Wi-Fi and cell data stay real, so an app that
   compares them can still notice.
 
 ## Safety
 
 - No `su`, scripts, partition writes, system settings or property changes.
-- **Crash guard.** Before anything risky (start, first use of a VPN or of a mocked location), a marker file is written; two calm minutes later it is
-  deleted. If a job starts and finds the marker from the same boot, its process died there, so that job
+- **Crash guard.** Before anything risky (start, first use of a VPN or of a mocked location), a marker
+  file is written; two calm minutes later it is deleted. If a job starts and finds the marker from the same boot, its process died there, so that job
   stays off until the phone reboots. A restart of Android within those two minutes counts as a crash.
 - Classes and methods are looked up at runtime. If one is missing, that job stays off.
 - Trouble with the VPN blocks the hotspot; while one is on, it never falls back to going beside it.
@@ -54,12 +54,23 @@ root arrives later, it stays off and does nothing.
 - To undo it, turn it off in Vector and restart Android. The marker files are
   `/data/system/quartz_bridge` and `quartz_bridge` in the tethering app's device-protected data.
 
+## Try it on a phone
+
+1. Open Quartz Bridge: both lines should say it is on.
+2. Turn the VPN off and the hotspot on. On a second device, open a page that shows your IP address.
+3. Turn the VPN on and reload: it should show the VPN's address. Turn it off and reload: back to normal.
+4. Start the hotspot with the VPN already on, and check again.
+5. Mock a location with any app, and check that an app that reports mocked locations no longer does.
+
+If anything goes wrong, turn the module off in Vector and restart Android. Vector's log has lines from
+`QuartzBridge` that say what happened.
+
 ## Tested on
 
 | | |
 | --- | --- |
 | Phones, any brand | none yet |
-| Android 12, 13, 14 and 15 framework classes (Robolectric) | `HooksTest` runs the hooks on them, with stand-ins for the tethering classes |
+| Android 12, 13, 14 and 15 framework classes (Robolectric) | the hooks run on them, with stand-ins for the tethering classes; the start-up on 12 and 15 |
 | Google's builds for Android 12, 13 and 16 (emulator images) | the tethering classes, methods and fields are there; not run |
 | Android 12 to 17 | read in each version's AOSP source; not run |
 

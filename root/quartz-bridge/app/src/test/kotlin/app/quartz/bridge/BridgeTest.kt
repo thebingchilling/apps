@@ -13,47 +13,6 @@ class BridgeTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private val route = HotspotRoute<String>()
-
-    @Test
-    fun `without a VPN the hotspot is left to Android`() =
-        assertEquals(Route.Android, route.pick(androidHasNetwork = true))
-
-    @Test
-    fun `a hotspot started under a VPN uses it at once, and a new VPN replaces it`() {
-        assertTrue(route.update("tun0"))
-        assertFalse(route.update("tun0"))
-        assertEquals(Route.Vpn("tun0"), route.pick(true))
-        assertTrue(route.update("tun1"))
-        assertEquals(Route.Vpn("tun1"), route.pick(true))
-    }
-
-    @Test
-    fun `a VPN over a running hotspot first cuts what is open`() {
-        route.pick(true)
-        assertFalse(route.vpnIsNext())
-        route.update("tun0")
-        assertEquals(Route.Blocked, route.pick(true))
-        assertTrue(route.vpnIsNext())
-        assertEquals(Route.Vpn("tun0"), route.pick(true))
-        assertFalse(route.vpnIsNext())
-    }
-
-    @Test
-    fun `a lost VPN gives the hotspot back at once`() {
-        route.update("tun0")
-        assertEquals(Route.Vpn("tun0"), route.pick(true))
-        assertTrue(route.update(null))
-        assertEquals(Route.Android, route.pick(true))
-        assertFalse(route.vpnIsNext())
-    }
-
-    @Test
-    fun `a VPN never opens a hotspot Android gives no network`() {
-        route.update("tun0")
-        assertEquals(Route.Android, route.pick(androidHasNetwork = false))
-    }
-
     @Test
     fun `a crash in a risky moment switches off until the next boot`() {
         val marker = File(folder.root, "marker")

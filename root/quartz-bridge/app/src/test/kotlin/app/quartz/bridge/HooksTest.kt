@@ -10,6 +10,7 @@ import android.net.RouteInfo
 import android.os.Handler
 import android.os.Looper
 import android.os.Parcel
+import android.provider.Settings
 import com.android.networkstack.tethering.Tethering.TetherMainSM
 import com.android.networkstack.tethering.TetheringConfiguration
 import com.android.networkstack.tethering.UpstreamNetworkState
@@ -28,6 +29,7 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
 
@@ -164,12 +166,30 @@ class HooksTest {
         assertSame(cellular, choose(cellular))
         val vpn = Vpn(network(7), LOOPBACK, emptyList(), DNS, 0)
         hook.follow(vpn)
+        hook.follow(vpn.copy())
         assertEquals(listOf(327683), machine.messages)
-        assertNull(choose(cellular))
+        assertEquals(0, machine.hardwareStops)
+        assertSame(vpn.network, choose(cellular)!!.network)
+        assertEquals(1, machine.hardwareStops)
+        assertNull(choose(null))
+        hook.follow(null)
         assertEquals(listOf(327683, 327683), machine.messages)
+        assertSame(cellular, choose(cellular))
+    }
+
+    @Test
+    fun `Android's block without VPN setting covers the hotspot too`() {
+        configure()
+        val context = RuntimeEnvironment.getApplication()
+        hook.watch(context)
+        Settings.Secure.putInt(context.contentResolver, "always_on_vpn_lockdown", 1)
+        assertNull(choose(cellular))
+        val vpn = Vpn(network(7), LOOPBACK, emptyList(), DNS, 0)
+        hook.follow(vpn)
         assertSame(vpn.network, choose(cellular)!!.network)
         hook.follow(null)
-        assertEquals(3, machine.messages.size)
+        assertNull(choose(cellular))
+        Settings.Secure.putInt(context.contentResolver, "always_on_vpn_lockdown", 0)
         assertSame(cellular, choose(cellular))
     }
 
