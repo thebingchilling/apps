@@ -48,8 +48,7 @@ means the module is running now. Nothing is stored.
 | | |
 | --- | --- |
 | Phones, any brand | none yet |
-| Android 12 to 16 | the needed code is in each version's AOSP source; not run |
-| Android 17 | not checked |
+| Android 12 to 17 | the needed code is in each version's AOSP source; not run |
 
 ## Build
 
