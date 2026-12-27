@@ -7,7 +7,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.RouteInfo
 import android.os.Handler
-import android.os.SystemClock
 import io.github.libxposed.api.XposedInterface
 import java.lang.reflect.Executable
 import java.net.InetAddress
@@ -41,7 +40,7 @@ class HotspotHook(
     private val accelerated = configType.getDeclaredField("mEnableBpfOffload")
         .apply { isAccessible = true }
 
-    private val route = HotspotRoute<Vpn>(SystemClock::elapsedRealtime)
+    private val route = HotspotRoute<Vpn>()
     private var logged: Route<Vpn>? = null
 
     @Volatile
@@ -58,10 +57,7 @@ class HotspotHook(
     )
 
     fun watch(context: Context) = VpnWatcher { vpn ->
-        if (route.update(vpn)) {
-            repick()
-            if (vpn == null) worker.postDelayed(::repick, HotspotRoute.HOLD_MILLIS + 100)
-        }
+        if (route.update(vpn)) repick()
     }.start(context, worker)
 
     private fun repick() = quietly {

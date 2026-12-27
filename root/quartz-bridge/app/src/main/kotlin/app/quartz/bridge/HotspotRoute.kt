@@ -9,20 +9,15 @@ sealed interface Route<out N> {
     data class Vpn<N>(val network: N) : Route<N>
 }
 
-/**
- * The VPN while one is up. A VPN that goes away blocks the hotspot for a moment first, so a
- * reconnect or a server switch doesn't send the hotspot's devices out beside it.
- */
-class HotspotRoute<N : Any>(private val now: () -> Long) {
+/** Follows the VPN the way the phone does: through it while one is up, as usual otherwise. */
+class HotspotRoute<N : Any> {
     private var vpn: N? = null
-    private var blockedUntil = Long.MIN_VALUE
     private var last: Route<N>? = null
 
     /** True when the hotspot's network has to be picked again. */
     @Synchronized
     fun update(next: N?): Boolean {
         if (next == vpn) return false
-        if (next == null) blockedUntil = now() + HOLD_MILLIS
         vpn = next
         return true
     }
@@ -36,17 +31,12 @@ class HotspotRoute<N : Any>(private val now: () -> Long) {
     fun pick(androidHasNetwork: Boolean): Route<N> {
         val current = vpn
         val next = when {
-            !androidHasNetwork -> Route.Android
+            !androidHasNetwork || current == null -> Route.Android
             // Hardware acceleration only lets go of open connections when it is told of no network.
-            current != null -> if (last == Route.Android) Route.Blocked else Route.Vpn(current)
-            now() < blockedUntil -> Route.Blocked
-            else -> Route.Android
+            last == Route.Android -> Route.Blocked
+            else -> Route.Vpn(current)
         }
         last = next
         return next
-    }
-
-    companion object {
-        const val HOLD_MILLIS = 10_000L
     }
 }

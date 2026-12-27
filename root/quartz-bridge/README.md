@@ -32,8 +32,8 @@ root arrives later, it stays off and does nothing.
   is on.
 - A VPN that comes up over a running hotspot first cuts it off for an instant, so hardware acceleration
   lets go of open connections too.
-- When the VPN goes away, the hotspot has no network for 10 seconds, then goes back to normal. A
-  reconnect within that time never leaks.
+- When the VPN goes away, the hotspot goes back to normal at once, like the phone. While a VPN app
+  reconnects, connected devices can briefly go out beside it.
 - A blocking VPN, such as Quartz's kill switch, blocks the hotspot too.
 - The hotspot is IPv4 only while a VPN is on. A VPN for a work profile or for part of the internet is ignored.
 - Android itself still sees the mock mark. Satellite, Wi-Fi and cell data stay real, so an app that
@@ -46,7 +46,7 @@ root arrives later, it stays off and does nothing.
   deleted. If a job starts and finds the marker from the same boot, its process died there, so that job
   stays off until the phone reboots. A restart of Android within those two minutes counts as a crash.
 - Classes and methods are looked up at runtime. If one is missing, that job stays off.
-- Trouble with the VPN blocks the hotspot; it never falls back to going beside the VPN.
+- Trouble with the VPN blocks the hotspot; while one is on, it never falls back to going beside it.
 - Every callback catches its errors, and Vector runs the original code if a hook fails.
 - To undo it, turn it off in Vector and restart Android. The marker files are
   `/data/system/quartz_bridge` and `quartz_bridge` in the tethering app's device-protected data.

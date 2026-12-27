@@ -13,8 +13,7 @@ class BridgeTest {
     @get:Rule
     val folder = TemporaryFolder()
 
-    private var time = 0L
-    private val route = HotspotRoute<String> { time }
+    private val route = HotspotRoute<String>()
 
     @Test
     fun `without a VPN the hotspot is left to Android`() =
@@ -41,25 +40,12 @@ class BridgeTest {
     }
 
     @Test
-    fun `a lost VPN blocks the hotspot first, then gives it back`() {
-        route.update("tun0")
-        route.pick(true)
-        route.update(null)
-        assertEquals(Route.Blocked, route.pick(true))
-        assertFalse(route.vpnIsNext())
-        time = HotspotRoute.HOLD_MILLIS - 1
-        assertEquals(Route.Blocked, route.pick(true))
-        time = HotspotRoute.HOLD_MILLIS
-        assertEquals(Route.Android, route.pick(true))
-    }
-
-    @Test
-    fun `a VPN back in time ends the block`() {
-        route.update("tun0")
-        route.update(null)
-        assertEquals(Route.Blocked, route.pick(true))
+    fun `a lost VPN gives the hotspot back at once`() {
         route.update("tun0")
         assertEquals(Route.Vpn("tun0"), route.pick(true))
+        assertTrue(route.update(null))
+        assertEquals(Route.Android, route.pick(true))
+        assertFalse(route.vpnIsNext())
     }
 
     @Test
