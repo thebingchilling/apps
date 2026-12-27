@@ -1,7 +1,10 @@
 # root
 
-LSPosed (Xposed API) modules and root modules for **temp-rooted** Android
-devices, on any brand.
+Vector / LSPosed (Xposed API) modules and root modules for **temp-rooted**
+Android devices.
+
+**Always target Android in general, never one brand.** Every module is built
+against standard Android (AOSP) behaviour; see [rule 1](#1-always-target-general-android).
 
 ## What "temp root" means here
 
@@ -19,12 +22,25 @@ Modules here must work across that whole group:
 | How root starts | automatically at boot, or run by hand after boot |
 | Brand / skin | Samsung One UI, Pixel, Xiaomi HyperOS, OnePlus, ... |
 
-**Reference device** (the one these get tested on first): Samsung, One UI 8.5,
+**First test device** (where testing starts, not what modules are built for): Samsung, One UI 8.5,
 locked bootloader, dfroot → KernelSU → Zygisk → LSPosed, auto-rooted at boot.
 
 ## Rules for modules in this folder
 
-### 1. Never touch what verified boot checks
+### 1. Always target general Android
+
+- Build against standard Android (AOSP) code and APIs. Don't make a module, or
+  a feature of one, that only works on a single brand or skin.
+- Check for the feature, class or method a module needs, not for the brand or
+  model. Where Android versions differ, pick the matching variant at runtime.
+- If a device's Android differs, turn off only the affected feature and say
+  why. Never guess.
+- Don't hardcode names that vary by device, such as network interfaces
+  (`wlan0`, `ap0`, ...); get them from Android.
+- Passing on the first test device doesn't make a module supported everywhere:
+  list the devices and versions it hasn't been tested on as untested.
+
+### 2. Never touch what verified boot checks
 
 With a locked bootloader, changing a verified partition can leave the device
 unable to boot, and usually there's no unlocked bootloader to flash your way
@@ -43,7 +59,7 @@ the fix is the same everywhere: don't cause it.
   boot `ro.boot.*` props, and the like) unless that's what the module is for
   and it has been tested on that brand.
 
-### 2. Don't assume when root starts, or which framework is running
+### 3. Don't assume when root starts, or which framework is running
 
 - Root may arrive late in boot, or only when the user runs the tool by hand.
   Put startup work in `service.sh` / `boot-completed.sh`, not
@@ -58,17 +74,16 @@ the fix is the same everywhere: don't cause it.
 - Use `/system/bin/sh`-compatible shell, and the framework's own `busybox` when
   it exists. Don't assume `bash` or a specific toolbox.
 
-### 3. LSPosed modules: plan for late hooking
+### 4. Vector / LSPosed modules: plan for late hooking
 
 - Apps that started before Zygisk/LSPosed came up aren't hooked until they
   restart. Scope to apps that can be restarted, or tell the user to restart
   the app.
-- Don't hardcode one brand's classes or methods without a fallback: look
-  them up at runtime and skip the hook if they're missing, so the module
-  doesn't crash apps on other brands' ROMs.
+- Look classes and methods up at runtime and skip the hook if they're missing,
+  so the module doesn't crash apps on other ROMs.
 - Set `minSdk`/target versions to the range actually tested.
 
-### 4. Be able to recover without root
+### 5. Be able to recover without root
 
 - A module must do nothing harmful if root never arrives (the exploit fails,
   or the user doesn't run it).
