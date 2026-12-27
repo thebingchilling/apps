@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Quartz Bridge</string>
-    <string name="description">Lets Quartz use root features. This version only checks what the phone supports and changes nothing.</string>
+    <string name="description">Sends the hotspot through the phone\'s VPN whenever one is on, and removes the mock mark from mocked locations.</string>
 </resources>

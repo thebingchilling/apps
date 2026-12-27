@@ -1,54 +1,63 @@
 # Quartz Bridge
 
-A Vector module that gives [Quartz](https://github.com/thebingchilling/quartz) its root features. All
-code that runs inside Android lives here; Quartz itself never uses root. Quartz shows its
-**Root options** menu only while this module answers from inside Android.
+A Vector module with two jobs and nothing to set:
 
-**This version only checks.** It hooks nothing and changes nothing. It reports whether the phone's
-Android has the code the planned features need:
+1. While a VPN is on, the phone's hotspot goes through it. Any VPN app that carries all traffic works.
+2. Locations mocked by any app no longer carry Android's mock mark.
 
-| Feature | Part | Where |
-| --- | --- | --- |
-| VPN over hotspot | choosing the VPN as the hotspot's network, turning off acceleration | tethering service |
-| Mock location | location, satellite data, Wi-Fi scans | system process |
-| Mock location | cell data | phone process |
+It has no connection to [Quartz](https://github.com/thebingchilling/quartz) or any other app. **No
+version has run on a phone yet.**
 
 ## Install
 
 1. Needs Android 12 or newer and Vector 2.1 or newer (libxposed API 101).
 2. Install the APK, turn on Quartz Bridge in Vector and keep its recommended scope.
 3. Restart the way your root tool needs for Vector modules to load. The module never restarts anything itself.
-4. Open Quartz Bridge about a minute after Android has started. It says what was found, or why the
-   module isn't active.
+4. Open Quartz Bridge about a minute after Android has started. It says whether each job is on.
 
-With temporary root, the module can only be active when Vector loads before Android's own services
-start. If root arrives later, it stays off and does nothing.
+With temporary root, the module only works when Vector loads before Android's own services start. If
+root arrives later, it stays off and does nothing.
+
+## The hooks
+
+| Where | Method | What the hook does |
+| --- | --- | --- |
+| tethering service | `TetherMainSM.setUpstreamNetwork` | passes the VPN instead of the network Android picked |
+| tethering service | `TetheringConfiguration` constructor | turns eBPF acceleration off |
+| system process | `Location.writeToParcel` | sends apps a copy without the mock mark |
+
+- Android's own tethering code does the routing, address translation and DNS for the VPN.
+- Acceleration has to be off because accelerated connections skip routing: those already open would go
+  on beside a VPN that comes up later. If it can't be turned off, the hotspot gets no network while a VPN
+  is on.
+- A VPN that comes up over a running hotspot first cuts it off for an instant, so hardware acceleration
+  lets go of open connections too.
+- When the VPN goes away, the hotspot has no network for 10 seconds, then goes back to normal. A
+  reconnect within that time never leaks.
+- A blocking VPN, such as Quartz's kill switch, blocks the hotspot too.
+- The hotspot is IPv4 only while a VPN is on. A VPN for a work profile or for part of the internet is ignored.
+- Android itself still sees the mock mark. Satellite, Wi-Fi and cell data stay real, so an app that
+  compares them can still notice.
 
 ## Safety
 
-- No `su`, scripts, partition writes, system settings or property changes. Nothing outlives a reboot.
-- An answer counts only from the phone's own system apps, and only from the installed version's code.
-- Its code in Android's processes waits for the boot to finish, runs on its own threads and catches
-  every error, so a failure there leaves the feature off.
-- It looks classes and methods up without running them, and asks which code exists, never which brand.
-- Only its own app can ping the code inside Android, and its provider answers only Quartz, by package
-  name and signature. Quartz's signing key is public in its repository, so that isn't proof against
-  forgery: Quartz needs a private key before the module takes commands. Move to it with a
-  reinstall, not a key rotation, which would keep the public key valid here.
-- To undo it, turn it off in Vector and reboot.
-
-## How it works
-
-Quartz calls `status` on the `app.quartz.bridge.status` provider. The provider sends a
-permission-protected ping to each process, and `Responder` answers from there, so an answer always
-means the module is running now. Nothing is stored.
+- No `su`, scripts, partition writes, system settings or property changes.
+- **Crash guard.** Before anything risky, a marker file is written; two calm minutes later it is
+  deleted. If a job starts and finds the marker from the same boot, its process died there, so that job
+  stays off until the phone reboots. A restart of Android within those two minutes counts as a crash.
+- Classes and methods are looked up at runtime. If one is missing, that job stays off.
+- Trouble with the VPN blocks the hotspot; it never falls back to going beside the VPN.
+- Every callback catches its errors, and Vector runs the original code if a hook fails.
+- To undo it, turn it off in Vector and restart Android. The marker files are
+  `/data/system/quartz_bridge` and `quartz_bridge` in the tethering app's device-protected data.
 
 ## Tested on
 
 | | |
 | --- | --- |
 | Phones, any brand | none yet |
-| Android 12 to 17 | the needed code is in each version's AOSP source; not run |
+| Google's builds for Android 12, 13 and 16 (emulator images) | the tethering classes, methods and fields are there; not run |
+| Android 12 to 17 | read in each version's AOSP source; not run |
 
 ## Build
 

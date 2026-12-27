@@ -107,4 +107,4 @@ and brands it has been tested on.
 
 | Module | What it does |
 | --- | --- |
-| [`quartz-bridge/`](quartz-bridge/) | Root features for Quartz; only checks the phone so far |
+| [`quartz-bridge/`](quartz-bridge/) | Sends the hotspot through the phone's VPN and removes the mock mark from locations; untested on a phone |

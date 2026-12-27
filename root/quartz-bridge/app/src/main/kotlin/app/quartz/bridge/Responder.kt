@@ -7,43 +7,53 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
-import android.os.HandlerThread
-import kotlin.concurrent.thread
 
-/**
- * Answers the module's own app from inside an Android process, so an answer proves the module is
- * running there now. An exception that escaped here would take that process down, so every entry
- * point catches Throwable, and the work stays off the process's own threads.
- */
+enum class Feature(val key: String, val title: String) {
+    HOTSPOT("hotspot", "VPN over hotspot"),
+    MOCK_MARK("mock_mark", "Hide the mock mark"),
+}
+
+enum class State(val text: String) {
+    ON("on"),
+    CRASHED("switched off after a crash, reboot the phone to try again"),
+    UNSUPPORTED("not supported by this phone's Android"),
+    FAILED("couldn't start, see Vector's log"),
+}
+
+/** Waits for Android to finish starting, then answers the module's own status screen. */
 @SuppressLint("PrivateApi", "DiscouragedPrivateApi")
 class Responder(
-    private val host: Host,
-    private val loader: ClassLoader,
+    private val feature: Feature,
+    private val state: State,
+    private val worker: Handler,
     private val log: (String) -> Unit,
+    private val onReady: ((Context) -> Unit)?,
 ) {
+    private val inSystem = feature == Feature.MOCK_MARK
+    private var waits = 0
+
     fun start() {
-        thread(name = "QuartzBridge", isDaemon = true) {
-            try {
-                val context = awaitContext()
-                if (context == null) log("Android didn't finish starting, staying off") else register(context)
-            } catch (error: Throwable) {
-                log("stays off, $error")
-            }
-        }
+        worker.post(::poll)
     }
 
-    private fun awaitContext(): Context? {
-        repeat(MAX_WAITS) {
-            if (ready()) processContext()?.let { return it }
-            Thread.sleep(WAIT_MILLIS)
+    private fun poll() {
+        try {
+            val context = if (ready()) processContext() else null
+            if (context != null) {
+                onReady?.invoke(context)
+                register(context)
+            } else if (waits++ < MAX_WAITS) {
+                worker.postDelayed(::poll, WAIT_MILLIS)
+            }
+        } catch (error: Throwable) {
+            log("${feature.key}: couldn't finish starting, $error")
         }
-        return null
     }
 
     // sys.boot_completed keeps its "1" when only Android's services restart, which is how temporary
     // root tools load Vector, so the system process asks its own activity manager instead.
     private fun ready(): Boolean {
-        if (host != Host.SYSTEM) return true
+        if (!inSystem) return true
         val type = Class.forName("android.app.ActivityManagerInternal")
         val manager = Class.forName("com.android.server.LocalServices")
             .getMethod("getService", Class::class.java)
@@ -53,51 +63,32 @@ class Responder(
 
     private fun processContext(): Context? {
         val type = Class.forName("android.app.ActivityThread")
-        if (host != Host.SYSTEM) return type.getMethod("currentApplication").invoke(null) as Context?
+        if (!inSystem) return type.getMethod("currentApplication").invoke(null) as Context?
         val current = type.getMethod("currentActivityThread").invoke(null) ?: return null
         return type.getMethod("getSystemContext").invoke(current) as Context?
     }
 
     @SuppressLint("UnspecifiedRegisterReceiverFlag")
     private fun register(context: Context) {
-        val missing = Check.entries.filter { it.host == host }.associateWith { check ->
-            missingTargets(check, loaderFor(check)).map(Target::toString)
-        }
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) {
-                try {
-                    val extras = getResultExtras(true)
-                    extras.putInt(Ping.VERSION, BuildConfig.VERSION_CODE)
-                    missing.forEach { (check, names) ->
-                        extras.putStringArray(check.key, names.toTypedArray())
-                    }
-                    resultCode = Ping.ANSWERED
-                } catch (error: Throwable) {
-                    log("couldn't answer, $error")
+            override fun onReceive(context: Context, intent: Intent) = quietly {
+                getResultExtras(true).apply {
+                    putInt(Ping.VERSION, BuildConfig.VERSION_CODE)
+                    putString(feature.key, state.name)
                 }
+                resultCode = Ping.ANSWERED
             }
         }
-        val handler = Handler(HandlerThread("QuartzBridgeReply").apply { start() }.looper)
         val filter = IntentFilter(Ping.ACTION)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            context.registerReceiver(receiver, filter, Ping.PERMISSION, handler, Context.RECEIVER_EXPORTED)
+            context.registerReceiver(receiver, filter, Ping.PERMISSION, worker, Context.RECEIVER_EXPORTED)
         } else {
-            context.registerReceiver(receiver, filter, Ping.PERMISSION, handler)
+            context.registerReceiver(receiver, filter, Ping.PERMISSION, worker)
         }
-        log("ready, missing ${missing.values.flatten()}")
-    }
-
-    // The Wi-Fi service comes from its own module file, which the system's class loader can't see.
-    private fun loaderFor(check: Check): ClassLoader {
-        if (check != Check.WIFI) return loader
-        val wifi = Class.forName("android.os.ServiceManager")
-            .getMethod("getService", String::class.java)
-            .invoke(null, Context.WIFI_SERVICE)
-        return wifi?.javaClass?.classLoader ?: loader
     }
 
     private companion object {
-        const val WAIT_MILLIS = 5_000L
-        const val MAX_WAITS = 120
+        const val WAIT_MILLIS = 1_000L
+        const val MAX_WAITS = 600
     }
 }

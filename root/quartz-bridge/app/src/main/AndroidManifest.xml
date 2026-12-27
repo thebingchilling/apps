@@ -8,9 +8,6 @@
     <uses-permission android:name="app.quartz.bridge.permission.PING" />
 
     <queries>
-        <package android:name="app.quartz" />
-        <package android:name="app.quartz.dev" />
-        <package android:name="com.android.phone" />
         <package android:name="com.android.networkstack" />
         <package android:name="com.android.networkstack.tethering" />
         <package android:name="com.google.android.networkstack" />
@@ -33,12 +30,5 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-
-        <!-- Any app can reach it; StatusProvider answers only Quartz. -->
-        <provider
-            android:name=".StatusProvider"
-            android:authorities="app.quartz.bridge.status"
-            android:exported="true"
-            tools:ignore="ExportedContentProvider" />
     </application>
 </manifest>

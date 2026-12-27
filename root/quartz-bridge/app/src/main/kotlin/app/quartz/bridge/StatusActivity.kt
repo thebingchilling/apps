@@ -6,7 +6,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import kotlin.concurrent.thread
 
-/** Shows why Quartz has no Root options menu, which it can't say itself. */
+/** Says whether each part is working, and what to do if not. */
 class StatusActivity : Activity() {
     private lateinit var text: TextView
 
@@ -34,11 +34,8 @@ class StatusActivity : Activity() {
     }
 }
 
-internal fun describe(status: Status): String {
-    if (status.outdated) {
-        return "Updated, but not active yet.\n\nAndroid still runs the old version until it restarts."
-    }
-    if (!status.active) {
+internal fun describe(answers: Answers): String {
+    if (answers.isEmpty()) {
         return "Not active.\n\n" +
             "1. Check that Vector 2.1 or newer is running.\n" +
             "2. In Vector, turn on Quartz Bridge and keep its recommended scope.\n" +
@@ -46,16 +43,12 @@ internal fun describe(status: Status): String {
             "With temporary root, Vector has to load before Android's own services do. " +
             "If it loads later, the module stays off and does nothing."
     }
-    return Feature.entries.joinToString("\n\n", prefix = "Active. This version only checks and changes nothing.\n\n") {
-        val title = if (it == Feature.HOTSPOT) "VPN over hotspot" else "Mock location"
-        val lines = Check.entries.filter { check -> check.feature == it }.joinToString("\n") { check ->
-            val missing = status.missing(check)
-            "  ${check.key}: " + when {
-                missing == null -> "no answer from ${check.host.key}"
-                missing.isEmpty() -> "found"
-                else -> "missing ${missing.joinToString()}"
-            }
+    return Feature.entries.joinToString("\n\n") { feature ->
+        val state = when {
+            feature !in answers -> "no answer, not active"
+            else -> answers[feature]?.text ?: "updated, restart Android to use the new version"
         }
-        "$title: ${if (status.supports(it)) "supported" else "not supported"}\n$lines"
-    }
+        "${feature.title}: $state"
+    } + "\n\nThere is nothing to set. The hotspot uses the VPN whenever one is on. " +
+        "To stop, turn the module off in Vector and restart Android."
 }
