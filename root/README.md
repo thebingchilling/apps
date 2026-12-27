@@ -102,3 +102,9 @@ root/
 
 Each module's own README should say which root frameworks, Android versions
 and brands it has been tested on.
+
+## Modules
+
+| Module | What it does |
+| --- | --- |
+| [`quartz-bridge/`](quartz-bridge/) | Root features for Quartz; only checks the phone so far |
