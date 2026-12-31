@@ -46,8 +46,9 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun claude() = wcs.values.firstOrNull { it.partition.isEmpty() && ours(it.url) }
     /** An open incognito chat exists nowhere else, so stopping would lose it. */
     fun fleeting() = wcs.values.any { it.partition.isEmpty() && "incognito" in it.url.lowercase() }
-    fun usable(then: () -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 3000
-        fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(); w.web.evaluateJavascript(USABLE) { r -> if (r == "true") then() else ui.postDelayed(::look, 40) } }
+    fun drawn(then: (Boolean) -> Unit) = await(DRAWN, then); fun usable(then: (Boolean) -> Unit) = await(USABLE, then)
+    private fun await(js: String, then: (Boolean) -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 3000
+        fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(false); w.web.evaluateJavascript(js) { r -> if (r == "true") then(true) else ui.postDelayed(::look, 40) } }
         look() }
     private fun page() = prefs.getString("page", null)?.takeIf { System.currentTimeMillis() - prefs.getLong("pageAt", 0) < 7 * 86_400_000L }
     /** On a full start, Claude opens a home page. Go to the page that was open last instead. */
@@ -322,6 +323,7 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
         /** Chromium's own error numbers: Claude decides by them whether trying again makes sense. */
         val NET = mapOf("ERR_FAILED" to -2, "ERR_TIMED_OUT" to -7, "ERR_NETWORK_CHANGED" to -21, "ERR_CONNECTION_CLOSED" to -100, "ERR_CONNECTION_RESET" to -101, "ERR_CONNECTION_REFUSED" to -102, "ERR_CONNECTION_ABORTED" to -103, "ERR_CONNECTION_FAILED" to -104, "ERR_NAME_NOT_RESOLVED" to -105, "ERR_INTERNET_DISCONNECTED" to -106, "ERR_ADDRESS_UNREACHABLE" to -109, "ERR_CONNECTION_TIMED_OUT" to -118, "ERR_PROXY_CONNECTION_FAILED" to -130, "ERR_NAME_RESOLUTION_FAILED" to -137, "ERR_EMPTY_RESPONSE" to -324)
         const val SYNC = "/__cda_sync__"; const val FAKE = ".cda.invalid"; val END = Any()
+        const val DRAWN = "performance.getEntriesByName('first-contentful-paint').length>0" // a page counts as shown while it is still blank
         const val USABLE = "(()=>{const v=(q)=>[...document.querySelectorAll(q)].some((e)=>e.checkVisibility({opacityProperty:true,visibilityProperty:true})&&e.getBoundingClientRect().height>0);return v('textarea,[contenteditable=true],input:not([type=hidden])')||document.readyState==='complete'&&v('button')&&!v('[aria-busy=true],.animate-pulse,.cds-skeleton,[data-skeleton]')})()"
         const val REVEAL = "(()=>{const e=document.activeElement;if(!e||!(e.isContentEditable||/^(INPUT|TEXTAREA)$/.test(e.tagName)))return;const r=e.getBoundingClientRect();if(r.height<innerHeight&&(r.top<0||r.bottom>innerHeight))e.scrollIntoView({block:'center'})})()" }
 }

@@ -33,7 +33,7 @@ If Claude starts using an Electron feature the stand-in lacks, its name is writt
 Reopening within twelve hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background
 or Remote Control is on, because Android requires one for that. Each full start shows the start screen
-until the page can be used.
+until the page starts to appear.
 
 Off screen, Claude is told the computer is idle and its window is not in use, so it slows its own timers and pauses its polling.
 

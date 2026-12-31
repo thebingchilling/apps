@@ -83,7 +83,7 @@ class MainActivity : Activity(), Engine.Ui {
 
     override fun step(s: String) { status.text = s }
     override fun connected() { status.text = "Opening Claude"; rowsNow(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-    override fun ready() { if (panel.visibility != View.VISIBLE) return; val t = ++turn; val done = { if (t == turn) { turn++; engine.usable(); if (held) stay() else reveal() } }; host.usable(done); panel.postDelayed(done, 4_000) }
+    override fun ready() { if (panel.visibility != View.VISIBLE) return; val t = ++turn; val done = { if (t == turn) { turn++; engine.revealed(); if (held) stay() else reveal(); host.usable { if (it) engine.usable() } } }; host.drawn { done() }; panel.postDelayed(done, 4_000) }
     override fun stopped() { if (engine.resting) { boot(); if (here) wake() } else finishAndRemoveTask() } // Claude quit, so the app closes, as on a computer
     private var here = false
     /** Starts again once the old run is fully over. Off screen, onStart does it when the user returns. */
