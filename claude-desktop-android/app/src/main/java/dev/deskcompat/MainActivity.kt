@@ -24,6 +24,7 @@ class MainActivity : Activity(), Engine.Ui {
     private val d get() = resources.displayMetrics.density
 
     override fun onCreate(s: Bundle?) { super.onCreate(s); engine = Engine.get(this); url = if (s == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) link(intent) else null // never replay an old link
+        if (engine.early(url)) url = null
         root = FrameLayout(this); val p = (24 * d).toInt()
         column = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setPadding(p, p, p, p); setOnClickListener { close() } }; panel = ScrollView(this).apply { isFillViewport = true; isClickable = true; addView(column, FrameLayout.LayoutParams(-1, -1)) }
         fun text(size: Float, t: String) = TextView(this).apply { textSize = size; text = t; gravity = Gravity.CENTER; maxWidth = (360 * d).toInt() }
@@ -78,7 +79,7 @@ class MainActivity : Activity(), Engine.Ui {
     /** Both need Claude to stop for a moment. Ask first only if that would cut off work. */
     private fun whenFree(why: String, run: () -> Unit) { if (!engine.busy && !host.fleeting()) return run(); if (isDestroyed) return
         AlertDialog.Builder(this).setMessage("Claude has to restart to $why. ${if (engine.busy) "Work in progress stops." else "Your incognito chat closes."}").setPositiveButton("Restart now") { _, _ -> run() }.setNegativeButton("Later", null).show() }
-    private fun begin() { detail.text = ""; engine.launch(WebSettings.getDefaultUserAgent(this), url); url = null; working(); engine.ui = this; if (quiet) root.post { host.warm() }; if (engine.settingUp) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
+    private fun begin() { detail.text = ""; engine.launch(engine.userAgent(), url); url = null; working(); engine.ui = this; if (quiet) root.post { host.warm() }; if (engine.settingUp) window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
 
     override fun step(s: String) { status.text = s }
     override fun connected() { status.text = "Opening Claude"; rowsNow(); window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }

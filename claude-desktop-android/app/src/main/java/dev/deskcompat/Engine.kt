@@ -45,6 +45,10 @@ class Engine private constructor(private val app: Context) {
     fun line(s: String) { synchronized(log) { log += s.take(400); while (log.size > 300) log.removeFirst() }; android.util.Log.i("cda", s.take(1000)); if (s.startsWith("STEP ")) say(s.drop(5)) }
     fun logText() = synchronized(log) { log.joinToString("\n") }
 
+    // Asking WebView for its user agent loads all of WebView first, so the last answer is kept: Claude and WebView then start side by side.
+    private val browser get() = "${android.webkit.WebView.getCurrentWebViewPackage()?.versionName} ${Build.FINGERPRINT}"
+    fun early(url: String?): Boolean { if (!linux.installed || running) return false; val ua = prefs.getString("ua", null)?.takeIf { prefs.getString("uaOf", null) == browser } ?: return false; launch(ua, url); return true }
+    fun userAgent(): String = android.webkit.WebSettings.getDefaultUserAgent(app).also { prefs.edit().putString("ua", it).putString("uaOf", browser).apply() }
     fun launch(ua: String, url: String?) {
         if (running) { if (url != null) openUrl(url); return }; running = true; asked = false; key = java.util.concurrent.FutureTask(::secret).also { thread(name = "key", block = it::run) }; resting = false; quitting = false; error = null; began = SystemClock.elapsedRealtime(); visible = true; settingUp = !linux.installed; keepAlive()
         thread(name = "runtime") {
@@ -68,7 +72,7 @@ class Engine private constructor(private val app: Context) {
             val p = try { linux.claude(env, open, directly) } catch (e: Exception) { if (!directly) throw e; line("direct mode: $e"); directly = false; linux.direct.trial.on = false; linux.claude(env, open, false) }
             proc = p; open = null; val at = SystemClock.elapsedRealtime()
             val l = HostLink(linux.socket, { m -> if (m.optString("t") == "relaunch") again = true; onHost(m) }, { })
-            thread(name = "connect") { if (l.connect { p.isAlive }) { link = l; awake = true; pendingUrl?.let { u -> pendingUrl = null; openUrl(u) }; line("backend answered after ${(SystemClock.elapsedRealtime() - at) / 1000.0}s"); main.post { host.state(); ui?.connected(); keepAlive() } } else if (p.isAlive) { line("ERROR Claude Desktop did not answer"); linux.killAll() } }
+            thread(name = "connect") { if (l.connect { p.isAlive }) { link = l; awake = true; pendingUrl?.let { u -> pendingUrl = null; openUrl(u) }; line("backend answered after ${(SystemClock.elapsedRealtime() - at) / 1000.0}s"); main.post { if (!visible) l.send(msg("seen", "on" to false)); host.state(); ui?.connected(); keepAlive() } } else if (p.isAlive) { line("ERROR Claude Desktop did not answer"); linux.killAll() } }
             val k = key.get().toByteArray(); try { p.outputStream.use { it.write(k) } } catch (e: java.io.IOException) { line("Claude ended at once: $e") } // not an argument: those show up in process lists
             p.inputStream.bufferedReader().forEachLine(::line)
             val code = p.waitFor(); l.close(); link = null; proc = null; if (directly && !again && !quitting && linux.direct.trial.failed(code)) { line("STEP Direct mode did not work on this phone. Starting the usual way"); again = true; main.post { isReady = false; host.clear() }; continue }; val bad = linux.versions.ended(code); if (bad != null) line("STEP Version $bad did not start; going back"); if (bad != null || !again && !quitting && code != 0 && reach && mayRetry()) again = true; val over = !again; main.post { isReady = false; if (over) serving = false; working(false); host.clear() }
@@ -88,7 +92,7 @@ class Engine private constructor(private val app: Context) {
     private lateinit var key: java.util.concurrent.FutureTask<String>
 
     // ---- staying alive: a notification appears only while Claude Code works and the app is off screen
-    fun shown(on: Boolean) { visible = on; idle = SystemClock.elapsedRealtime(); if (!on) host.saveState(); keepAlive(); host.visible(on) }
+    fun shown(on: Boolean) { visible = on; idle = SystemClock.elapsedRealtime(); if (!on) host.saveState(); link?.send(msg("seen", "on" to on)); keepAlive(); host.visible(on) }
     private fun working(on: Boolean) { busy = on; idle = SystemClock.elapsedRealtime(); keepAlive() }
     private fun hold(on: Boolean) { if (on) { if (wake == null) wake = app.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "cda:task").apply { acquire(6 * 3600_000L) } } else { wake?.takeIf { it.isHeld }?.release(); wake = null } }
     private fun keepAlive() { hold(busy || settingUp); planRest()
@@ -120,7 +124,7 @@ class Engine private constructor(private val app: Context) {
         p.edit().putString("secret", Base64.encodeToString(c.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(e, Base64.NO_WRAP)).commit(); return v
     }
 
-    companion object { const val REST = 30 * 60_000L; const val LONG = 4 * 3600_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
+    companion object { const val REST = 30 * 60_000L; const val LONG = 12 * 3600_000L; private var one: Engine? = null; fun get(c: Context): Engine = one ?: Engine(c.applicationContext).also { one = it } }
 }
 
 /** Exists only while Claude Code is working or Claude can be reached, and the app is off screen. Android requires its notification. */

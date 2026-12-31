@@ -30,16 +30,18 @@ the last working one comes back. Android asks you to confirm an update of the ap
 If Claude starts using an Electron feature the stand-in lacks, its name is written to `/opt/claude/missing.txt`.
 
 ## Closing and reopening
-Reopening within four hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
+Reopening within twelve hours continues where you were, as long as Android has kept the app in memory. Otherwise Claude starts again,
 still signed in, on the page that was open. A notification shows only while Claude Code works in the background
 or Remote Control is on, because Android requires one for that. Each full start shows the start screen
 until the page can be used.
+
+Off screen, Claude is told the computer is idle and its window is not in use, so it slows its own timers and pauses its polling.
 
 ## Storage and memory
 Setup leaves out what a phone does not use: the bundled pages only business setups open, V8 caches made for Electron, files
 stored twice, Node's headers, manuals and apt's package lists. Older setups are trimmed once at the next start. The previous
 version is deleted once the new one has started properly. With no Claude Code work running, Claude stops completely
-and frees its memory after 30 minutes unused if memory is getting short, and after four hours in any case. Opening the app starts it again on the same page.
+and frees its memory after 30 minutes unused if memory is getting short, and after twelve hours in any case. Opening the app starts it again on the same page.
 
 ## Phone files from cloud sessions
 1. On the start screen, tap Shared folder and choose folders, or All phone storage. Claude sees them under `/root/Phone`.
