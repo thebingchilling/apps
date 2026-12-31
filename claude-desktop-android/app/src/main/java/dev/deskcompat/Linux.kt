@@ -15,6 +15,7 @@ class Linux(private val c: Context) {
     val socket get() = File(root, "run/cda.sock"); private val prefs = c.getSharedPreferences("app", 0)
     val versions = Versions(File(root, "opt/claude")); val installed get() = versions.installed
     var folders: Set<String> get() = prefs.getStringSet("folders", emptySet())!!; set(v) { prefs.edit().putStringSet("folders", v).apply() }
+    val direct = Direct(c, root)
     private val url = "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-${if (arm) "arm64" else "amd64"}.tar.gz"
     private val sha = if (arm) "a91d5a93010193712d346d761372b7c9db6dfcf093893161c64ca107f05914f2" else "e77b6f10c2590cef872b33ee9f635a0e3fd1f57fb074c0e52b5c7f56147a0c86"
 
@@ -52,19 +53,29 @@ class Linux(private val c: Context) {
     private fun downloads(): File? = File(Environment.getExternalStorageDirectory(), "Download/Claude").takeIf { c.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE) == android.content.pm.PackageManager.PERMISSION_GRANTED && (it.isDirectory || it.mkdirs()) && it.canWrite() }
     private fun moveOut(to: File) { File(root, DOWN).listFiles()?.filter { it.isFile }?.forEach { f -> val t = File(to, f.name); if (!t.exists() && runCatching { f.copyTo(t) }.onFailure { t.delete() }.isSuccess) f.delete() } }
 
+    private val moving = java.util.concurrent.atomic.AtomicBoolean()
     private fun proot(): MutableList<String> {
         val a = mutableListOf("$lib/libproot.so", "--kill-on-exit", "--link2symlink", "-0", "-r", root.path, "-b", "/dev", "-b", "/proc", "-b", "/sys", "-b", "/proc/self/fd:/dev/fd", "-b", "${root.path}/tmp:/dev/shm", "-w", "/root/projects")
-        for (f in listOf("stat", "loadavg", "uptime", "version", "vmstat")) if (runCatching { File("/proc/$f").readText() }.isFailure) a += listOf("-b", "${c.filesDir}/proc/$f:/proc/$f")
-        val sd = Environment.getExternalStorageDirectory(); if (ALL in folders && sd.canRead()) { File(root, "root/Phone").mkdirs(); a += listOf("-b", "${sd.path}:/root/Phone") } else for (f in folders - ALL) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += listOf("-b", "${it.path}:/root/Phone/$f") }
-        downloads()?.let { d -> File(root, DOWN).mkdirs(); a += listOf("-b", "${d.path}:/$DOWN"); kotlin.concurrent.thread(name = "downloads") { moveOut(d) } }
+        for ((at, real) in shared()) a += listOf("-b", "$real:$at"); return a
+    }
+    /** Phone folders and stand-ins, by the path the environment knows them by. */
+    private fun shared(): List<Pair<String, String>> { val a = mutableListOf<Pair<String, String>>()
+        for (f in listOf("stat", "loadavg", "uptime", "version", "vmstat")) if (runCatching { File("/proc/$f").readText() }.isFailure) a += "/proc/$f" to "${c.filesDir}/proc/$f"
+        val sd = Environment.getExternalStorageDirectory(); if (ALL in folders && sd.canRead()) { File(root, "root/Phone").mkdirs(); a += "/root/Phone" to sd.path } else for (f in folders - ALL) File(sd, f).takeIf { it.canRead() }?.let { File(root, "root/Phone/$f").mkdirs(); a += "/root/Phone/$f" to it.path }
+        downloads()?.let { d -> File(root, DOWN).mkdirs(); a += "/$DOWN" to d.path; if (moving.compareAndSet(false, true)) kotlin.concurrent.thread(name = "downloads") { try { moveOut(d) } finally { moving.set(false) } } }
         return a
     }
     private val inside get() = mapOf("HOME" to "/root", "USER" to "root", "LANG" to "C.UTF-8", "TERM" to "xterm-256color", "SHELL" to "/bin/bash", "TMPDIR" to "/tmp", "MALLOC_ARENA_MAX" to "2", "MALLOC_TRIM_THRESHOLD_" to "131072", "PATH" to "/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin", "TZ" to java.util.TimeZone.getDefault().id)
-    private fun start(cmd: List<String>, env: Map<String, String>) = ProcessBuilder(cmd).redirectErrorStream(true).apply { environment().apply { clear(); putAll(env); put("LD_LIBRARY_PATH", lib); put("PROOT_LOADER", "$lib/libproot-loader.so"); put("PROOT_TMP_DIR", c.cacheDir.path) } }.start()
+    private fun start(cmd: List<String>, env: Map<String, String>, more: Map<String, String> = forProot) = ProcessBuilder(cmd).redirectErrorStream(true).apply { environment().apply { clear(); putAll(env); putAll(more) } }.start()
+    private val forProot get() = mapOf("LD_LIBRARY_PATH" to lib, "PROOT_LOADER" to "$lib/libproot-loader.so", "PROOT_TMP_DIR" to c.cacheDir.path)
 
     private fun process(vararg cmd: String): Process = start(proot() + listOf("/usr/bin/env", "-i") + inside.map { "${it.key}=${it.value}" } + cmd, emptyMap())
     /** Starts Claude itself with no shell or other program in between, each of which costs time under proot. boot.js drops the settings meant for proot. */
-    fun claude(env: Map<String, String>, url: String?): Process = start(proot() + listOf("/opt/node/bin/node", "/opt/cda/runtime/boot.js", "/opt/claude/${versions.current()}/resources") + listOfNotNull(url), inside + env + versions.made() + mapOf("CDA_HEALTHY" to "/opt/claude/healthy", "CDA_REPORT" to "/opt/claude/missing.txt"))
+    fun claude(env: Map<String, String>, url: String?, directly: Boolean): Process {
+        val node = "/opt/node/bin/node"; val args = listOf("/opt/cda/runtime/boot.js", "/opt/claude/${versions.current()}/resources") + listOfNotNull(url); val all = inside + env + versions.made() + mapOf("CDA_HEALTHY" to "/opt/claude/healthy", "CDA_REPORT" to "/opt/claude/missing.txt")
+        if (!directly) return start(proot() + node + args, all)
+        val p = proot(); direct.prepare(shared(), p.dropLast(2), forProot); return start(direct.command(node, *args.toTypedArray()), all, direct.settings(node))
+    }
     /** Trims setups made before setup did so itself, and deletes versions no longer needed. */
     fun tidy(line: (String) -> Unit) { if (!File(root, "opt/cda-slim-1").exists()) setup("slim", line); val old = versions.unused(); if (old.isNotEmpty()) kotlin.concurrent.thread(name = "tidy", priority = Thread.MIN_PRIORITY) { old.forEach { runCatching { wipe(it) } } } }
 

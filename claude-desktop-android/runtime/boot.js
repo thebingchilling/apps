@@ -2,6 +2,7 @@
 // Runs the unmodified Claude Desktop main process on plain Node.
 // usage: node boot.js <resources dir> [claude:// url]
 for (const k of ['LD_LIBRARY_PATH', 'PROOT_LOADER', 'PROOT_TMP_DIR']) delete process.env[k]; // for proot alone
+if (process.env.CDA_DIRECT) { delete process.env.CDA_DIRECT; require('node:child_process').spawn('/opt/cda-direct/server', { stdio: 'ignore' }).on('error', (e) => console.error('[direct]', e.message)).unref(); } // native/run.c
 const path = require('node:path'), Module = require('node:module'), fs = require('node:fs');
 const resources = path.resolve(process.argv[2]);
 const appPath = path.join(resources, 'app.asar');

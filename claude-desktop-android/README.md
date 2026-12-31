@@ -8,8 +8,19 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 |---|---|
 | `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `frame.js` in pages embedded in it, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts, `prime.js` prepares it for a new version before its first start |
 | `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot and starts Claude there with nothing in between, `Versions.kt` picks the version to start and goes back from one that fails, `Input.kt` reports taps and keys to Claude, `Handover.kt` exchanges files and the clipboard with other apps, `Updates.kt` fetches new versions of Claude and of this app |
+| `native/` | Direct mode: `direct.c` is loaded into each program and translates its paths, `run.c` hands commands from Claude Code to the outside of proot |
 | `device/` | Scripts that run on the phone: `setup.sh` installs and updates |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
+
+## Direct mode
+Off until turned on at the start screen. proot stops every program at each file it touches; direct mode does without it. Claude runs on a
+glibc made for Android (`Direct.kt` lays it out) and `native/direct.c` turns `/usr/...` into the app's own folder inside each program. No root,
+and nothing outside the app is needed. Three kinds of program still go through proot, one at a time: static ones and Go, `apt` and `dpkg`, and
+Claude Code itself. What Claude Code runs (`bash`, `git`, `rg`) is handed back out by `native/run.c`, so commands are direct too.
+
+If Claude ends before it has worked, or does not get going three times in a row, direct mode turns itself off and Claude starts the usual way.
+Hard links are answered with "other file system", so programs copy instead. A program with a fixed library path (absolute RPATH) may not find its libraries.
+`test/direct.sh` and `test/handover.py` check it; `test/cage.c` imitates Android's limits for them on a computer.
 
 ## Updates
 Nothing updates by itself. Check for updates on the start screen (up to 180 MB) asks Anthropic's signed apt repository for a newer Claude,
@@ -40,7 +51,7 @@ only what you want it to touch. While Remote Control is on, Claude stays running
 on Always on. Android keeps other apps' private folders closed.
 
 ## Start screen
-It has three things: Check for updates, Always on (keeps Claude running in the background) and Shared folder. Touching any of them keeps the
+It has four things: Check for updates, Always on (keeps Claude running in the background), Shared folder and Direct mode. Touching any of them keeps the
 screen open until you tap "Tap here to open it". To reach it while Claude is open, long press the app icon and choose Settings.
 Claude restarts to use a newly shared folder. If something goes wrong, hold the icon on the start screen to copy the log.
 
@@ -80,7 +91,7 @@ count is the version code.
 (a PKCS12 file in base64) and the lineage file lets phones move from the public key to it without reinstalling. Without the secret, builds
 are signed with the public key only. Once a build with the private key is installed, never remove or lose it. To build by hand:
 ```bash
-tools/fetch-proot.sh && tools/fetch-icon.sh && gradle :app:assembleDebug
+tools/fetch-proot.sh && tools/build-direct.sh && tools/fetch-icon.sh && gradle :app:assembleDebug
 ```
 The app icon is Anthropic's. It is not in this repository: `fetch-icon.sh` takes it from their package while building.
-proot is GPL-2.0 and comes from Termux: https://github.com/termux/proot
+proot is GPL-2.0 and comes from Termux: https://github.com/termux/proot. So does glibc, LGPL-2.1: https://github.com/termux/glibc-packages

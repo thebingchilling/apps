@@ -19,7 +19,7 @@ import java.io.File
 
 class MainActivity : Activity(), Engine.Ui {
     lateinit var root: FrameLayout; private set
-    private lateinit var engine: Engine; private val host get() = engine.host; private val linux get() = engine.linux; private lateinit var panel: ScrollView; private lateinit var column: LinearLayout; private lateinit var rows: LinearLayout; private lateinit var update: Row; private lateinit var always: Row; private lateinit var folder: Row; private lateinit var status: TextView; private lateinit var detail: TextView; private lateinit var go: Button; private lateinit var icon: ImageView; private lateinit var spin: ProgressBar
+    private lateinit var engine: Engine; private val host get() = engine.host; private val linux get() = engine.linux; private lateinit var panel: ScrollView; private lateinit var column: LinearLayout; private lateinit var rows: LinearLayout; private lateinit var update: Row; private lateinit var always: Row; private lateinit var folder: Row; private lateinit var direct: Row; private lateinit var status: TextView; private lateinit var detail: TextView; private lateinit var go: Button; private lateinit var icon: ImageView; private lateinit var spin: ProgressBar
     private var url: String? = null; private var files: ValueCallback<Array<Uri>>? = null; private val asking = ArrayDeque<Pair<Array<String>, (Boolean) -> Unit>>()
     private val d get() = resources.displayMetrics.density
 
@@ -32,7 +32,8 @@ class MainActivity : Activity(), Engine.Ui {
         fun add(v: View, w: Int, h: Int, top: Int) = column.addView(v, LinearLayout.LayoutParams(if (w > 0) (w * d).toInt() else w, if (h > 0) (h * d).toInt() else h).apply { topMargin = (top * d).toInt() })
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         update = Row("Check for updates") { held = true; lookForUpdates() }; always = Row("Always on", true) { held = true; engine.keep = !engine.keep; rowsNow() }; folder = Row("Shared folder") { held = true; share() }
-        for (x in listOf(update, always, folder)) rows.addView(x, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * d).toInt() })
+        direct = Row("Direct mode", true) { held = true; linux.direct.trial.run { on = !on }; rowsNow(); if (linux.installed && !engine.settingUp) whenFree("change this") { restart() } }; direct.visibility = if (linux.direct.possible) View.VISIBLE else View.GONE
+        for (x in listOf(update, always, folder, direct)) rows.addView(x, LinearLayout.LayoutParams(-1, -2).apply { topMargin = (8 * d).toInt() })
         add(icon, 72, 72, 0); add(status, -2, -2, 16); add(detail, -2, -2, 8); add(spin, 32, 32, 16); add(go, -2, 48, 16); add(rows, minOf(400, (resources.displayMetrics.widthPixels / d).toInt() - 48), -2, 24); paint(); rowsNow(); if (Updates.busy) lookForUpdates(); root.addView(panel); setContentView(root); bars(true)
         icon.setOnLongClickListener { getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("log", engine.logText())); say("Log copied"); true }
         val old = !WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
@@ -45,14 +46,14 @@ class MainActivity : Activity(), Engine.Ui {
 
     // ---- Material 3 without its library, which would triple the app's size and slow its start: these are its colours, sizes and shapes
     private fun paint() { panel.setBackgroundColor(getColor(R.color.surface)); status.setTextColor(getColor(R.color.on_surface)); detail.setTextColor(getColor(R.color.on_surface_variant)); spin.indeterminateTintList = tint(R.color.primary)
-        go.setTextColor(getColor(R.color.on_primary)); go.background = android.graphics.drawable.InsetDrawable(shape(R.color.primary, R.color.on_primary, 20), 0, (4 * d).toInt(), 0, (4 * d).toInt()); for (x in listOf(update, always, folder)) x.paint() }
+        go.setTextColor(getColor(R.color.on_primary)); go.background = android.graphics.drawable.InsetDrawable(shape(R.color.primary, R.color.on_primary, 20), 0, (4 * d).toInt(), 0, (4 * d).toInt()); for (x in listOf(update, always, folder, direct)) x.paint() }
     private fun tint(c: Int) = android.content.res.ColorStateList.valueOf(getColor(c))
     private fun shape(fill: Int, ink: Int, round: Int) = android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(getColor(ink) and 0xFFFFFF or 0x1F000000), android.graphics.drawable.GradientDrawable().apply { cornerRadius = round * d; setColor(getColor(fill)) }, null)
     private inner class Row(name: String, toggles: Boolean = false, run: () -> Unit) : LinearLayout(this@MainActivity) {
         private val title = TextView(context).apply { text = name; textSize = 16f }; val note = TextView(context).apply { textSize = 13f }; val switch = if (toggles) Switch(context).apply { isClickable = false; isFocusable = false } else null
         init { gravity = Gravity.CENTER_VERTICAL; minimumHeight = (64 * d).toInt(); val p = (16 * d).toInt(); setPadding(p, p / 2, p, p / 2); setOnClickListener { run() }; addView(LinearLayout(context).apply { orientation = VERTICAL; addView(title); addView(note) }, LayoutParams(0, -2, 1f)); switch?.let(::addView) }
         fun paint() { background = shape(R.color.tonal, R.color.on_tonal, 16); title.setTextColor(getColor(R.color.on_tonal)); note.setTextColor(getColor(R.color.on_tonal)); note.alpha = 0.8f } }
-    private fun rowsNow() { if (!updating) update.note.text = "Downloads and installs what is new, up to 180 MB"; always.switch?.isChecked = engine.keep; always.note.text = "Keeps Claude running, so it opens at once"
+    private fun rowsNow() { if (!updating) update.note.text = "Downloads and installs what is new, up to 180 MB"; always.switch?.isChecked = engine.keep; always.note.text = "Keeps Claude running, so it opens at once"; direct.switch?.isChecked = linux.direct.trial.on; direct.note.text = "Faster start and commands. Turns itself off if it does not work here"
         folder.note.text = if (linux.folders.isEmpty()) "None" else if (Linux.ALL in linux.folders) ALL else linux.folders.sorted().joinToString(", "); update.isEnabled = !updating && linux.installed && !engine.settingUp; update.alpha = if (update.isEnabled || updating) 1f else 0.5f }
     private fun bars(start: Boolean) { val c = getColor(if (start) R.color.surface else R.color.bg); window.statusBarColor = c; window.navigationBarColor = c; window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(c)) }
 

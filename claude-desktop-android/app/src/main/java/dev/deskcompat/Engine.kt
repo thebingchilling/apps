@@ -63,14 +63,15 @@ class Engine private constructor(private val app: Context) {
         again = true; var open = url
         while (again) {
             again = false; quitting = false; say("Starting Claude"); linux.socket.delete(); val dm = app.resources.displayMetrics; val night = app.resources.configuration.uiMode and 48 == 32
-            linux.versions.choose()?.let { line("STEP Version $it did not start; going back") }; linux.tidy(::line)
-            val p = linux.claude(mapOf("CDA_SOCKET" to "/run/cda.sock", "CDA_KEY_STDIN" to "1", "CDA_UA" to ua, "CDA_SYNC_URL" to "1", "CDA_DARK" to if (night) "1" else "0", "CDA_LOCALE" to java.util.Locale.getDefault().toLanguageTag(), "CDA_SCALE" to "${dm.density}", "CDA_WIDTH" to "${(dm.widthPixels / dm.density).toInt()}", "CDA_HEIGHT" to "${(dm.heightPixels / dm.density).toInt()}"), open)
+            var directly = linux.direct.possible && linux.direct.trial.begin(); linux.versions.choose()?.let { line("STEP Version $it did not start; going back") }; linux.tidy(::line)
+            val env = mapOf("CDA_SOCKET" to "/run/cda.sock", "CDA_KEY_STDIN" to "1", "CDA_UA" to ua, "CDA_SYNC_URL" to "1", "CDA_DARK" to if (night) "1" else "0", "CDA_LOCALE" to java.util.Locale.getDefault().toLanguageTag(), "CDA_SCALE" to "${dm.density}", "CDA_WIDTH" to "${(dm.widthPixels / dm.density).toInt()}", "CDA_HEIGHT" to "${(dm.heightPixels / dm.density).toInt()}")
+            val p = try { linux.claude(env, open, directly) } catch (e: Exception) { if (!directly) throw e; line("direct mode: $e"); directly = false; linux.direct.trial.on = false; linux.claude(env, open, false) }
             proc = p; open = null; val at = SystemClock.elapsedRealtime()
             val l = HostLink(linux.socket, { m -> if (m.optString("t") == "relaunch") again = true; onHost(m) }, { })
             thread(name = "connect") { if (l.connect { p.isAlive }) { link = l; awake = true; pendingUrl?.let { u -> pendingUrl = null; openUrl(u) }; line("backend answered after ${(SystemClock.elapsedRealtime() - at) / 1000.0}s"); main.post { host.state(); ui?.connected(); keepAlive() } } else if (p.isAlive) { line("ERROR Claude Desktop did not answer"); linux.killAll() } }
-            p.outputStream.use { it.write(key.get().toByteArray()) } // not an argument: those show up in process lists
+            val k = key.get().toByteArray(); try { p.outputStream.use { it.write(k) } } catch (e: java.io.IOException) { line("Claude ended at once: $e") } // not an argument: those show up in process lists
             p.inputStream.bufferedReader().forEachLine(::line)
-            val code = p.waitFor(); l.close(); link = null; proc = null; val bad = linux.versions.ended(code); if (bad != null) line("STEP Version $bad did not start; going back"); if (bad != null || !again && !quitting && code != 0 && reach && mayRetry()) again = true; val over = !again; main.post { isReady = false; if (over) serving = false; working(false); host.clear() }
+            val code = p.waitFor(); l.close(); link = null; proc = null; if (directly && !again && !quitting && linux.direct.trial.failed(code)) { line("STEP Direct mode did not work on this phone. Starting the usual way"); again = true; main.post { isReady = false; host.clear() }; continue }; val bad = linux.versions.ended(code); if (bad != null) line("STEP Version $bad did not start; going back"); if (bad != null || !again && !quitting && code != 0 && reach && mayRetry()) again = true; val over = !again; main.post { isReady = false; if (over) serving = false; working(false); host.clear() }
             if (!again && !quitting && code != 0) throw IllegalStateException("Claude Desktop stopped (code $code)")
         }
         running = false; main.post { if (!running) { keepAlive(); last = null; ui?.stopped() } }

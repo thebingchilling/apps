@@ -27,7 +27,11 @@ and LSPosed modules).
 
 ## Building
 
-GitHub Actions builds the apps; nothing is built locally for release.
+GitHub Actions builds the apps. Never build an APK in a session, not even to check that it
+compiles: push and let the workflow do it.
+
+Never test with an emulator in a session (Android emulator, QEMU or similar). Real behaviour
+is tested on the phone.
 
 - Each app gets its own workflow (`.github/workflows/<app>.yml`, named `Build <app>`),
   triggered only by pushes to `main` that change that app's folder, plus a manual start.
