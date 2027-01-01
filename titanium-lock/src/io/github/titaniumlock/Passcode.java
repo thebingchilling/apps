@@ -7,7 +7,6 @@ import java.util.Base64;
 import javax.crypto.SecretKeyFactory;
 import javax.crypto.spec.PBEKeySpec;
 
-/** Passcode hashing and the wrong-attempt delay rules. No Android dependencies, so it runs in tests. */
 final class Passcode {
     static final int MIN_LENGTH = 6;
     static final int ITERATIONS = 210_000;
@@ -17,7 +16,6 @@ final class Passcode {
 
     private Passcode() {}
 
-    /** Returns "iterations:salt:hash". */
     static String hash(char[] passcode) throws GeneralSecurityException {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
@@ -41,7 +39,6 @@ final class Passcode {
         }
     }
 
-    /** How long to wait after this many wrong attempts in a row: 30s, 1m, 2m ... up to an hour. */
     static long delayAfter(int failures) {
         if (failures < FREE_ATTEMPTS) return 0;
         int doublings = Math.min(failures - FREE_ATTEMPTS, 10);

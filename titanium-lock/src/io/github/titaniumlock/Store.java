@@ -6,7 +6,6 @@ import android.os.SystemClock;
 import android.provider.Settings;
 import java.security.GeneralSecurityException;
 
-/** Saved passcode hash and wrong-attempt count, kept in Titanium's private data. */
 final class Store {
     private static final String HASH = "hash";
     private static final String FAILURES = "failures";
@@ -30,7 +29,6 @@ final class Store {
         return prefs.edit().clear().putString(HASH, Passcode.hash(passcode)).commit();
     }
 
-    /** Slow; call off the main thread. */
     synchronized boolean check(char[] passcode) {
         if (waitMs() > 0) return false;
         // Count the attempt before checking it, so killing the app can't avoid the count.
@@ -54,7 +52,6 @@ final class Store {
         if (delay == 0) return 0;
         long now = SystemClock.elapsedRealtime();
         if (prefs.getInt(BOOT, -1) != bootCount()) {
-            // Time since boot restarted, so start the full delay again.
             prefs.edit().putInt(BOOT, bootCount()).putLong(WAIT_UNTIL, now + delay).commit();
         }
         return Math.max(0, prefs.getLong(WAIT_UNTIL, 0) - now);

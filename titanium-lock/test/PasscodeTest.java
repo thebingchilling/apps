@@ -1,6 +1,5 @@
 package io.github.titaniumlock;
 
-/** Run with test/run.sh. */
 public final class PasscodeTest {
     public static void main(String[] args) throws Exception {
         String stored = Passcode.hash("correct horse".toCharArray());

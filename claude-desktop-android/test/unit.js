@@ -1,0 +1,23 @@
+'use strict';
+const assert = require('node:assert'), vm = require('node:vm'), fs = require('node:fs'), path = require('node:path'); const main = require('../runtime/codec.js');
+// Load the page's own encoder/decoder from page.js by running it with a fake browser.
+const sent = []; const port = { postMessage: (s) => sent.push(JSON.parse(s)), onmessage: null }; class XHR { open() {} send() {} get responseText() { return ''; } } class El {} const win = { XMLHttpRequest: XHR, Element: El, Blob, MessagePort, btoa, atob, location: { href: 'https://claude.ai/' }, setTimeout, clearTimeout, setInterval, clearInterval, HTMLAnchorElement: class { click() {} }, addEventListener() {}, URL: class extends URL {}, URLSearchParams, MessageChannel, performance, queueMicrotask, Uint8Array, Float64Array, ArrayBuffer, Map, Set, Date, RegExp, Error, BigInt, encodeURIComponent, console }; win.window = win.top = win.globalThis = win; vm.createContext(win);
+let api; const cfg = { doc: 'D', secret: 'S', env: { platform: 'linux', arch: 'x', versions: { node: '1' } }, preload: [{ file: 'p', run: (require) => { api = require('electron'); api.contextBridge.exposeInMainWorld('x', { a: { f: async () => ({ n: 1 }) } }); } }] };
+vm.runInContext(fs.readFileSync(path.join(__dirname, '../runtime/page.js'), 'utf8').trim(), win)(cfg, port, 'https://claude.ai/s');
+const values = [undefined, null, 0, -0, NaN, Infinity, 'é\u2028"', true, 12n, new Date(5), /a+/gi, new Uint8Array([0, 255, 128]), new Float64Array([1.5, -2]), new Map([['k', { z: undefined }]]), new Set([1, [2]]), { a: [1, { b: null }], ['__proto__x']: 1 }, { $cda: 'spoof', v: 1 }, JSON.parse('{"__proto__":{"polluted":1}}')];
+process.exitCode = 1; setInterval(() => {}, 1000); // running out of work early must not look like a pass
+(async () => {
+  for (const v of values) { const p = api.ipcRenderer.invoke('c', v); p.catch(() => {}); const m = sent.at(-1); assert.deepEqual(main.decode(m.a)[0], v); assert.equal(m.href, 'https://claude.ai/'); port.onmessage({ data: JSON.stringify({ k: 'reply', rid: m.rid, doc: 'D', v: main.encode(v) }) }); const back = await p; assert.deepEqual(main.encode(back), main.encode(v)); }
+  assert.equal({}.polluted, undefined); assert.throws(() => main.encode(() => {}));
+  const late = api.ipcRenderer.invoke('c'); let done = false; late.then(() => (done = true)); port.onmessage({ data: JSON.stringify({ k: 'reply', rid: sent.at(-1).rid, doc: 'OTHER', v: 1 }) }); await new Promise((r) => setTimeout(r, 5)); assert(!done, 'a reply for a previous page must be ignored');
+  let got; api.ipcRenderer.on('ev', (e, a) => (got = a)); port.onmessage({ data: JSON.stringify({ k: 'msg', c: 'ev', a: main.encode([new Date(9)]) }) }); assert.equal(+got, 9); assert(Object.isFrozen(win.x.a)); assert.equal((await win.x.a.f()).n, 1);
+  { // compiled code is kept for the next start, only for Claude's own files, and a damaged copy does no harm
+    const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cda-')), app = path.join(dir, 'app'), kept = path.join(dir, 'kept'), Real = vm.Script;
+    const go = async (file, pad, crash) => { const code = `/*${pad.repeat(9000)}*/ 41 + 1`, keep = require('../runtime/cache.js')(app, kept), s = new vm.Script(code, { filename: file }); assert.equal(s.runInThisContext(), 42); assert(s instanceof Real); vm.Script = Real; if (crash) return; await new Promise((r) => keep(r)); keep.started(); await new Promise((r) => setTimeout(r, 30)); return s.cachedDataRejected; };
+    const a = path.join(app, 'a.js'); await go(path.join(dir, 'other.js'), 'x'); assert(!fs.existsSync(kept)); assert.equal(await go(a, 'x'), undefined); const [f] = fs.readdirSync(kept), file = path.join(kept, f); assert.equal(await go(a, 'x'), false);
+    const good = fs.readFileSync(file); for (const bad of [Buffer.from('junk'), good.subarray(0, 60), Buffer.concat([good.subarray(0, 40), Buffer.alloc(good.length - 40)])]) { fs.writeFileSync(file, bad); assert.equal(await go(a, 'y'), undefined, 'a damaged copy is never handed over'); assert.equal(await go(a, 'y'), false); }
+    await go(a, 'z'); await go(a, 'z', true); assert(fs.existsSync(path.join(kept, 'starting'))); assert.equal(await go(a, 'z'), false, 'one start that was cut off costs nothing');
+    await go(a, 'z', true); await go(a, 'z', true); assert.equal(await go(a, 'z'), undefined, 'after two in a row, begin without kept code'); assert.equal(await go(a, 'z'), false); fs.rmSync(dir, { recursive: true }); }
+  await require('./electron-unit.js')();
+  console.log('unit ok:', values.length, 'value kinds'); process.exit(0);
+})().catch((e) => { console.error('FAIL', e.message); process.exit(1); });

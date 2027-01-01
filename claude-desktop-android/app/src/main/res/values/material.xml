@@ -1,0 +1,9 @@
+<resources>
+  <color name="surface">#FAF9F5</color>
+  <color name="on_surface">#1F1E1D</color>
+  <color name="on_surface_variant">#5C5850</color>
+  <color name="primary">#A8472A</color>
+  <color name="on_primary">#FFFFFF</color>
+  <color name="tonal">#F1DFD8</color>
+  <color name="on_tonal">#3B1A0F</color>
+</resources>

@@ -18,14 +18,12 @@ import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
 
-/** Decides when Titanium is locked, and puts a lock screen over every one of its screens. */
 final class LockController implements Application.ActivityLifecycleCallbacks {
     private static final long BACKGROUND_LIMIT_MS = 60_000;
 
     final Store store;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable lockLater = this::lock;
-    /** Every live screen, with its lock screen, or null if it isn't showing one. */
     private final Map<Activity, LockScreen> screens = new IdentityHashMap<>();
     private final Set<Activity> started = new HashSet<>();
     private final Set<Activity> securedByUs = new HashSet<>();
@@ -110,8 +108,7 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
         securedByUs.remove(activity);
     }
 
-    // Before Android 13, blank the recent-apps preview by blocking capture while paused. Titanium
-    // sets the same flag itself in incognito, so only undo it when it was added here.
+    // Titanium sets this flag itself in incognito, so only undo it when it was added here.
     @Override
     public void onActivityPaused(Activity activity) {
         if (Build.VERSION.SDK_INT >= 33) return;

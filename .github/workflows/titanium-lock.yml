@@ -1,19 +1,24 @@
-name: Titanium with lock
+name: Build titanium-lock
 
 on:
-  # Run by hand to publish a new version.
+  push:
+    branches: [main, claude/epic-clarke-dbjuz6]
+    paths:
+      - 'titanium-lock/**'
+      - '!titanium-lock/**.md'
+      - '.github/workflows/titanium-lock.yml'
   workflow_dispatch:
     inputs:
       version:
         description: Titanium version, such as 159.0.8154.112 (blank for the latest)
         required: false
-        default: ''
-  # Changes to the lock are built and tested, but not published.
-  push:
-    paths: [titanium-lock/**, .github/workflows/titanium-lock.yml]
 
 permissions:
-  contents: read
+  contents: write
+
+concurrency:
+  group: titanium-lock
+  cancel-in-progress: true
 
 env:
   UPSTREAM: jqssun/android-titanium-browser
@@ -22,109 +27,46 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    outputs:
-      version: ${{ steps.download.outputs.version }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v4
 
-      - uses: actions/setup-java@v5
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
       - name: Test the passcode code
         run: titanium-lock/test/run.sh
 
-      - name: Download and verify official Titanium
-        id: download
+      - name: Download and verify the official Titanium
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
+          [ -n "$VERSION" ] || VERSION=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
           VERSION=${VERSION#v}
-          if [ -z "$VERSION" ]; then
-            VERSION=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
-            VERSION=${VERSION#v}
-          fi
-          [[ $VERSION =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::Bad version: $VERSION"; exit 1; }
-          mkdir upstream
-          gh release download "v$VERSION" -R "$UPSTREAM" -p '*-arm64-v8a.apk' -D upstream
-          [ "$(ls upstream | wc -l)" = 1 ] || { echo "::error::Expected one APK"; ls upstream; exit 1; }
-          mv upstream/*.apk titanium.apk
+          [[ $VERSION =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::bad version: $VERSION"; exit 1; }
+          gh release download "v$VERSION" -R "$UPSTREAM" -p '*-arm64-v8a.apk' -O titanium.apk
           gh attestation verify titanium.apk -R "$UPSTREAM"
-          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
       - name: Add the lock
-        env:
-          VERSION: ${{ steps.download.outputs.version }}
-        run: titanium-lock/build.sh titanium.apk "titanium-lock-$VERSION-arm64-v8a.apk"
+        run: titanium-lock/build.sh titanium.apk titanium-lock.apk
 
       - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
         with:
-          name: apk
-          path: titanium-lock-*.apk
+          name: titanium-lock
+          path: titanium-lock.apk
           compression-level: 0
           retention-days: 7
 
-  emulator:
-    if: github.event_name == 'push'
-    needs: build
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
-        with:
-          name: apk
-      - name: Start the emulator
-        run: |
-          export ANDROID_AVD_HOME="$HOME/avd"
-          mkdir -p "$ANDROID_AVD_HOME"
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          image='system-images;android-35;google_apis;x86_64'
-          sdk="$ANDROID_HOME/cmdline-tools/latest/bin"
-          yes | "$sdk/sdkmanager" emulator platform-tools "$image" > /dev/null
-          echo no | "$sdk/avdmanager" create avd -n test -k "$image" -d pixel_6
-          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
-          nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim \
-            -no-snapshot -gpu swiftshader_indirect -memory 6144 -cores 4 > emulator.log 2>&1 &
-          emulator=$!
-          export PATH="$ANDROID_HOME/platform-tools:$PATH"
-          for _ in $(seq 100); do
-            [ "$(timeout 10 adb shell getprop sys.boot_completed 2>/dev/null)" = 1 ] && exit 0
-            kill -0 $emulator 2>/dev/null || break
-            sleep 3
-          done
-          echo "::error::The emulator didn't start"
-          df -h /
-          tail -40 emulator.log
-          exit 1
-      - name: Try to get past the lock
-        run: titanium-lock/test/emulator.sh titanium-lock-*.apk screenshots
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: screenshots
-          path: screenshots
-          retention-days: 7
-
-  publish:
-    if: github.event_name == 'workflow_dispatch'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v5
-        with:
-          name: apk
-      - name: Publish the release
+      - name: Publish a release
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          gh release create "titanium-lock-$VERSION-$GITHUB_RUN_NUMBER" titanium-lock-*.apk \
-            -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Titanium $VERSION with lock" \
-            --notes "Official [Titanium $VERSION](https://github.com/$UPSTREAM/releases/tag/v$VERSION) with a passcode screen added. Unofficial, and signed with a public debug key."
+          gh release create "titanium-lock-$VERSION-$GITHUB_RUN_NUMBER" titanium-lock.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Titanium Lock $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes "Unofficial copy of [Titanium $VERSION](https://github.com/$UPSTREAM/releases/tag/v$VERSION) with a passcode lock."

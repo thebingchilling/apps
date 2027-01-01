@@ -1,0 +1,70 @@
+name: Build allow-screenshots
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'root/allow-screenshots/**'
+      - '!root/allow-screenshots/**.md'
+      - '.github/workflows/allow-screenshots.yml'
+      - 'tools/checks/root-rules.sh'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: allow-screenshots
+  cancel-in-progress: true
+
+defaults:
+  run:
+    working-directory: root/allow-screenshots
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Root module rules
+        working-directory: .
+        run: tools/checks/root-rules.sh root/allow-screenshots
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.7.0'
+
+      # The fixed key lets each build install over the last one.
+      - name: Debug signing key
+        working-directory: .
+        run: mkdir -p ~/.android && cp .github/signing/debug.keystore ~/.android/debug.keystore
+
+      - name: Build
+        run: gradle --no-daemon assembleRelease
+
+      - name: No permissions
+        run: |
+          apk=$(ls build/outputs/apk/release/*.apk | head -1)
+          aapt2=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)aapt2
+          perms=$("$aapt2" dump permissions "$apk" | grep '^uses-permission' | grep -v DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION || true)
+          if [ -n "$perms" ]; then echo "::error::the module must hold no permissions: $perms"; exit 1; fi
+          echo "APK: $(du -h "$apk" | cut -f1)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish a release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n "s/^ *versionName '\(.*\)'/\1/p" build.gradle)
+          cp "$(ls build/outputs/apk/release/*.apk | head -1)" allow-screenshots.apk
+          git log -1 --format=%B "$GITHUB_SHA" | grep -viE '^(co-authored-by|claude-session):' > notes.md
+          gh release create "allow-screenshots-$version-$GITHUB_RUN_NUMBER" allow-screenshots.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Allow Screenshots $version (build $GITHUB_RUN_NUMBER)" --notes-file notes.md

@@ -1,0 +1,5 @@
+<paths>
+  <files-path name="claude" path="ubuntu/"/>
+  <cache-path name="given" path="given/"/>
+  <external-path name="phone" path="."/>
+</paths>

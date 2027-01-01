@@ -25,12 +25,10 @@ import java.security.GeneralSecurityException;
 import java.util.Arrays;
 import java.util.List;
 
-/** Full-screen passcode window shown over one Titanium screen. */
 final class LockScreen extends Dialog {
     private enum Step { UNLOCK, CHECK_OLD, NEW, CONFIRM }
 
     private static final int BACKGROUND = 0xFF15181E;
-    /** Marks lock windows, so one never tries to climb above another. */
     private static final String TAG = "titanium-lock";
 
     private final Activity activity;
@@ -40,7 +38,6 @@ final class LockScreen extends Dialog {
     private char[] chosen;
     private boolean busy;
     private boolean oldChecked;
-    /** Goes up on every reset, so results of work started before it are ignored. */
     private int generation;
     private TextView title;
     private TextView message;
@@ -83,7 +80,6 @@ final class LockScreen extends Dialog {
         go(controller.store.isSet() ? Step.UNLOCK : Step.NEW, null);
     }
 
-    /** Back leaves Titanium; it never reveals the page. */
     private void leave() {
         activity.moveTaskToBack(true);
     }
@@ -228,7 +224,7 @@ final class LockScreen extends Dialog {
         if (entered.length == 0) return;
         boolean choosing = step == Step.NEW || step == Step.CONFIRM;
         if (choosing && !oldChecked && controller.store.isSet()) {
-            reset(); // A passcode was set from another window in the meantime.
+            reset();
             return;
         }
         switch (step) {
@@ -315,7 +311,6 @@ final class LockScreen extends Dialog {
         change.setEnabled(!value);
     }
 
-    /** Counts down while attempts are blocked. */
     private void refreshWait() {
         View decor = getWindow().getDecorView();
         decor.removeCallbacks(tick);
