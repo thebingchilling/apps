@@ -1,0 +1,64 @@
+name: Build titanium-lock
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'titanium-lock/**'
+      - '!titanium-lock/**.md'
+      - '.github/workflows/titanium-lock.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Titanium version, such as 159.0.8154.112 (blank for the latest)
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: titanium-lock
+  cancel-in-progress: true
+
+env:
+  UPSTREAM: jqssun/android-titanium-browser
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Test the passcode code
+        run: titanium-lock/test/run.sh
+
+      - name: Download and verify the official Titanium
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          [ -n "$VERSION" ] || VERSION=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
+          VERSION=${VERSION#v}
+          [[ $VERSION =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::bad version: $VERSION"; exit 1; }
+          gh release download "v$VERSION" -R "$UPSTREAM" -p '*-arm64-v8a.apk' -O titanium.apk
+          gh attestation verify titanium.apk -R "$UPSTREAM"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Add the lock
+        run: titanium-lock/build.sh titanium.apk titanium-lock.apk
+
+      - name: Publish a release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "titanium-lock-$VERSION-$GITHUB_RUN_NUMBER" titanium-lock.apk \
+            --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Titanium Lock $VERSION (build $GITHUB_RUN_NUMBER)" \
+            --notes "Unofficial copy of [Titanium $VERSION](https://github.com/$UPSTREAM/releases/tag/v$VERSION) with a passcode lock."
