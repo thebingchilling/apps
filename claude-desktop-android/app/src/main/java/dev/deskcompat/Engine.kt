@@ -69,6 +69,7 @@ class Engine private constructor(private val app: Context) {
             again = false; quitting = false; say("Starting Claude"); linux.socket.delete(); val dm = app.resources.displayMetrics; val night = app.resources.configuration.uiMode and 48 == 32
             var directly = linux.direct.possible && linux.direct.trial.begin(); linux.versions.choose()?.let { line("STEP Version $it did not start; going back") }; linux.tidy(::line)
             val env = mapOf("CDA_SOCKET" to "/run/cda.sock", "CDA_KEY_STDIN" to "1", "CDA_UA" to ua, "CDA_SYNC_URL" to "1", "CDA_DARK" to if (night) "1" else "0", "CDA_LOCALE" to java.util.Locale.getDefault().toLanguageTag(), "CDA_SCALE" to "${dm.density}", "CDA_WIDTH" to "${(dm.widthPixels / dm.density).toInt()}", "CDA_HEIGHT" to "${(dm.heightPixels / dm.density).toInt()}")
+            line("direct mode ${if (directly) "on" else "off"}")
             val p = try { linux.claude(env, open, directly) } catch (e: Exception) { if (!directly) throw e; line("direct mode: $e"); directly = false; linux.direct.trial.on = false; linux.claude(env, open, false) }
             proc = p; open = null; val at = SystemClock.elapsedRealtime()
             val l = HostLink(linux.socket, { m -> if (m.optString("t") == "relaunch") again = true; onHost(m) }, { })

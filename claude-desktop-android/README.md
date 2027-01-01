@@ -20,7 +20,7 @@ and nothing outside the app is needed. Two kinds of program still go through pro
 Claude Code makes its system calls itself instead of asking glibc, so `direct.c` has the kernel hand it those that carry a path. What Claude Code
 starts must not inherit that, so `native/run.c` starts it from outside. A Claude Code version runs this way only after `runtime/trial.js` has tried it on
 this phone: about 20 seconds after its first use, in the background, offline and with empty settings, it writes, reads and runs a command.
-Until it passes it runs in proot, as it does after two failed tries or a crash. An update of this app tries again. The log's `[trial]` lines tell.
+Until it passes it runs in proot, as it does after two failed tries or a crash. An update of this app tries again. The log says whether direct mode is on, and its `[trial]` lines how Claude Code starts.
 
 If Claude ends before it has worked, or does not get going three times in a row, direct mode turns itself off and Claude starts the usual way.
 Hard links are answered with "other file system", so programs copy instead. A program with a fixed library path (absolute RPATH) may not find its libraries.

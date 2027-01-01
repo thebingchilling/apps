@@ -44,14 +44,17 @@ async function check(file) {
   const m = mark(file); if (running || fs.existsSync(m) || size(`${m}.no`) >= 2) return; running = true;
   try { if (await passes(file)) { fs.writeFileSync(m, ''); log('Claude Code runs without proot from now on'); } else fs.appendFileSync(`${m}.no`, 'x'); } catch (e) { log(e.message); } finally { running = false; }
 }
+// Claude Desktop often starts it through a helper of its own: "disclaimer --pgroup -- /path/claude ...".
+const target = (file, args) => { const f = path.basename(String(file)) === 'disclaimer' && Array.isArray(args) ? args[args.indexOf('--') + 1] : file; return typeof f === 'string' && path.isAbsolute(f) && path.basename(f) === 'claude' ? f : null; };
+const crashed = (code, sig) => CRASH.has(sig) || [...CRASH].some((s) => code === 128 + os.constants.signals[s]);
 /** Notices which Claude Code is used, tries it once things are quiet, and takes its mark away if it crashes. */
 function watch(wait = 20000) {
   if (!fs.existsSync(MARKS)) return;
   cp.spawn = function (file, ...rest) {
     const p = spawn.call(this, file, ...rest);
-    if (typeof file === 'string' && path.basename(file) === 'claude' && path.isAbsolute(file)) try {
-      const m = mark(file); if (!fs.existsSync(m)) setTimeout(() => check(file), wait).unref();
-      p.on('exit', (_c, s) => { if (CRASH.has(s) && fs.existsSync(m)) { log('crashed with', s); fs.writeFileSync(`${m}.no`, 'xx'); fs.rmSync(m, { force: true }); } });
+    const claude = target(file, rest[0]); if (claude) try {
+      const m = mark(claude), ok = fs.existsSync(m), no = size(`${m}.no`) >= 2; log('Claude Code starts', ok ? 'without proot' : no ? 'in proot: it did not pass here' : 'in proot, to be tried soon'); if (!ok && !no) setTimeout(() => check(claude), wait).unref();
+      p.on('exit', (c, s) => { if (crashed(c, s) && fs.existsSync(m)) { log('crashed with', s || c); fs.writeFileSync(`${m}.no`, 'xx'); fs.rmSync(m, { force: true }); } });
     } catch {}
     return p;
   };
