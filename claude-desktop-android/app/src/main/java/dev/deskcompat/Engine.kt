@@ -35,7 +35,7 @@ class Engine private constructor(private val app: Context) {
     private fun at(what: String) = line("$what after ${(SystemClock.elapsedRealtime() - began) / 1000.0}s"); fun revealed() = at("start screen gone"); fun usable() = at("ready to type"); fun timed(s: String) = line("page: $s"); private var asked = false; private var fresh = true
     init { app.getSystemService(android.app.job.JobScheduler::class.java).cancel(1) /* earlier versions left a job there that updated by itself */; val nm = app.getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel("run"); nm.createNotificationChannel(NotificationChannel("work", "Claude running in the background", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }); nm.createNotificationChannel(NotificationChannel("app", "Messages from Claude", NotificationManager.IMPORTANCE_DEFAULT))
-        host.onShown = { at("page shown"); isReady = true; ui?.ready() }
+        host.note = ::line; host.onShown = { at("page shown"); isReady = true; ui?.ready() }
         // The app now lives for days, across Wi-Fi and mobile data, so name servers must follow the network.
         runCatching { app.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
             override fun onLinkPropertiesChanged(n: Network, l: LinkProperties) { runCatching { linux.dns(l) } }

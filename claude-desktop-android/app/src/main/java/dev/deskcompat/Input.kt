@@ -12,8 +12,8 @@ import org.json.JSONObject
 
 /** Tells Claude about touches, clicks and keys on one page. Claude acts on some things, such as links, only right after one.
  *  They are read from Android rather than from the page, because a page could make them up. */
-class Input(private val id: Int, private val send: (JSONObject) -> Unit) {
-    private var downX = 0f; private var downY = 0f; private var downAt = 0L; private var moved = false; private var button: String? = null
+class Input(private val of: () -> Int, private val send: (JSONObject) -> Unit) {
+    private val id get() = of(); private var downX = 0f; private var downY = 0f; private var downAt = 0L; private var moved = false; private var button: String? = null
     private var replaying = false; private var seq = 0; private val held = HashMap<String, Pair<View, KeyEvent>>(); private val ui = Handler(Looper.getMainLooper())
 
     fun touch(v: View, e: MotionEvent) {

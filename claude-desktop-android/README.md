@@ -35,6 +35,9 @@ still signed in, on the page that was open. A notification shows only while Clau
 or Remote Control is on, because Android requires one for that. Each full start shows the start screen
 until the page starts to appear.
 
+claude.ai starts loading together with Claude instead of after it, in the state of the last start. The page's messages wait until Claude asks for
+that same page. If anything differs, as after an update, it is thrown away and loaded the usual way. The log says which happened.
+
 Off screen, Claude is told the computer is idle and its window is not in use, so it slows its own timers and pauses its polling.
 
 ## Storage and memory
