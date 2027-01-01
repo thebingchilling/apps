@@ -10,6 +10,8 @@ public final class PasscodeTest {
         for (String bad : new String[] {"", "x", "1:2", "1::", "0:AAAA:AAAA", ":::", "a:b:c"}) {
             check(!Passcode.matches("correct horse".toCharArray(), bad), "damaged: " + bad);
         }
+        check(Passcode.isDigits("012389".toCharArray()), "digits");
+        check(!Passcode.isDigits("12345a".toCharArray()), "not digits");
         check(Passcode.delayAfter(0) == 0 && Passcode.delayAfter(4) == 0, "free attempts");
         check(Passcode.delayAfter(5) == 30_000, "first delay");
         check(Passcode.delayAfter(6) == 60_000, "doubles");

@@ -2,18 +2,27 @@ package io.github.titaniumlock;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.ColorStateList;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.Window;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
 import android.view.inspector.WindowInspector;
 import android.widget.Button;
 import android.widget.EditText;
@@ -28,7 +37,7 @@ import java.util.List;
 final class LockScreen extends Dialog {
     private enum Step { UNLOCK, CHECK_OLD, NEW, CONFIRM }
 
-    private static final int BACKGROUND = 0xFF15181E;
+    private static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private static final String TAG = "titanium-lock";
 
     private final Activity activity;
@@ -42,8 +51,11 @@ final class LockScreen extends Dialog {
     private TextView title;
     private TextView message;
     private EditText input;
-    private Button ok;
+    private TextView ok;
     private Button change;
+    private Button letters;
+    private View pad;
+    private boolean lettersAllowed;
 
     LockScreen(Activity activity, LockController controller) {
         super(activity, android.R.style.Theme_Material_NoActionBar);
@@ -56,13 +68,11 @@ final class LockScreen extends Dialog {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         Window window = getWindow();
-        window.setBackgroundDrawable(new ColorDrawable(BACKGROUND));
         window.setWindowAnimations(0);
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-                        | WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         window.getDecorView().setTag(TAG);
-        setContentView(buildView());
+        build();
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         if (Build.VERSION.SDK_INT >= 33) {
             getOnBackInvokedDispatcher()
@@ -76,6 +86,7 @@ final class LockScreen extends Dialog {
     void reset() {
         generation++;
         oldChecked = false;
+        lettersAllowed = false;
         chosen = null;
         go(controller.store.isSet() ? Step.UNLOCK : Step.NEW, null);
     }
@@ -117,29 +128,87 @@ final class LockScreen extends Dialog {
         return false;
     }
 
-    private View buildView() {
-        int pad = dp(24);
-        LinearLayout column = new LinearLayout(getContext());
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setGravity(Gravity.CENTER);
-        column.setPadding(pad, pad, pad, pad);
+    private void build() {
+        Palette palette = new Palette(getContext());
+        Window window = getWindow();
+        window.setBackgroundDrawable(new ColorDrawable(palette.surface));
+        window.setStatusBarColor(palette.surface);
+        window.setNavigationBarColor(palette.surface);
+        ScrollView scroll =
+                new ScrollView(getContext()) {
+                    @Override
+                    protected void onConfigurationChanged(Configuration config) {
+                        post(LockScreen.this::rebuild);
+                    }
+                };
+        scroll.setFillViewport(true);
+        scroll.setFitsSystemWindows(true);
+        scroll.addView(buildContent(palette));
+        setContentView(scroll);
+        if (Build.VERSION.SDK_INT >= 30) {
+            int bars =
+                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            window.getInsetsController().setSystemBarsAppearance(palette.dark ? 0 : bars, bars);
+        }
+    }
 
-        title = new TextView(getContext());
-        title.setTextSize(24);
-        title.setTextColor(Color.WHITE);
-        title.setGravity(Gravity.CENTER);
-        column.addView(title, row(0));
+    /** Picks up a new theme or rotation without losing what has been typed. */
+    private void rebuild() {
+        if (!isShowing()) return;
+        String typed = input.getText().toString();
+        boolean wasBusy = busy;
+        boolean letters = lettersAllowed;
+        CharSequence note = message.getText();
+        build();
+        go(step, note.toString());
+        allowLetters(letters);
+        input.setText(typed);
+        input.setSelection(typed.length());
+        if (wasBusy) setBusy(true);
+    }
 
-        message = new TextView(getContext());
-        message.setTextSize(15);
-        message.setTextColor(0xFFC3C8D2);
-        message.setGravity(Gravity.CENTER);
+    private View buildContent(Palette palette) {
+        DisplayMetrics metrics = getContext().getResources().getDisplayMetrics();
+        boolean sideBySide = metrics.widthPixels > metrics.heightPixels && metrics.heightPixels < dp(600);
+        LinearLayout content = new LinearLayout(getContext());
+        content.setOrientation(sideBySide ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        content.setGravity(Gravity.CENTER);
+        content.setPadding(dp(24), dp(24), dp(24), dp(24));
+
+        LinearLayout header = new LinearLayout(getContext());
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setGravity(Gravity.CENTER);
+        title = text(28, palette.onSurface);
+        header.addView(title);
+        message = text(14, palette.onSurfaceVariant);
+        message.setMinLines(3);
+        message.setPadding(0, dp(12), 0, 0);
         message.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
-        column.addView(message, row(12));
+        header.addView(message);
+        header.addView(buildInput(palette));
+        letters = textButton("My passcode has letters", palette);
+        letters.setOnClickListener(view -> allowLetters(true));
+        header.addView(letters);
+        change = textButton("Change passcode", palette);
+        change.setOnClickListener(view -> go(Step.CHECK_OLD, null));
+        header.addView(change);
+        content.addView(header, new LinearLayout.LayoutParams(dp(300), WRAP));
 
+        pad = buildPad(palette);
+        LinearLayout.LayoutParams padPlace = new LinearLayout.LayoutParams(WRAP, WRAP);
+        if (sideBySide) padPlace.leftMargin = dp(32);
+        else padPlace.topMargin = dp(16);
+        content.addView(pad, padPlace);
+        return content;
+    }
+
+    private EditText buildInput(Palette palette) {
         input = new EditText(getContext());
-        input.setInputType(
-                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setBackground(null);
+        input.setTextColor(palette.onSurface);
+        input.setTextSize(28);
+        input.setCursorVisible(false);
         input.setImeOptions(
                 EditorInfo.IME_ACTION_DONE
                         | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -147,40 +216,124 @@ final class LockScreen extends Dialog {
         input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
         input.setSaveEnabled(false);
         input.setGravity(Gravity.CENTER);
+        input.setMinWidth(dp(300));
         input.setContentDescription("Passcode");
         input.setOnEditorActionListener(
                 (view, action, event) -> {
                     if (event == null || event.getAction() == KeyEvent.ACTION_DOWN) submit();
                     return true;
                 });
-        column.addView(input, row(24));
-
-        ok = new Button(getContext());
-        ok.setOnClickListener(view -> submit());
-        column.addView(ok, row(16));
-
-        change = new Button(getContext(), null, android.R.attr.borderlessButtonStyle);
-        change.setText("Change passcode");
-        change.setOnClickListener(view -> go(Step.CHECK_OLD, null));
-        column.addView(change, row(8));
-
-        ScrollView scroll = new ScrollView(getContext());
-        scroll.setFillViewport(true);
-        scroll.setFitsSystemWindows(true);
-        scroll.addView(column);
-        return scroll;
+        return input;
     }
 
-    private LinearLayout.LayoutParams row(int topDp) {
-        int width = Math.min(dp(360), getContext().getResources().getDisplayMetrics().widthPixels);
-        LinearLayout.LayoutParams params =
-                new LinearLayout.LayoutParams(width - dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
-        params.topMargin = dp(topDp);
-        return params;
+    private LinearLayout buildPad(Palette palette) {
+        LinearLayout rows = new LinearLayout(getContext());
+        rows.setOrientation(LinearLayout.VERTICAL);
+        for (String keys : new String[] {"123", "456", "789"}) {
+            LinearLayout row = new LinearLayout(getContext());
+            for (char digit : keys.toCharArray()) row.addView(digitKey(digit, palette));
+            rows.addView(row);
+        }
+        LinearLayout last = new LinearLayout(getContext());
+        TextView delete = key("\u232B", palette.tonal, palette.onTonal, this::deleteDigit);
+        delete.setContentDescription("Delete");
+        delete.setOnLongClickListener(
+                view -> {
+                    if (!busy) input.setText("");
+                    return true;
+                });
+        last.addView(delete);
+        last.addView(digitKey('0', palette));
+        ok = key("OK", palette.primary, palette.onPrimary, this::submit);
+        ok.setTextSize(20);
+        last.addView(ok);
+        rows.addView(last);
+        return rows;
+    }
+
+    private TextView digitKey(char digit, Palette palette) {
+        return key(
+                String.valueOf(digit),
+                palette.key,
+                palette.onSurface,
+                () -> {
+                    if (!busy) input.append(String.valueOf(digit));
+                });
+    }
+
+    private void deleteDigit() {
+        int length = input.length();
+        if (!busy && length > 0) input.getText().delete(length - 1, length);
+    }
+
+    private TextView key(String label, int fill, int ink, Runnable action) {
+        TextView key = new Button(getContext());
+        key.setText(label);
+        key.setTextSize(28);
+        key.setTextColor(ink);
+        key.setPadding(0, 0, 0, 0);
+        key.setStateListAnimator(null);
+        GradientDrawable circle = new GradientDrawable();
+        circle.setShape(GradientDrawable.OVAL);
+        circle.setColor(fill);
+        key.setBackground(ripple(circle, null, ink));
+        key.setOnClickListener(
+                view -> {
+                    view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    action.run();
+                });
+        LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(dp(76), dp(76));
+        place.setMargins(dp(8), dp(6), dp(8), dp(6));
+        key.setLayoutParams(place);
+        return key;
+    }
+
+    private Button textButton(String label, Palette palette) {
+        Button button = new Button(getContext());
+        button.setText(label);
+        button.setAllCaps(false);
+        button.setTextSize(14);
+        button.setTextColor(palette.primary);
+        button.setStateListAnimator(null);
+        GradientDrawable pill = new GradientDrawable();
+        pill.setCornerRadius(dp(24));
+        pill.setColor(Color.WHITE);
+        button.setBackground(ripple(null, pill, palette.primary));
+        button.setLayoutParams(new LinearLayout.LayoutParams(WRAP, dp(48)));
+        button.setPadding(dp(16), 0, dp(16), 0);
+        return button;
+    }
+
+    private static RippleDrawable ripple(Drawable content, Drawable mask, int ink) {
+        return new RippleDrawable(ColorStateList.valueOf(ink & 0x00FFFFFF | 0x1F000000), content, mask);
+    }
+
+    private TextView text(int size, int color) {
+        TextView view = new TextView(getContext());
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER);
+        return view;
     }
 
     private int dp(int value) {
         return Math.round(value * getContext().getResources().getDisplayMetrics().density);
+    }
+
+    private void allowLetters(boolean allow) {
+        lettersAllowed = allow;
+        input.setInputType(
+                allow
+                        ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
+                        : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
+        input.setShowSoftInputOnFocus(allow);
+        boolean checking = step == Step.UNLOCK || step == Step.CHECK_OLD;
+        letters.setVisibility(
+                checking && !allow && !controller.store.isDigits() ? View.VISIBLE : View.GONE);
+        InputMethodManager keyboard = getContext().getSystemService(InputMethodManager.class);
+        input.requestFocus();
+        if (allow) keyboard.showSoftInput(input, 0);
+        else keyboard.hideSoftInputFromWindow(input.getWindowToken(), 0);
     }
 
     private void go(Step next, String note) {
@@ -189,32 +342,31 @@ final class LockScreen extends Dialog {
         change.setVisibility(next == Step.UNLOCK ? View.VISIBLE : View.GONE);
         switch (next) {
             case UNLOCK:
-                show("Titanium is locked", "Enter your passcode.", "Unlock");
+                show("Titanium is locked", "Enter your passcode.");
                 break;
             case CHECK_OLD:
-                show("Change passcode", "Enter your current passcode.", "Next");
+                show("Change passcode", "Enter your current passcode.");
                 break;
             case NEW:
                 show(
                         "Set a passcode",
-                        "Use at least " + Passcode.MIN_LENGTH + " letters or numbers. If you "
-                                + "forget it, the only way in is to clear Titanium's data.",
-                        "Next");
+                        "Use at least " + Passcode.MIN_LENGTH + " digits. If you forget it, "
+                                + "the only way in is to clear Titanium Lock's data.");
                 break;
             case CONFIRM:
-                show("Confirm passcode", "Enter it again.", "Save");
+                show("Confirm passcode", "Enter it again.");
                 break;
         }
         if (note != null) message.setText(note);
+        boolean checking = next == Step.UNLOCK || next == Step.CHECK_OLD;
+        allowLetters(lettersAllowed && checking);
         setBusy(false);
-        input.requestFocus();
         refreshWait();
     }
 
-    private void show(String heading, String text, String button) {
+    private void show(String heading, String text) {
         title.setText(heading);
         message.setText(text);
-        ok.setText(button);
     }
 
     private void submit() {
@@ -234,7 +386,7 @@ final class LockScreen extends Dialog {
                 break;
             case NEW:
                 if (entered.length < Passcode.MIN_LENGTH) {
-                    message.setText("Use at least " + Passcode.MIN_LENGTH + " characters.");
+                    message.setText("Use at least " + Passcode.MIN_LENGTH + " digits.");
                 } else {
                     chosen = entered;
                     go(Step.CONFIRM, null);
@@ -307,7 +459,7 @@ final class LockScreen extends Dialog {
     private void setBusy(boolean value) {
         busy = value;
         ok.setEnabled(!value);
-        input.setEnabled(!value);
+        pad.setAlpha(value ? 0.5f : 1f);
         change.setEnabled(!value);
     }
 

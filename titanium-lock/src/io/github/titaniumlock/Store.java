@@ -8,6 +8,7 @@ import java.security.GeneralSecurityException;
 
 final class Store {
     private static final String HASH = "hash";
+    private static final String DIGITS = "digits";
     private static final String FAILURES = "failures";
     private static final String WAIT_UNTIL = "wait_until";
     private static final String BOOT = "boot";
@@ -26,7 +27,13 @@ final class Store {
     }
 
     boolean save(char[] passcode) throws GeneralSecurityException {
-        return prefs.edit().clear().putString(HASH, Passcode.hash(passcode)).commit();
+        return prefs.edit().clear().putString(HASH, Passcode.hash(passcode))
+                .putBoolean(DIGITS, Passcode.isDigits(passcode)).commit();
+    }
+
+    /** False for a passcode from before the number pad, which may need letters to type. */
+    boolean isDigits() {
+        return prefs.getBoolean(DIGITS, false);
     }
 
     synchronized boolean check(char[] passcode) {
@@ -42,7 +49,12 @@ final class Store {
                                 SystemClock.elapsedRealtime() + Passcode.delayAfter(failures))
                         .commit();
         if (!counted || !Passcode.matches(passcode, prefs.getString(HASH, ""))) return false;
-        prefs.edit().remove(FAILURES).remove(BOOT).remove(WAIT_UNTIL).commit();
+        prefs.edit()
+                .remove(FAILURES)
+                .remove(BOOT)
+                .remove(WAIT_UNTIL)
+                .putBoolean(DIGITS, Passcode.isDigits(passcode))
+                .commit();
         return true;
     }
 

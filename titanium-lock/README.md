@@ -21,7 +21,8 @@ this copy starts out empty.
 
 ## What it does
 
-- Asks for a passcode of at least 6 characters on first start.
+- Asks for a passcode of at least 6 digits on first start, on its own number pad.
+- Follows the device's Material 3 colours and light or dark theme.
 - Locks on every fresh start, when the screen turns off, and after a minute in
   the background.
 - After 5 wrong attempts in a row, makes you wait: 30 seconds, then doubling up
