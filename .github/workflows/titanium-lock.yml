@@ -46,7 +46,11 @@ jobs:
           [ -n "$VERSION" ] || VERSION=$(gh api "repos/$UPSTREAM/releases/latest" --jq .tag_name)
           VERSION=${VERSION#v}
           [[ $VERSION =~ ^[0-9]+(\.[0-9]+){3}$ ]] || { echo "::error::bad version: $VERSION"; exit 1; }
-          gh release download "v$VERSION" -R "$UPSTREAM" -p '*-arm64-v8a.apk' -O titanium.apk
+          # Names hold the build time, and a rebuilt version keeps its older APKs too.
+          apk=$(gh release view "v$VERSION" -R "$UPSTREAM" --json assets --jq '.assets[].name' |
+            grep -E "^$VERSION-[0-9]+-arm64-v8a\.apk$" | sort -V | tail -1)
+          echo "Using $apk"
+          gh release download "v$VERSION" -R "$UPSTREAM" -p "$apk" -O titanium.apk
           gh attestation verify titanium.apk -R "$UPSTREAM"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
 
