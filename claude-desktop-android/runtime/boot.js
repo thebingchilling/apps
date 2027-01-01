@@ -20,6 +20,7 @@ def(process, 'getHeapStatistics', () => require('v8').getHeapStatistics());
 const os = require('node:os'), cpus = os.cpus, nets = os.networkInterfaces;
 os.cpus = () => { let c = []; try { c = cpus(); } catch {} return c.length ? c : Array.from({ length: os.availableParallelism?.() || 4 }, () => ({ model: 'ARM', speed: 0, times: { user: 0, nice: 0, sys: 0, idle: 0, irq: 0 } })); };
 os.networkInterfaces = () => { try { return nets(); } catch { return {}; } };
+require('./trial.js').watch();
 Module.syncBuiltinESMExports();
 process.on('uncaughtException', (e) => console.error('[uncaught]', e)); process.on('unhandledRejection', (e) => console.error('[unhandled]', e));
 process.argv = [path.join(path.dirname(resources), 'claude-desktop'), ...process.argv.slice(3)];

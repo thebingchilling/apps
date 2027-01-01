@@ -6,21 +6,25 @@ None of Anthropic's code is in this repository or the APK: the phone downloads i
 ## How it works
 | Folder | What it is |
 |---|---|
-| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `frame.js` in pages embedded in it, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts, `prime.js` prepares it for a new version before its first start |
+| `runtime/` | Stand-in for Electron on plain Node. `boot.js` starts Claude's main process, `electron.js` is the API, `page.js` runs in each page, `frame.js` in pages embedded in it, `bare.js` hides scrollbars, `touch.js` covers the phone's keyboard, back gesture and terminal swipes, `cache.js` keeps compiled code for faster starts, `prime.js` prepares it for a new version before its first start, `trial.js` tries each Claude Code without proot before it is used that way |
 | `app/` | Android app. `WindowHost.kt` draws each Electron window as a WebView, `Engine.kt` runs it and keeps its windows when the screen closes, `Linux.kt` enters the Ubuntu environment through proot and starts Claude there with nothing in between, `Versions.kt` picks the version to start and goes back from one that fails, `Input.kt` reports taps and keys to Claude, `Handover.kt` exchanges files and the clipboard with other apps, `Updates.kt` fetches new versions of Claude and of this app |
-| `native/` | Direct mode: `direct.c` is loaded into each program and translates its paths, `run.c` hands commands from Claude Code to the outside of proot |
+| `native/` | Direct mode: `direct.c` is loaded into each program and translates its paths, `run.c` starts Claude Code's commands outside of it |
 | `device/` | Scripts that run on the phone: `setup.sh` installs and updates |
 | `test/` | Tests that run on a computer, with Chromium drawing the windows |
 
 ## Direct mode
 Off until turned on at the start screen. proot stops every program at each file it touches; direct mode does without it. Claude runs on a
 glibc made for Android (`Direct.kt` lays it out) and `native/direct.c` turns `/usr/...` into the app's own folder inside each program. No root,
-and nothing outside the app is needed. Three kinds of program still go through proot, one at a time: static ones and Go, `apt` and `dpkg`, and
-Claude Code itself. What Claude Code runs (`bash`, `git`, `rg`) is handed back out by `native/run.c`, so commands are direct too.
+and nothing outside the app is needed. Two kinds of program still go through proot, one at a time: static ones and Go, and `apt` and `dpkg`.
+
+Claude Code makes its system calls itself instead of asking glibc, so `direct.c` has the kernel hand it those that carry a path. What Claude Code
+starts must not inherit that, so `native/run.c` starts it from outside. A Claude Code version runs this way only after `runtime/trial.js` has tried it on
+this phone: about 20 seconds after its first use, in the background, offline and with empty settings, it writes, reads and runs a command.
+Until it passes it runs in proot, as it does after two failed tries or a crash. An update of this app tries again. The log's `[trial]` lines tell.
 
 If Claude ends before it has worked, or does not get going three times in a row, direct mode turns itself off and Claude starts the usual way.
 Hard links are answered with "other file system", so programs copy instead. A program with a fixed library path (absolute RPATH) may not find its libraries.
-`test/direct.sh` and `test/handover.py` check it; `test/cage.c` imitates Android's limits for them on a computer.
+`test/direct.sh`, `test/claude.js` and `test/handover.py` check it; `test/cage.c` imitates Android's limits for them on a computer.
 
 ## Updates
 Nothing updates by itself. Check for updates on the start screen (up to 180 MB) asks Anthropic's signed apt repository for a newer Claude,

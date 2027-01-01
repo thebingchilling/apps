@@ -1,5 +1,6 @@
-// Claude Code itself needs proot, but the commands it runs do not. Built twice from this file:
+// Commands Claude Code runs are started outside of it, whether it is in proot or not. Built three times from this file:
 // - client, static: stands in for bash, git and rg inside proot. Hands its arguments, settings, folder and open files over.
+// - run, the same but not static: for any command, outside proot. Called as "cda-run socket folder program arguments".
 // - server (-DSERVER): started outside proot, runs the real program there and reports how it ended.
 #define _GNU_SOURCE
 #include <errno.h>
@@ -21,19 +22,20 @@
 #define FDS 32
 struct head { uint32_t size, argc, envc, nfd; int32_t fd[FDS]; };
 static int all(int fd, void *b, size_t n, int out) { char *p = b; while (n) { ssize_t r = out ? send(fd, p, n, MSG_NOSIGNAL) : read(fd, p, n); if (r < 0 && errno == EINTR) continue; if (r <= 0) return -1; p += r; n -= r; } return 0; }
-static int where(struct sockaddr_un *a) { memset(a, 0, sizeof *a); a->sun_family = AF_UNIX; strcpy(a->sun_path, SOCK); return socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0); }
+static int where(struct sockaddr_un *a, const char *p) { memset(a, 0, sizeof *a); a->sun_family = AF_UNIX; strncpy(a->sun_path, p, sizeof a->sun_path - 1); return socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0); }
 #ifndef SERVER
 extern char **environ; static volatile int sock = -1;
 static void pass(int s) { int e = errno; unsigned char c = s; send(sock, &c, 1, MSG_NOSIGNAL | MSG_DONTWAIT); errno = e; }
 static int kept(const char *e) { return strncmp(e, "PROOT_", 6) && strncmp(e, "LD_LIBRARY_PATH=", 16) && strncmp(e, "CLAUDE_CODE_SHELL=", 18) && strncmp(e, "USE_BUILTIN_RIPGREP=", 20); }
 int main(int argc, char **argv) {
   const char *name = strrchr(argv[0], '/'); name = name ? name + 1 : argv[0]; if (*name == '-') name++;
-  char real[256]; snprintf(real, sizeof real, "/usr/bin/%s", name);
+  const char *at = SOCK, *dir = 0; int out = argc > 4 && !strcmp(name, "cda-run");
+  char real[4096]; if (out) { at = argv[1]; dir = argv[2]; snprintf(real, sizeof real, "%s", argv[3]); argv += 4; argc -= 4; } else snprintf(real, sizeof real, "/usr/bin/%s", name);
   // The real programs come back for whatever they start themselves.
   char *path = getenv("PATH"), *in = path; while (in && (in = strstr(in, DIR_ ":"))) if (in == path || in[-1] == ':') memmove(in, in + sizeof DIR_, strlen(in + sizeof DIR_) + 1); else in++;
   char *shell = getenv("SHELL"); if (shell && !strncmp(shell, DIR_ "/", sizeof DIR_)) setenv("SHELL", "/bin/bash", 1);
-  struct sockaddr_un a; int s = where(&a); if (s < 0 || connect(s, (void *)&a, sizeof a)) goto here;
-  char cwd[4096]; if (!getcwd(cwd, sizeof cwd)) goto here;
+  struct sockaddr_un a; int s = where(&a, at); if (s < 0 || connect(s, (void *)&a, sizeof a)) goto here;
+  char cwd[4096]; if (dir) snprintf(cwd, sizeof cwd, "%s", dir); else if (!getcwd(cwd, sizeof cwd)) goto here;
   struct head h = { .argc = argc }; size_t n = strlen(real) + strlen(cwd) + 2; for (int i = 0; i < argc; i++) n += strlen(argv[i]) + 1; for (char **e = environ; *e; e++) if (kept(*e)) { n += strlen(*e) + 1; h.envc++; }
   h.size = n; char *b = malloc(n), *p = b; if (!b) goto here;
   p = stpcpy(p, real) + 1; p = stpcpy(p, cwd) + 1; for (int i = 0; i < argc; i++) p = stpcpy(p, argv[i]) + 1; for (char **e = environ; *e; e++) if (kept(*e)) p = stpcpy(p, *e) + 1;
@@ -71,7 +73,7 @@ static void one(int s) {
     unsigned char sig; ssize_t r = read(s, &sig, 1);
     if (r == 1) kill(-pid, sig); else if (!r || errno != EINTR) { open_ = 0; kill(-pid, SIGKILL); } } } // the stand-in was killed, so this goes too
 int main(void) {
-  prctl(PR_SET_PDEATHSIG, SIGKILL); struct sockaddr_un a; int s = where(&a); unlink(SOCK); umask(077); if (s < 0 || bind(s, (void *)&a, sizeof a) || listen(s, 64)) { perror(SOCK); return 1; }
+  prctl(PR_SET_PDEATHSIG, SIGKILL); struct sockaddr_un a; int s = where(&a, SOCK); unlink(SOCK); umask(077); if (s < 0 || bind(s, (void *)&a, sizeof a) || listen(s, 64)) { perror(SOCK); return 1; }
   umask(022); struct sigaction x = { .sa_handler = SIG_IGN, .sa_flags = SA_NOCLDWAIT }; sigaction(SIGCHLD, &x, 0); signal(SIGPIPE, SIG_IGN);
   for (;;) { int c = accept4(s, 0, 0, SOCK_CLOEXEC); if (c < 0) { if (errno == EINTR || errno == ECONNABORTED) continue; usleep(100000); continue; } if (!fork()) { close(s); one(c); _exit(0); } close(c); } }
 #endif

@@ -19,7 +19,7 @@ class Direct(private val c: Context, private val root: File) {
         put(File(g, "etc/ld.so.preload"), "$BASE/g/lib/libdirect.so\n"); put(File(g, "etc/cda.map"), shared.joinToString("") { "${it.first}\t${it.second}\n" })
         put(File(g, "etc/cda.proot"), proot.joinToString("") { "$it\u0000" } + "\u0000" + settings.map { "${it.key}=${it.value}\u0000" }.joinToString(""))
         val own = File(root, "opt/cda-direct"); val mark = File(own, ".app"); val now = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString()
-        if (runCatching { mark.readText() }.getOrNull() != now) { own.mkdirs(); for ((from, to) in listOf("client" to "bash", "server" to "server")) { val t = File(own, ".$to"); File(lib, "libcda-$from.so").copyTo(t, true); Os.chmod(t.path, 493); Os.rename(t.path, File(own, to).path) }
+        if (runCatching { mark.readText() }.getOrNull() != now) { own.mkdirs(); File(g, "ok").apply { mkdirs(); listFiles()?.forEach { it.delete() } }; for ((from, to) in listOf("client" to "bash", "server" to "server", "run" to "run")) { val t = File(own, ".$to"); File(lib, "libcda-$from.so").copyTo(t, true); Os.chmod(t.path, 493); Os.rename(t.path, File(own, to).path) }
             for (n in listOf("git", "rg")) link("bash", File(own, n)); mark.writeText(now) }
     }
     fun command(program: String, vararg args: String) = listOf("$BASE/g/lib/$loader", "--argv0", program, "--library-path", "$BASE/g/lib:$usr/local/lib:$libs:$usr/lib", "$BASE/ubuntu$program") + args

@@ -14,7 +14,7 @@ P
   done
   local w="-Wall -Wno-misleading-indentation -Wno-nonnull-compare -Wno-nonnull -Wno-unused-value -Wno-return-local-addr"
   "$4" -O2 $w -s -fPIC -shared -fvisibility=hidden -o "$o/libcda-direct.so" native/direct.c -ldl
-  "$4" -O2 $w -s -static -o "$o/libcda-client.so" native/run.c; "$4" -O2 $w -s -DSERVER -o "$o/libcda-server.so" native/run.c
+  "$4" -O2 $w -s -static -o "$o/libcda-client.so" native/run.c; "$4" -O2 $w -s -DSERVER -o "$o/libcda-server.so" native/run.c; "$4" -O2 $w -s -o "$o/libcda-run.so" native/run.c
   chmod 755 "$o"/libg-* "$o"/libcda-*; }
 one arm64-v8a pool/stable/g/glibc/glibc_2.44_aarch64.deb 5392d254e84c436e96783bcb6ffffe429d6b24c7ad00490f23f06f66c4769fb6 aarch64-linux-gnu-gcc ld-linux-aarch64.so.1
 one x86_64 pool/stable/g/glibc/glibc_2.44_x86_64.deb d5b59a9b4612ee7d3dcf905dcda752abcee1777d475b5cfbc40e04dbe461344e x86_64-linux-gnu-gcc ld-linux-x86-64.so.2
