@@ -51,15 +51,13 @@ class WindowHost(private val app: Context, private val link: () -> HostLink?, pr
     private fun await(js: String, then: (Boolean) -> Unit) { val end = android.os.SystemClock.uptimeMillis() + 3000
         fun look() { val w = claude(); if (w == null || w.offline || android.os.SystemClock.uptimeMillis() > end) return then(false); w.web.evaluateJavascript(js) { r -> if (r == "true") then(true) else ui.postDelayed(::look, 40) } }
         look() }
-    // ---- Claude's page starts loading before Claude asks for it, set up exactly as it was at the last start. What it says is held until
-    //      Claude asks for the same page, set up the same way. If anything differs, it is thrown away and the page loads as usual.
+    // ---- the early page: README, Closing and reopening
     private val kept = java.io.File(app.filesDir, "early.json"); @Volatile private var early: Wc? = null; private val held = ArrayList<JSONObject>(); private var adopted = 0; var note: (String) -> Unit = {}
     private fun openEarly(): Boolean { val s = runCatching { JSONObject(kept.readText()) }.getOrNull() ?: return false; val secret = java.util.UUID.randomUUID().toString() + java.util.UUID.randomUUID()
         val w = Wc(EARLY, JSONObject().put("ua", s.getString("ua")).put("transparent", s.getBoolean("transparent")).put("secret", secret).put("token", java.util.UUID.randomUUID().toString())); w.cfg.put("script", Early.fill(s.getString("script"), secret, w.cfg.getString("token")))
         synchronized(held) { held.clear(); adopted = 0 }; w.start = s.getString("url"); w.web = build(w); w.web.settings.userAgentString = s.getString("agent"); early = w
         stage.addView(w.web, 0, FrameLayout.LayoutParams(-1, -1)); w.web.loadUrl(if (Resume.isHome(w.start)) Resume.at(w.start, page()) else w.start); return true }
     private fun dropEarly(why: String) { val e = early ?: return; early = null; synchronized(held) { adopted = EARLY; held.clear() }; stage.removeView(e.web); e.web.destroy(); note("early page not used: $why") }
-    /** True if the page Claude asks for is the one already loading. */
     private fun adopt(w: Wc, url: String): Boolean { if (w.partition.isNotEmpty() || !ours(url)) return false; val agent = w.web.settings.userAgentString; val script = Early.plain(w.cfg.getString("script"), w.cfg.getString("secret")); val clear = w.cfg.optBoolean("transparent")
         if (script != null && Resume.isHome(url)) { val s = JSONObject().put("script", script).put("ua", w.cfg.optString("ua")).put("agent", agent).put("transparent", clear).put("url", url).toString(); kotlin.concurrent.thread(name = "early") { runCatching { val t = java.io.File(app.filesDir, "early.part"); t.writeText(s); t.renameTo(kept) } } }
         val e = early ?: return false
