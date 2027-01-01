@@ -21,6 +21,8 @@ this copy starts out empty.
 
 ## What it does
 
+Needs Android 13 or newer.
+
 - Asks for a passcode of at least 6 digits on first start, using the phone's number
   keyboard.
 - Follows the device's Material 3 colours and light or dark theme.

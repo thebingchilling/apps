@@ -9,7 +9,6 @@ import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.os.Build;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.Gravity;
@@ -52,8 +51,6 @@ final class LockScreen extends Dialog {
     private EditText input;
     private Button ok;
     private Button change;
-    private Button letters;
-    private boolean lettersAllowed;
 
     LockScreen(Activity activity, LockController controller) {
         super(activity, android.R.style.Theme_Material_NoActionBar);
@@ -73,11 +70,10 @@ final class LockScreen extends Dialog {
         window.getDecorView().setTag(TAG);
         build();
         window.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-        if (Build.VERSION.SDK_INT >= 33) {
-            getOnBackInvokedDispatcher()
-                    .registerOnBackInvokedCallback(
-                            OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::leave);
-        }
+        getOnBackInvokedDispatcher()
+                .registerOnBackInvokedCallback(
+                        OnBackInvokedDispatcher.PRIORITY_DEFAULT,
+                        () -> activity.moveTaskToBack(true));
         reset();
     }
 
@@ -85,22 +81,8 @@ final class LockScreen extends Dialog {
     void reset() {
         generation++;
         oldChecked = false;
-        lettersAllowed = false;
         chosen = null;
         go(controller.store.isSet() ? Step.UNLOCK : Step.NEW, null);
-    }
-
-    private void leave() {
-        activity.moveTaskToBack(true);
-    }
-
-    @Override
-    public boolean onKeyUp(int code, KeyEvent event) {
-        if (code == KeyEvent.KEYCODE_BACK) {
-            leave();
-            return true;
-        }
-        return super.onKeyUp(code, event);
     }
 
     /** If a page or extension opened a window on top of the lock, move the lock back above it. */
@@ -145,26 +127,18 @@ final class LockScreen extends Dialog {
         scroll.setFitsSystemWindows(true);
         scroll.addView(buildContent(palette));
         setContentView(scroll);
-        if (Build.VERSION.SDK_INT >= 30) {
-            int bars =
-                    WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                            | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            window.getInsetsController().setSystemBarsAppearance(palette.dark ? 0 : bars, bars);
-        }
+        int bars =
+                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+        window.getInsetsController().setSystemBarsAppearance(palette.dark ? 0 : bars, bars);
     }
 
-    /** Picks up a new theme or rotation without losing what has been typed. */
     private void rebuild() {
         if (!isShowing()) return;
-        String typed = input.getText().toString();
         boolean wasBusy = busy;
-        boolean letters = lettersAllowed;
-        CharSequence note = message.getText();
+        String note = message.getText().toString();
         build();
-        go(step, note.toString());
-        allowLetters(letters);
-        input.setText(typed);
-        input.setSelection(typed.length());
+        go(step, note);
         if (wasBusy) setBusy(true);
     }
 
@@ -182,9 +156,6 @@ final class LockScreen extends Dialog {
         ok = filledButton(palette);
         ok.setOnClickListener(view -> submit());
         header.addView(ok);
-        letters = textButton("My passcode has letters", palette);
-        letters.setOnClickListener(view -> allowLetters(true));
-        header.addView(letters);
         change = textButton("Change passcode", palette);
         change.setOnClickListener(view -> go(Step.CHECK_OLD, null));
         header.addView(change);
@@ -206,6 +177,8 @@ final class LockScreen extends Dialog {
         input.setTextColor(palette.onSurface);
         input.setTextSize(28);
         input.setCursorVisible(false);
+        input.setInputType(
+                InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
         input.setImeOptions(
                 EditorInfo.IME_ACTION_DONE
                         | EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
@@ -268,18 +241,6 @@ final class LockScreen extends Dialog {
         return Math.round(value * getContext().getResources().getDisplayMetrics().density);
     }
 
-    private void allowLetters(boolean allow) {
-        lettersAllowed = allow;
-        input.setInputType(
-                allow
-                        ? InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD
-                        : InputType.TYPE_CLASS_NUMBER | InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        boolean checking = step == Step.UNLOCK || step == Step.CHECK_OLD;
-        letters.setVisibility(
-                checking && !allow && !controller.store.isDigits() ? View.VISIBLE : View.GONE);
-        showKeyboard();
-    }
-
     private void showKeyboard() {
         input.requestFocus();
         getContext().getSystemService(InputMethodManager.class).showSoftInput(input, 0);
@@ -308,9 +269,8 @@ final class LockScreen extends Dialog {
                 break;
         }
         if (note != null) message.setText(note);
-        boolean checking = next == Step.UNLOCK || next == Step.CHECK_OLD;
-        allowLetters(lettersAllowed && checking);
         setBusy(false);
+        showKeyboard();
         refreshWait();
     }
 

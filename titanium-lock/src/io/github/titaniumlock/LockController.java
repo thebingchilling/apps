@@ -6,9 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.os.Build;
 import android.os.Bundle;
-import android.view.WindowManager;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -19,7 +17,6 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
     final Store store;
     private final Map<Activity, LockScreen> screens = new IdentityHashMap<>();
     private final Set<Activity> started = new HashSet<>();
-    private final Set<Activity> securedByUs = new HashSet<>();
     private boolean locked = true;
 
     static void install(Application app) {
@@ -68,7 +65,7 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
     public void onActivityCreated(Activity activity, Bundle state) {
         screens.put(activity, null);
         // Keeps pages out of the recent-apps preview without blocking normal screenshots.
-        if (Build.VERSION.SDK_INT >= 33) activity.setRecentsScreenshotEnabled(false);
+        activity.setRecentsScreenshotEnabled(false);
     }
 
     @Override
@@ -89,26 +86,13 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
         LockScreen screen = screens.remove(activity);
         if (screen != null) screen.dismiss();
         started.remove(activity);
-        securedByUs.remove(activity);
-    }
-
-    // Titanium sets this flag itself in incognito, so only undo it when it was added here.
-    @Override
-    public void onActivityPaused(Activity activity) {
-        if (Build.VERSION.SDK_INT >= 33) return;
-        int flags = activity.getWindow().getAttributes().flags;
-        if ((flags & WindowManager.LayoutParams.FLAG_SECURE) == 0) {
-            activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-            securedByUs.add(activity);
-        }
     }
 
     @Override
-    public void onActivityResumed(Activity activity) {
-        if (securedByUs.remove(activity)) {
-            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        }
-    }
+    public void onActivityPaused(Activity activity) {}
+
+    @Override
+    public void onActivityResumed(Activity activity) {}
 
     @Override
     public void onActivitySaveInstanceState(Activity activity, Bundle state) {}

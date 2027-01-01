@@ -19,7 +19,7 @@ echo "== Compiling the lock"
 mkdir "$work/classes" "$work/files"
 javac --release 11 -Xlint:-options,-deprecation -cp "$platform/android.jar" \
   -d "$work/classes" "$here"/src/io/github/titaniumlock/*.java
-"$tools/d8" --release --min-api 29 --lib "$platform/android.jar" --output "$work" \
+"$tools/d8" --release --min-api 33 --lib "$platform/android.jar" --output "$work" \
   $(find "$work/classes" -name "*.class")
 
 echo "== Adding it to Titanium"

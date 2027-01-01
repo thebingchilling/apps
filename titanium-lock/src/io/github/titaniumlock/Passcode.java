@@ -25,13 +25,6 @@ final class Passcode {
                 + ":" + b64.encodeToString(derive(passcode, salt, ITERATIONS));
     }
 
-    static boolean isDigits(char[] passcode) {
-        for (char c : passcode) {
-            if (c < '0' || c > '9') return false;
-        }
-        return true;
-    }
-
     /** Anything malformed counts as a wrong passcode, so damaged settings never unlock. */
     static boolean matches(char[] passcode, String stored) {
         try {
