@@ -1,7 +1,6 @@
 'use strict';
 // Child side of utilityProcess.fork: supplies process.parentPort, then runs the real entry.
 const { EventEmitter } = require('node:events'), Module = require('node:module'), fs = require('node:fs');
-require('./trial.js').watch(); Module.syncBuiltinESMExports();
 const entry = process.argv[2]; process.argv.splice(1, 2, entry);
 const pp = new EventEmitter(), ports = new Map(); let held = [];
 class Port extends EventEmitter { #q = []; #on = false; constructor(id) { super(); this.id = id; } start() { this.#on = true; for (const m of this.#q.splice(0)) this.emit('message', { data: m, ports: [] }); } __in(m) { this.#on ? this.emit('message', { data: m, ports: [] }) : this.#q.push(m); } postMessage(data) { process.send({ port: this.id, data }); } close() { if (ports.delete(this.id)) { process.send({ port: this.id, close: true }); this.emit('close'); } } }

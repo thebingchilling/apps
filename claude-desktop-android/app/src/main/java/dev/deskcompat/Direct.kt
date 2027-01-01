@@ -8,7 +8,7 @@ class Direct(private val c: Context, private val root: File) {
     private val g = File(c.filesDir, "g"); private val lib = c.applicationInfo.nativeLibraryDir; private val arm = android.os.Build.SUPPORTED_ABIS[0] == "arm64-v8a"
     private val loader = if (arm) "ld-linux-aarch64.so.1" else "ld-linux-x86-64.so.2"; private val usr = "$BASE/ubuntu/usr"; private val libs = "$usr/lib/${if (arm) "aarch64" else "x86_64"}-linux-gnu"
     val trial = Trial(File(c.filesDir, "direct"), File(root, "opt/claude/healthy"))
-    val possible get() = File(lib, "libcda-direct.so").exists() && runCatching { val a = Os.stat(BASE); val b = Os.stat(c.filesDir.path); a.st_ino == b.st_ino && a.st_dev == b.st_dev }.getOrDefault(false) // the paths are built into glibc, so only for the phone's main user. Newer Androids mount that folder in two places, so names differ
+    val possible = false // one way of running Claude, the proven one: see "Direct mode" in the README
 
     private fun link(to: String, at: File) { if (runCatching { Os.readlink(at.path) }.getOrNull() != to) { at.parentFile!!.mkdirs(); at.delete(); Os.symlink(to, at.path) } }
     private fun put(f: File, s: String) { if (runCatching { f.readText() }.getOrNull() != s) { f.parentFile!!.mkdirs(); f.writeText(s) } }
@@ -19,7 +19,7 @@ class Direct(private val c: Context, private val root: File) {
         put(File(g, "etc/ld.so.preload"), "$BASE/g/lib/libdirect.so\n"); put(File(g, "etc/cda.map"), shared.joinToString("") { "${it.first}\t${it.second}\n" })
         put(File(g, "etc/cda.proot"), proot.joinToString("") { "$it\u0000" } + "\u0000" + settings.map { "${it.key}=${it.value}\u0000" }.joinToString(""))
         val own = File(root, "opt/cda-direct"); val mark = File(own, ".app"); val now = c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime.toString()
-        if (runCatching { mark.readText() }.getOrNull() != now) { own.mkdirs(); File(g, "ok").apply { mkdirs(); listFiles()?.forEach { it.delete() } }; for ((from, to) in listOf("client" to "bash", "server" to "server", "run" to "run")) { val t = File(own, ".$to"); File(lib, "libcda-$from.so").copyTo(t, true); Os.chmod(t.path, 493); Os.rename(t.path, File(own, to).path) }
+        if (runCatching { mark.readText() }.getOrNull() != now) { own.mkdirs(); for ((from, to) in listOf("client" to "bash", "server" to "server")) { val t = File(own, ".$to"); File(lib, "libcda-$from.so").copyTo(t, true); Os.chmod(t.path, 493); Os.rename(t.path, File(own, to).path) }
             for (n in listOf("git", "rg")) link("bash", File(own, n)); mark.writeText(now) }
     }
     fun command(program: String, vararg args: String) = listOf("$BASE/g/lib/$loader", "--argv0", program, "--library-path", "$BASE/g/lib:$usr/local/lib:$libs:$usr/lib", "$BASE/ubuntu$program") + args

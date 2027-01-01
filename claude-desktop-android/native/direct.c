@@ -10,10 +10,6 @@
 #include <ftw.h>
 #include <glob.h>
 #include <limits.h>
-#include <linux/audit.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
-#include <link.h>
 #include <signal.h>
 #include <spawn.h>
 #include <stdarg.h>
@@ -50,7 +46,6 @@
 #define INTERP "/lib64/" LOADER
 #define MACHINE EM_X86_64
 #endif
-#define HELPER ROOT "/run/cda-run.sock"
 #define LIBS G "/lib:" ROOT "/usr/local/lib:" ROOT "/usr/lib/" TRIPLE ":" ROOT "/usr/lib"
 #define EXPORT __attribute__((visibility("default")))
 #define BUF (PATH_MAX + 128)
@@ -269,58 +264,23 @@ EXPORT int removexattr(const char *p, const char *n) { return VIA(AT_FDCWD, p, 1
 EXPORT int lremovexattr(const char *p, const char *n) { return VIA(AT_FDCWD, p, 0, SYS(lremovexattr, P, n)); }
 
 // Programs that pass the number themselves, Node among them.
-static long named(long n, long a, long b, long c, long d, long e, long f) {
+EXPORT long syscall(long n, ...) {
+  va_list v; va_start(v, n); long a = va_arg(v, long), b = va_arg(v, long), c = va_arg(v, long), d = va_arg(v, long), e = va_arg(v, long), f = va_arg(v, long); va_end(v);
   switch (n) {
     case SYS_openat: return at_open(a, (char *)b, c, d);
     case SYS_newfstatat: return at_stat(a, (char *)b, (struct stat *)c, d);
-    case SYS_fstat: return fstat(a, (struct stat *)b);
     case SYS_statx: return statx(a, (char *)b, c, d, (struct statx *)e);
     case SYS_faccessat: return faccessat(a, (char *)b, c, 0);
     case SYS_faccessat2: return faccessat(a, (char *)b, c, d);
     case SYS_readlinkat: return readlinkat(a, (char *)b, (char *)c, d);
     case SYS_mkdirat: return mkdirat(a, (char *)b, c);
-    case SYS_mknodat: return mknodat(a, (char *)b, c, d);
     case SYS_unlinkat: return unlinkat(a, (char *)b, c);
     case SYS_renameat2: return renameat2(a, (char *)b, c, (char *)d, e);
-    case SYS_renameat: return renameat(a, (char *)b, c, (char *)d);
-    case SYS_linkat: return linkat(a, (char *)b, c, (char *)d, e);
-    case SYS_symlinkat: return symlinkat((char *)a, b, (char *)c);
-    case SYS_fchmodat: return fchmodat(a, (char *)b, c, 0);
-    case SYS_fchownat: return fchownat(a, (char *)b, c, d, e);
-    case SYS_fchown: return fchown(a, b, c);
-    case SYS_utimensat: return utimensat(a, (char *)b, (struct timespec *)c, d);
-    case SYS_chdir: return chdir((char *)a);
-    case SYS_truncate: return truncate((char *)a, b);
-    case SYS_statfs: return statfs((char *)a, (struct statfs *)b);
-    case SYS_inotify_add_watch: return inotify_add_watch(a, (char *)b, c);
-    case SYS_getcwd: { char t[PATH_MAX]; if (!cwd(t)) return -1; size_t l = strlen(t) + 1; if (l > (size_t)b) { errno = ERANGE; return -1; } memcpy((char *)a, t, l); return l; }
-    case SYS_connect: return connect(a, (struct sockaddr *)b, c);
-    case SYS_bind: return bind(a, (struct sockaddr *)b, c);
+    case SYS_openat2: if (b && *(char *)b == '/') { errno = ENOSYS; return -1; } break;
     case SYS_execve: return execve((char *)a, (char **)b, (char **)c);
     case SYS_getuid: case SYS_geteuid: case SYS_getgid: case SYS_getegid: return 0;
-    case SYS_openat2: case SYS_fchmodat2: case SYS_close_range: case SYS_epoll_pwait2: errno = ENOSYS; return -1;
-#if defined(__x86_64__)
-    case SYS_open: return at_open(AT_FDCWD, (char *)a, b, c);
-    case SYS_creat: return creat((char *)a, b);
-    case SYS_stat: return stat((char *)a, (struct stat *)b);
-    case SYS_lstat: return lstat((char *)a, (struct stat *)b);
-    case SYS_access: return access((char *)a, b);
-    case SYS_readlink: return readlink((char *)a, (char *)b, c);
-    case SYS_mkdir: return mkdir((char *)a, b);
-    case SYS_rmdir: return rmdir((char *)a);
-    case SYS_unlink: return unlink((char *)a);
-    case SYS_rename: return rename((char *)a, (char *)b);
-    case SYS_link: return link((char *)a, (char *)b);
-    case SYS_symlink: return symlink((char *)a, (char *)b);
-    case SYS_chmod: return chmod((char *)a, b);
-    case SYS_chown: return chown((char *)a, b, c);
-    case SYS_lchown: return lchown((char *)a, b, c);
-#endif
   }
   return raw(n, a, b, c, d, e, f); }
-EXPORT long syscall(long n, ...) {
-  va_list v; va_start(v, n); long a = va_arg(v, long), b = va_arg(v, long), c = va_arg(v, long), d = va_arg(v, long), e = va_arg(v, long), f = va_arg(v, long); va_end(v);
-  return named(n, a, b, c, d, e, f); }
 
 // ---- library calls that open files without going through the calls above
 static int fmode(const char *m) { int f = strchr(m, '+') ? O_RDWR : *m == 'r' ? O_RDONLY : O_WRONLY; if (*m == 'w') f |= O_CREAT | O_TRUNC; if (*m == 'a') f |= O_CREAT | O_APPEND; for (m++; *m && *m != ','; m++) f |= *m == 'x' ? O_EXCL : *m == 'e' ? O_CLOEXEC : 0; return f; }
@@ -370,7 +330,6 @@ EXPORT int connect(int fd, const struct sockaddr *a, socklen_t n) { struct socka
 EXPORT int bind(int fd, const struct sockaddr *a, socklen_t n) { struct sockaddr_un u; a = sun(a, &n, &u); return NEXT(bind)(fd, a, n); }
 
 // ---- who we are
-static int bun; // this is Claude Code, with its own calls sent here
 #define ZERO(t, n) EXPORT t n(void) { return 0; }
 ZERO(uid_t, getuid) ZERO(uid_t, geteuid) ZERO(gid_t, getgid) ZERO(gid_t, getegid)
 EXPORT int getresuid(uid_t *a, uid_t *b, uid_t *c) { *a = *b = *c = 0; return 0; }
@@ -384,7 +343,7 @@ EXPORT int setgroups(size_t n, const gid_t *l) { return 0; } EXPORT int initgrou
 struct plan { const char *path; char *const *argv; char *const *envp; char exe[BUF + 8], real[BUF], script[PATH_MAX], line[256], cwd[PATH_MAX], proot[8192], path_[8192]; };
 static int slurp(const char *p, char *b, size_t n) { int fd = SYS(openat, AT_FDCWD, p, O_RDONLY | O_CLOEXEC, 0); if (fd < 0) return -1; int r = read(fd, b, n); close(fd); return r; }
 static int count(char *const *a) { int n = 0; if (a) while (a[n]) n++; return n; }
-// 1: runs directly, 0: needs proot, 2: Claude Code, runs directly once runtime/trial.js has marked it, -1: not a program
+// 1: runs directly, 0: needs proot, 2: Claude Code, needs proot but not for what it starts, -1: not a program
 static int kind(int fd, const char *h, ssize_t n, const char *path) {
   const Elf64_Ehdr *e = (void *)h; if (n < (ssize_t)sizeof *e || memcmp(h, ELFMAG, 4)) return -1;
   const char *base = strrchr(path, '/'); base = base ? base + 1 : path; if (!strncmp(base, "dpkg", 4) || !strncmp(base, "apt", 3)) return 0;
@@ -396,17 +355,13 @@ static int kind(int fd, const char *h, ssize_t n, const char *path) {
   return ok; }
 // Room for what `ready` puts in front of the arguments.
 #define EXTRA 72
-static int proven(const struct stat *s, char *const envp[]) {
-  for (char *const *v = envp; v && *v; v++) if (!strcmp(*v, "CDA_TRY=1")) return 1;
-  char f[160]; snprintf(f, sizeof f, G "/ok/%lx-%lx-%lx", (long)s->st_ino, (long)s->st_size, (long)s->st_mtim.tv_sec); return !SYS(faccessat, AT_FDCWD, f, F_OK); }
-static int helped(void) { struct sockaddr_un a = { .sun_family = AF_UNIX, .sun_path = HELPER }; int s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0), r = s < 0 ? -1 : NEXT(connect)(s, (void *)&a, sizeof a); if (s >= 0) close(s); return !r; }
 static int ready(struct plan *x, const char *path, char *const argv[], char *const envp[], char **out, char **env) {
   // Out here the stand-ins for use inside proot (run.c) would only lead back in.
   char plain[64]; if (!strncmp(path, "/opt/cda-direct/", 16) && strlen(path) < 48 && strcmp(path + 16, "server")) { strcpy(stpcpy(plain, "/usr/bin/"), path + 16); path = plain; }
-  const char *p = path; char *const *rest = argv; char *lead[8]; int nl = 0, n = 0; char h[4096]; ssize_t got; int fd; struct stat s;
+  const char *p = path; char *const *rest = argv; char *lead[8]; int nl = 0, n = 0; char h[4096]; ssize_t got; int fd;
   for (int depth = 0;; depth++) {
     fd = at_open(AT_FDCWD, p, O_RDONLY | O_CLOEXEC, 0); if (fd < 0) return -1;
-    if (faccessat(AT_FDCWD, p, X_OK, 0) || fstat(fd, &s) || !S_ISREG(s.st_mode)) { close(fd); errno = EACCES; return -1; }
+    struct stat s; if (faccessat(AT_FDCWD, p, X_OK, 0) || fstat(fd, &s) || !S_ISREG(s.st_mode)) { close(fd); errno = EACCES; return -1; }
     got = pread(fd, h, sizeof h, 0);
     if (got < 2 || h[0] != '#' || h[1] != '!') break;
     close(fd); if (depth > 3) { errno = ELOOP; return -1; }
@@ -419,17 +374,13 @@ static int ready(struct plan *x, const char *path, char *const argv[], char *con
   int k = kind(fd, h, got, p); 
   { char f[40]; snprintf(f, sizeof f, "/proc/self/fd/%d", fd); ssize_t l = rawlink(f, x->real, PATH_MAX - 1); close(fd); if (l < 0) return -1; x->real[l] = 0; }
   if (k < 0) { errno = ENOEXEC; return -1; }
-  int own_ = k == 2 && proven(&s, envp);
-  // The filter below would follow whatever Claude Code starts, so the helper outside starts it instead.
-  if (bun && !own_ && helped()) { x->path = G "/lib/" LOADER; out[n++] = (char *)x->path; out[n++] = "--argv0"; out[n++] = "cda-run"; out[n++] = "--library-path"; out[n++] = G "/lib"; out[n++] = ROOT "/opt/cda-direct/run"; out[n++] = HELPER; out[n++] = cwd(x->cwd) ? x->cwd : "/"; out[n++] = strcpy(x->script, path); while (*argv) out[n++] = *argv++; out[n] = 0; x->argv = out; x->envp = envp; return 0; }
-  if (k == 1 || own_) {
+  if (k == 1) {
     x->path = G "/lib/" LOADER; out[n++] = (char *)x->path; out[n++] = "--argv0"; out[n++] = nl ? lead[0] : argv && argv[0] ? argv[0] : (char *)path; out[n++] = "--library-path"; out[n++] = LIBS; out[n++] = x->real;
     if (!nl && *rest) rest++;
     for (int i = nl ? 1 : 0; i < nl; i++) out[n++] = lead[i];
     while (rest && *rest) out[n++] = *rest++;
     out[n] = 0; x->argv = out; x->envp = env; n = 0;
-    strcpy(x->exe, "CDA_EXE="); strcpy(x->exe + 8, x->real); env[n++] = x->exe; for (char *const *v = envp; v && *v; v++) if (strncmp(*v, "CDA_EXE=", 8) && strncmp(*v, "CDA_BUN=", 8)) env[n++] = *v;
-    if (own_) env[n++] = "CDA_BUN=1";
+    strcpy(x->exe, "CDA_EXE="); strcpy(x->exe + 8, x->real); env[n++] = x->exe; for (char *const *v = envp; v && *v; v++) if (strncmp(*v, "CDA_EXE=", 8)) env[n++] = *v;
     env[n] = 0; return 0; }
   // proot's own command line and settings, written by the app: words, an empty word, then NAME=value.
   int l = slurp(G "/etc/cda.proot", x->proot, sizeof x->proot - 1); if (l <= 0) return -1; x->proot[l] = 0;
@@ -437,7 +388,7 @@ static int ready(struct plan *x, const char *path, char *const argv[], char *con
   int ne = 0; for (w++; w < end && *w && ne < 8; w += strlen(w) + 1) env[ne++] = w;
   if (k == 2) { env[ne++] = "CLAUDE_CODE_SHELL=/opt/cda-direct/bash"; env[ne++] = "USE_BUILTIN_RIPGREP=0"; }
   for (char *const *v = envp; v && *v; v++) {
-    if (!strncmp(*v, "LD_LIBRARY_PATH=", 16) || !strncmp(*v, "CDA_BUN=", 8) || (k == 2 && (!strncmp(*v, "CLAUDE_CODE_SHELL=", 18) || !strncmp(*v, "USE_BUILTIN_RIPGREP=", 20)))) continue;
+    if (!strncmp(*v, "LD_LIBRARY_PATH=", 16) || (k == 2 && (!strncmp(*v, "CLAUDE_CODE_SHELL=", 18) || !strncmp(*v, "USE_BUILTIN_RIPGREP=", 20)))) continue;
     if (k == 2 && !strncmp(*v, "PATH=", 5) && strlen(*v) + 20 < sizeof x->path_) { strcpy(stpcpy(x->path_, "PATH=/opt/cda-direct:"), *v + 5); env[ne++] = x->path_; continue; }
     env[ne++] = *v; }
   env[ne] = 0; out[n++] = "-w"; out[n++] = cwd(x->cwd) ? x->cwd : "/";
@@ -483,51 +434,21 @@ EXPORT FILE *popen(const char *c, const char *m) {
 EXPORT int pclose(FILE *f) { for (int k = 0; k < 64; k++) if (pipes[k].f == f) { int st; pid_t pid = pipes[k].pid; pipes[k].f = 0; fclose(f); while (waitpid(pid, &st, 0) < 0) if (errno != EINTR) return -1; return st; } return NEXT(pclose)(f); }
 
 // ---- system calls Android's filter kills a program for: answer "not available" instead, which programs handle.
-#define OURS 0xcda
 static void refused(int s, siginfo_t *i, void *c) {
-  ucontext_t *u = c; int was = errno; long r = -ENOSYS;
+  ucontext_t *u = c;
 #if defined(__aarch64__)
-  unsigned long long *g = u->uc_mcontext.regs;
-  if (i->si_errno == OURS) { r = named(g[8], g[0], g[1], g[2], g[3], g[4], g[5]); if (r == -1) r = -errno; }
-  g[0] = r;
+  u->uc_mcontext.regs[0] = -ENOSYS;
 #else
-  greg_t *g = u->uc_mcontext.gregs;
-  if (i->si_errno == OURS) { r = named(g[REG_RAX], g[REG_RDI], g[REG_RSI], g[REG_RDX], g[REG_R10], g[REG_R8], g[REG_R9]); if (r == -1) r = -errno; }
-  g[REG_RAX] = r;
+  u->uc_mcontext.gregs[REG_RAX] = -ENOSYS;
 #endif
-  errno = was; }
-// Nobody may turn this off: the kernel ends a program whose refused call finds no handler.
-EXPORT int sigaction(int s, const struct sigaction *restrict a, struct sigaction *restrict o) { if (s == SIGSYS) { if (o) memset(o, 0, sizeof *o); return 0; } return NEXT(sigaction)(s, a, o); }
-EXPORT int pthread_sigmask(int h, const sigset_t *restrict a, sigset_t *restrict o) { sigset_t t; if (a && h != SIG_UNBLOCK) { t = *a; sigdelset(&t, SIGSYS); a = &t; } return NEXT(pthread_sigmask)(h, a, o); }
-EXPORT int sigprocmask(int h, const sigset_t *restrict a, sigset_t *restrict o) { sigset_t t; if (a && h != SIG_UNBLOCK) { t = *a; sigdelset(&t, SIGSYS); a = &t; } return NEXT(sigprocmask)(h, a, o); }
-
-// ---- Claude Code's own calls: the kernel hands those with a path in them to `refused`, if made from the program's own code.
-static int code(struct dl_phdr_info *i, size_t n, void *v) { unsigned long *r = v; for (int k = 0; k < i->dlpi_phnum; k++) { const ElfW(Phdr) *p = &i->dlpi_phdr[k]; if (p->p_type != PT_LOAD || !(p->p_flags & PF_X)) continue; unsigned long a = i->dlpi_addr + p->p_vaddr, b = a + p->p_memsz; if (a < r[0]) r[0] = a; if (b > r[1]) r[1] = b; } return 1; }
-static const int ours[] = { SYS_openat, SYS_newfstatat, SYS_fstat, SYS_statx, SYS_faccessat, SYS_faccessat2, SYS_readlinkat, SYS_mkdirat, SYS_mknodat, SYS_unlinkat, SYS_renameat, SYS_renameat2, SYS_linkat, SYS_symlinkat, SYS_fchmodat, SYS_fchmodat2, SYS_fchownat, SYS_fchown,
-  SYS_utimensat, SYS_chdir, SYS_truncate, SYS_statfs, SYS_inotify_add_watch, SYS_getcwd, SYS_connect, SYS_bind, SYS_execve, SYS_getuid, SYS_geteuid, SYS_getgid, SYS_getegid, SYS_openat2,
-#if defined(__x86_64__)
-  SYS_open, SYS_creat, SYS_stat, SYS_lstat, SYS_access, SYS_readlink, SYS_mkdir, SYS_rmdir, SYS_unlink, SYS_rename, SYS_link, SYS_symlink, SYS_chmod, SYS_chown, SYS_lchown,
-#endif
-};
-static int catch_(void) {
-  enum { N = sizeof ours / sizeof *ours }; unsigned long r[2] = { -1, 0 }; dl_iterate_phdr(code, r); if (r[0] >= r[1] || r[1] >> 32) return -1;
-  struct sock_filter f[N + 9]; int n = 0;
-#define ADD(...) f[n++] = (struct sock_filter)__VA_ARGS__
-  ADD(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)));
-  for (int i = 0; i < N; i++) ADD(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, ours[i], N - i, 0));
-  ADD(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
-  ADD(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer) + 4)); ADD(BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 3));
-  ADD(BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, instruction_pointer))); ADD(BPF_JUMP(BPF_JMP | BPF_JGE | BPF_K, r[0], 0, 1)); ADD(BPF_JUMP(BPF_JMP | BPF_JGT | BPF_K, r[1], 0, 1));
-  ADD(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)); ADD(BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_TRAP | OURS));
-  struct sock_fprog p = { n, f }; return prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p); }
+}
 __attribute__((constructor)) static void init(void) {
   me = SYS(getuid); mine = SYS(getgid); dlopen_ = (void *)dlsym(RTLD_NEXT, "dlopen");
-  struct sigaction a = { .sa_sigaction = refused, .sa_flags = SA_SIGINFO | SA_NODEFER | SA_RESTART }; NEXT(sigaction)(SIGSYS, &a, 0);
+  struct sigaction a = { .sa_sigaction = refused, .sa_flags = SA_SIGINFO | SA_NODEFER | SA_RESTART }; sigaction(SIGSYS, &a, 0);
   // One line per folder: path inside, tab, real path.
   int n = slurp(G "/etc/cda.map", table, sizeof table - 1);
   for (char *p = table; n > 0 && *p && nbinds < 64;) { char *t = strchr(p, '\t'), *e = strchr(p, '\n'); if (!t || !e || t > e) break; *t = *e = 0; binds[nbinds].in = p; binds[nbinds].ni = t - p; binds[nbinds].out = t + 1; binds[nbinds].no = e - t - 1; nbinds++; p = e + 1; }
   extern char *program_invocation_short_name; if (program_invocation_short_name) prctl(PR_SET_NAME, program_invocation_short_name);
   // The kernel thinks every program is the loader, so whoever starts one says which it is.
   char *exe = getenv("CDA_EXE"); if (exe && strlen(exe) < sizeof self) { strcpy(self, exe); unsetenv("CDA_EXE"); }
-  if (getenv("CDA_BUN")) { unsetenv("CDA_BUN"); if (catch_()) { perror("direct: Claude Code cannot run this way here"); _exit(126); } bun = 1; }
 }
