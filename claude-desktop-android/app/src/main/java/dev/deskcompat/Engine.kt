@@ -32,7 +32,7 @@ class Engine private constructor(private val app: Context) {
     @Volatile private var again = false; @Volatile private var pendingUrl: String? = null; private var wake: PowerManager.WakeLock? = null; private val log = ArrayDeque<String>(); private var began = SystemClock.elapsedRealtime()
     var ui: Ui? = null; set(v) { field = v; if (v != null) { last?.let(v::step); if (isReady) v.ready() else if (link != null) v.connected(); error?.let(v::failed) } }
 
-    private fun at(what: String) = line("$what after ${(SystemClock.elapsedRealtime() - began) / 1000.0}s"); fun revealed() = at("start screen gone"); fun usable() = at("ready to type"); private var asked = false; private var fresh = true
+    private fun at(what: String) = line("$what after ${(SystemClock.elapsedRealtime() - began) / 1000.0}s"); fun revealed() = at("start screen gone"); fun usable() = at("ready to type"); fun timed(s: String) = line("page: $s"); private var asked = false; private var fresh = true
     init { app.getSystemService(android.app.job.JobScheduler::class.java).cancel(1) /* earlier versions left a job there that updated by itself */; val nm = app.getSystemService(NotificationManager::class.java)
         nm.deleteNotificationChannel("run"); nm.createNotificationChannel(NotificationChannel("work", "Claude running in the background", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) }); nm.createNotificationChannel(NotificationChannel("app", "Messages from Claude", NotificationManager.IMPORTANCE_DEFAULT))
         host.onShown = { at("page shown"); isReady = true; ui?.ready() }
