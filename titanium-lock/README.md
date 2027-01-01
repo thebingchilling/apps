@@ -21,10 +21,11 @@ this copy starts out empty.
 
 ## What it does
 
-- Asks for a passcode of at least 6 digits on first start, on its own number pad.
+- Asks for a passcode of at least 6 digits on first start, using the phone's number
+  keyboard.
 - Follows the device's Material 3 colours and light or dark theme.
-- Locks on every fresh start, when the screen turns off, and after a minute in
-  the background.
+- Locks on every fresh start, when the screen turns off, and as soon as you leave
+  the app, including for a file picker or share screen.
 - After 5 wrong attempts in a row, makes you wait: 30 seconds, then doubling up
   to an hour. Restarting the app or phone doesn't skip the wait.
 - Keeps pages out of the recent-apps preview.

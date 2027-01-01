@@ -8,9 +8,6 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.Build;
 import android.os.Bundle;
-import android.os.Handler;
-import android.os.Looper;
-import android.os.SystemClock;
 import android.view.WindowManager;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -19,16 +16,11 @@ import java.util.Map;
 import java.util.Set;
 
 final class LockController implements Application.ActivityLifecycleCallbacks {
-    private static final long BACKGROUND_LIMIT_MS = 60_000;
-
     final Store store;
-    private final Handler handler = new Handler(Looper.getMainLooper());
-    private final Runnable lockLater = this::lock;
     private final Map<Activity, LockScreen> screens = new IdentityHashMap<>();
     private final Set<Activity> started = new HashSet<>();
     private final Set<Activity> securedByUs = new HashSet<>();
     private boolean locked = true;
-    private long backgroundSince = -1;
 
     static void install(Application app) {
         LockController controller = new LockController(app);
@@ -81,12 +73,6 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
 
     @Override
     public void onActivityStarted(Activity activity) {
-        handler.removeCallbacks(lockLater);
-        if (backgroundSince >= 0
-                && SystemClock.elapsedRealtime() - backgroundSince >= BACKGROUND_LIMIT_MS) {
-            lock();
-        }
-        backgroundSince = -1;
         started.add(activity);
         cover(activity);
     }
@@ -94,10 +80,8 @@ final class LockController implements Application.ActivityLifecycleCallbacks {
     @Override
     public void onActivityStopped(Activity activity) {
         started.remove(activity);
-        if (started.isEmpty()) {
-            backgroundSince = SystemClock.elapsedRealtime();
-            handler.postDelayed(lockLater, BACKGROUND_LIMIT_MS);
-        }
+        // A rotation or theme change restarts the screen without anyone leaving the app.
+        if (started.isEmpty() && !activity.isChangingConfigurations()) lock();
     }
 
     @Override
